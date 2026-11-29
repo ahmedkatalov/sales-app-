@@ -702,7 +702,7 @@ func consumeWarehouseFIFOTx(tx *sql.Tx, accID int, itemID int, qty float64, reas
 	return totalCost, nil
 }
 
-func reserveWarehouseFIFOTx(tx *sql.Tx, pendingSaleID int64, accID int, productID int, itemID int, qty float64, createdAt string) (float64, error) {
+func reserveWarehouseFIFOTx(tx *sql.Tx, pendingSaleID int64, accID, productID, saleItemIndex, itemID int, qty float64, createdAt string) (float64, error) {
 	remaining := qty
 	rows, err := tx.Query(`
 		SELECT id, remaining_quantity, IFNULL(unit_cost, 0)
@@ -759,9 +759,9 @@ func reserveWarehouseFIFOTx(tx *sql.Tx, pendingSaleID int64, accID int, productI
 			return 0, sql.ErrNoRows
 		}
 		if _, err := tx.Exec(`
-			INSERT INTO pending_sale_reservations(pending_sale_id, account_id, product_id, warehouse_item_id, batch_id, quantity, unit_cost, total_cost, created_at)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, pendingSaleID, accID, productID, itemID, need.ID, need.Take, need.UnitCost, need.Take*need.UnitCost, createdAt); err != nil {
+			INSERT INTO pending_sale_reservations(pending_sale_id, account_id, product_id, sale_item_index, warehouse_item_id, batch_id, quantity, unit_cost, total_cost, created_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, pendingSaleID, accID, productID, saleItemIndex, itemID, need.ID, need.Take, need.UnitCost, need.Take*need.UnitCost, createdAt); err != nil {
 			return 0, err
 		}
 	}
@@ -780,9 +780,9 @@ func reserveWarehouseFIFOTx(tx *sql.Tx, pendingSaleID int64, accID int, productI
 		}
 		negBatchID, _ := res.LastInsertId()
 		if _, err := tx.Exec(`
-			INSERT INTO pending_sale_reservations(pending_sale_id, account_id, product_id, warehouse_item_id, batch_id, quantity, unit_cost, total_cost, created_at)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, pendingSaleID, accID, productID, itemID, negBatchID, remaining, unitCost, remaining*unitCost, createdAt); err != nil {
+			INSERT INTO pending_sale_reservations(pending_sale_id, account_id, product_id, sale_item_index, warehouse_item_id, batch_id, quantity, unit_cost, total_cost, created_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, pendingSaleID, accID, productID, saleItemIndex, itemID, negBatchID, remaining, unitCost, remaining*unitCost, createdAt); err != nil {
 			return 0, err
 		}
 		totalCost += remaining * unitCost

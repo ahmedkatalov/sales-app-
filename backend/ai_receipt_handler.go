@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -88,6 +89,11 @@ func parseReceiptPhotoAI(c *gin.Context) {
 		return
 	}
 
+	aiCfg, ok := loadAIConfig(c, false)
+	if !ok {
+		return
+	}
+
 	id := newReceiptJobID()
 	receiptJobsMu.Lock()
 	// Подчищаем старые задачи (>10 мин), чтобы карта не росла бесконечно.
@@ -100,7 +106,7 @@ func parseReceiptPhotoAI(c *gin.Context) {
 	receiptJobsMu.Unlock()
 
 	go func() {
-		res, err := callReceiptVisionParser(req)
+		res, err := callReceiptVisionParser(aiCfg, req)
 		receiptJobsMu.Lock()
 		if j := receiptJobs[id]; j != nil {
 			j.at = time.Now()
@@ -136,8 +142,7 @@ func getReceiptPhotoJob(c *gin.Context) {
 	}
 }
 
-func callReceiptVisionParser(req receiptParseRequest) (receiptResult, error) {
-	aiCfg := currentAIConfig()
+func callReceiptVisionParser(aiCfg aiConfig, req receiptParseRequest) (receiptResult, error) {
 	apiKey := aiCfg.APIKey
 	if apiKey == "" {
 		return receiptResult{}, errors.New("Подключение ИИ не настроено. Укажите ключ провайдера в настройках.")
@@ -200,7 +205,7 @@ func callReceiptVisionParser(req receiptParseRequest) (receiptResult, error) {
 	}
 	bodyBytes, _ := json.Marshal(body)
 
-	httpReq, err := http.NewRequest(http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(bodyBytes))
+	httpReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(bodyBytes))
 	if err != nil {
 		return receiptResult{}, err
 	}
@@ -211,24 +216,15 @@ func callReceiptVisionParser(req receiptParseRequest) (receiptResult, error) {
 		httpReq.Header.Set("X-Title", "Sales App Receipt AI")
 	}
 
-	client := directHTTPClient(60 * time.Second) // vision дольше — даём запас
-	resp, err := client.Do(httpReq)
+	resp, err := doAIRequest(httpReq, aiCfg, 60*time.Second)
 	if err != nil {
-		return receiptResult{}, fmt.Errorf("нейронка не ответила: %w", err)
+		return receiptResult{}, err
 	}
 	defer resp.Body.Close()
 
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if msg := aiNetworkBlockMessage(resp.StatusCode, data); msg != "" {
-			return receiptResult{}, errors.New(msg)
-		}
-		var apiResp openAIResponse
-		_ = json.Unmarshal(data, &apiResp)
-		if apiResp.Error != nil && apiResp.Error.Message != "" {
-			return receiptResult{}, fmt.Errorf("ИИ ошибка: %s", apiResp.Error.Message)
-		}
-		return receiptResult{}, fmt.Errorf("ИИ вернул статус %d", resp.StatusCode)
+		return receiptResult{}, errors.New(aiProviderErrorText(aiCfg, resp.StatusCode, data))
 	}
 
 	var apiResp openAIResponse

@@ -1,6 +1,7 @@
+import WorkspaceHeading from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink } from "react-router-dom";
-import {
+import { FileText,
   AlertTriangle, Archive, ArrowDownLeft, ArrowLeft, ArrowRight, Banknote, Check,
   CheckCircle2, ChevronRight, Clock, CreditCard, History, Loader2, Plus,
   ReceiptText, RefreshCw, RotateCcw, Search, Users, Wallet, X,
@@ -35,10 +36,10 @@ function CustomerLedger({ customer, blocked, onPay, onReverse, onBack }) {
     .sort((a, b) => (debtTimestamp(b.createdAt) ?? -Infinity) - (debtTimestamp(a.createdAt) ?? -Infinity) || num(b.id) - num(a.id));
 
   return (
-    <div className="debt-ledger bg-white/[0.02] shadow-sm backdrop-blur-xl">
+    <div className="debt-ledger">
       <div className="debt-ledger-heading">
         <span className="debt-avatar" aria-hidden="true">{initials(customer.name)}</span>
-        <div><p className="debt-eyebrow">Карточка клиента</p><h2>{customer.name}</h2></div>
+        <div><h2>{customer.name}</h2></div>
         <button type="button" className="debt-icon-button debt-back" onClick={onBack} disabled={blocked} aria-label="К списку клиентов"><ArrowLeft size={18} /></button>
       </div>
       <div className="debt-balance">
@@ -49,7 +50,7 @@ function CustomerLedger({ customer, blocked, onPay, onReverse, onBack }) {
         {!customer.isPaid && <p className="debt-first-purchase"><Clock size={13} />Первая открытая покупка · {customer.firstOpenAt === null ? "дата не указана" : formatDate(customer.firstOpenAt)}</p>}
         {customer.remaining > 0 ? (
           <button type="button" className="debt-primary" onClick={() => onPay(customer)} disabled={blocked || customer.id <= 0}><Plus size={17} />Записать погашение</button>
-        ) : <p className="debt-settled-message"><CheckCircle2 size={16} />Клиент полностью рассчитался</p>}
+        ) : null}
         {customer.id <= 0 && <p className="debt-help">В старой записи не указан клиент. Проверьте исходный чек.</p>}
       </div>
       <div className="debt-history-heading"><h3><History size={16} />История операций</h3><span>{customer.records.length + customer.payments.length}</span></div>
@@ -285,30 +286,29 @@ export default function DebtsPage() {
 
   return (
     <div className="debts-page pb-nav sm:pb-10">
-      <header className="debts-page-heading">
-        <div><p className="debt-eyebrow">Клиенты / взаиморасчёты</p><h1>Долги клиентов</h1><p className="debt-subtitle">Остатки, покупки и возвраты — вся история по каждому клиенту.</p></div>
-        <div className="debt-page-actions">
-          <button type="button" className="debt-button" onClick={() => load()} disabled={busy || loading} aria-label="Обновить долги"><RefreshCw size={17} className={loading ? "animate-spin" : ""} /><span>Обновить</span></button>
-          <button type="button" className="debt-button" disabled={blocked || !settled.length} onClick={() => { setOperationError(""); setReview({ kind: "archive" }); }}><Archive size={16} /><span>Скрыть погашенных</span></button>
-        </div>
-      </header>
-      <section className="debt-metrics" aria-label="Сводка долгов">
-        <div className="bg-white/[0.02]">
+      <WorkspaceHeading icon={FileText} title="Долги клиентов" description="Остатки и история расчётов с клиентами"
+        actions={<>
+            <button type="button" className="debt-button" onClick={() => load()} disabled={busy || loading} aria-label="Обновить долги"><RefreshCw size={17} className={loading ? "animate-spin" : ""} /><span>Обновить</span></button>
+            <button type="button" className="debt-button" disabled={blocked || !settled.length} onClick={() => { setOperationError(""); setReview({ kind: "archive" }); }}><Archive size={16} /><span>Скрыть погашенных</span></button>
+        </>}
+      />
+      <section className="debt-metrics workspace-metrics" aria-label="Сводка долгов">
+        <div data-emphasis>
           <span><Wallet size={16} />Вам должны</span>
           <strong>{hasLoaded ? formatMoney(total) : "—"}<small>₽</small></strong>
           <p>Текущий остаток по клиентам</p>
         </div>
-        <div className="bg-white/[0.02]">
+        <div>
           <span><Users size={16} />Клиентов с долгом</span>
           <strong>{hasLoaded ? debtors.length : "—"}</strong>
           <p>{hasLoaded ? `Из ${customers.length} в списке` : "Количество пока неизвестно"}</p>
         </div>
-        <div className="bg-white/[0.02]">
+        <div>
           <span><ArrowDownLeft size={16} />Погашено</span>
           <strong className="debt-positive">{hasLoaded ? formatMoney(repaid) : "—"}<small>₽</small></strong>
           <p>По клиентам в текущем списке</p>
         </div>
-        <div className="bg-white/[0.02]">
+        <div>
           <span><Clock size={16} />Первая открытая покупка</span>
           <strong className="debt-age-value">{oldest ? ageLabel(oldest.ageDays) : "—"}</strong>
           <p>{oldestCaption}</p>
@@ -316,22 +316,22 @@ export default function DebtsPage() {
       </section>
       {loadError && <div className="debt-error" role="alert"><AlertTriangle size={18} /><span>{loadError}{hasLoaded ? " Показаны последние загруженные данные." : ""}</span></div>}
       {success && <div className="debt-success" role="status"><CheckCircle2 size={18} /><span>{success}</span><button type="button" onClick={() => setSuccess("")} aria-label="Скрыть сообщение"><X size={16} /></button></div>}
-      <div className="debts-body">
-        <section className="debt-customers" ref={listRef} aria-label="Список клиентов">
+      <div className={`debts-body${selectedCustomer ? " has-selection" : ""}`}>
+        <section className="debt-customers" ref={listRef} tabIndex={-1} aria-label="Список клиентов">
           <div className="debt-toolbar">
-            <label className="debt-search bg-white/[0.02]"><Search size={18} /><input aria-label="Найти клиента" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти клиента по имени…" disabled={busy} />{query && <button type="button" onClick={() => setQuery("")} disabled={busy} aria-label="Очистить поиск"><X size={16} /></button>}</label>
+            <label className="debt-search"><Search size={18} /><input aria-label="Найти клиента" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти клиента по имени…" disabled={busy} />{query && <button type="button" onClick={() => setQuery("")} disabled={busy} aria-label="Очистить поиск"><X size={16} /></button>}</label>
             <select aria-label="Сортировка клиентов" value={sort} onChange={(event) => setSort(event.target.value)} disabled={busy}><option value="remaining">По остатку долга</option><option value="age">По давности покупки</option><option value="name">По имени</option></select>
           </div>
           <div className="debt-list-filters" role="group" aria-label="Фильтр клиентов">
             {[{ key: "all", label: "Все", count: customers.length }, { key: "debtors", label: "С долгом", count: debtors.length }, { key: "paid", label: "Погашены", count: settled.length }].map(({ key, label, count }) => <button type="button" key={key} aria-pressed={filter === key} disabled={busy} onClick={() => { setFilter(key); setOlderOnly(false); }}>{label}<span>{count}</span></button>)}
           </div>
           <button type="button" className="debt-age-filter" aria-pressed={olderOnly} disabled={busy} onClick={() => { setOlderOnly((value) => !value); setFilter("all"); }}><Clock size={14} /><span>Первая покупка 30+ дней назад</span><b>{olderCount}</b>{olderOnly && <X size={13} />}</button>
-          <div className="debt-list-heading"><h2>Клиенты<span>{visible.length}</span></h2><span>Выберите клиента для работы с долгом</span></div>
+          <div className="debt-list-heading"><h2>Клиенты<span>{visible.length}</span></h2></div>
           {loading && !hasLoaded ? (
-            <div className="debt-customer-list" role="status" aria-label="Загрузка клиентов">{Array.from({ length: 4 }, (_, index) => <div key={index} className="debt-skeleton bg-white/[0.02] animate-pulse" />)}</div>
+            <div className="debt-customer-list" role="status" aria-label="Загрузка клиентов">{Array.from({ length: 4 }, (_, index) => <div key={index} className="debt-skeleton animate-pulse" />)}</div>
           ) : visible.length ? (
             <div className="debt-customer-list">
-              {visible.map((customer) => <button type="button" key={customer.id} className="debt-customer-row bg-white/[0.02] shadow-sm" aria-pressed={selectedCustomer?.id === customer.id} aria-label={`Открыть клиента ${customer.name}`} disabled={busy} onClick={() => selectCustomer(customer)}>
+              {visible.map((customer) => <button type="button" key={customer.id} className="debt-customer-row" aria-pressed={selectedCustomer?.id === customer.id} aria-label={`Открыть клиента ${customer.name}`} disabled={busy} onClick={() => selectCustomer(customer)}>
                 <span className="debt-avatar" aria-hidden="true">{initials(customer.name)}</span>
                 <span className="debt-customer-name"><strong>{customer.name}</strong><span>{customer.isPaid ? <><CheckCircle2 size={12} />Долг погашен</> : <><Clock size={12} />Первая покупка · {ageLabel(customer.ageDays).toLowerCase()}</>}</span><small>Покупок · {customer.records.length} / погашений · {customer.payments.length}</small></span>
                 <span className="debt-customer-balance"><strong className={customer.isPaid ? "debt-positive" : ""}>{formatMoney(customer.remaining)}<small>₽</small></strong><span>Погашено {formatMoney(customer.paid)} ₽</span></span>
@@ -339,7 +339,7 @@ export default function DebtsPage() {
               </button>)}
             </div>
           ) : (
-            <div className="debt-empty bg-white/[0.02]">
+            <div className="debt-empty">
               {loadError && !hasLoaded ? (
                 <>
                   <AlertTriangle size={32} />
@@ -377,10 +377,16 @@ export default function DebtsPage() {
                 setOperationError("");
                 setReview({ kind: "reverse", payment, customer });
               }}
-              onBack={() => listRef.current?.scrollIntoView({ block: "start", behavior: "auto" })}
+              onBack={() => {
+                setSelectedId(null);
+                requestAnimationFrame(() => {
+                  listRef.current?.focus({ preventScroll: true });
+                  listRef.current?.scrollIntoView({ block: "start", behavior: "auto" });
+                });
+              }}
             />
           ) : (
-            <div className="debt-detail-placeholder bg-white/[0.02]">
+            <div className="debt-detail-placeholder">
               <Users size={38} strokeWidth={1.3} />
               <h3>Вся история клиента</h3>
               <p>Выберите клиента, чтобы посмотреть покупки, проверить остаток и записать погашение.</p>

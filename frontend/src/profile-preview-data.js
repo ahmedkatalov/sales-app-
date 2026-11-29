@@ -10,6 +10,12 @@ const seedUsers = [
   { id: 13, workspaceId: 2, dataAccountId: 900102, username: 'park.cashier', workspaceName: profilePreviewPoints[1].name, role: 'worker' },
   { id: 14, workspaceId: 3, dataAccountId: 900103, username: 'river.admin', workspaceName: profilePreviewPoints[2].name, role: 'branch_admin' },
 ];
+const demoModels = [
+  { id: 'demo-vision-model', name: 'Модель для текста и фото', contextLength: 200000, vision: true },
+  { id: 'demo-fast-model', name: 'Быстрая текстовая модель', contextLength: 128000, vision: false },
+  { id: 'demo-document-model', name: 'Модель для документов', contextLength: 64000, vision: true },
+  { id: 'demo-long-model', name: 'Модель с длинным контекстом', contextLength: 256000, vision: false },
+];
 let scenario = 'normal', reads = {}, mutated = false, nextId = 100, points, users, employees, cards, access, permissions, hours, key, ai;
 export function setProfilePreviewScenario(value) {
   scenario = value; reads = {}; mutated = false; nextId = 100; points = structuredClone(profilePreviewPoints); users = structuredClone(seedUsers);
@@ -17,7 +23,12 @@ export function setProfilePreviewScenario(value) {
   cards = { 900101: [{ id: 31, name: 'Сбер · Основная', owner: 'Анна Миронова' }, { id: 32, name: 'Т-Банк · Закупки', owner: 'Noor Coffee' }], 900102: [], 900103: [] };
   access = [{ id: 41, userId: 11, username: 'center.admin', workspaceId: 2, workspaceName: points[1].name, role: 'branch_admin' }];
   permissions = [{ id: 51, userId: 12, workspaceId: 1, pages: JSON.stringify(['/pos', '/pending-payments', '/debts', '/expenses']) }, { id: 52, userId: 13, workspaceId: 2, pages: JSON.stringify(['/pos', '/pending-payments', '/warehouse']) }];
-  hours = { 900101: 6, 900102: 9, 900103: 8 }; key = 'demo_order_key_not_a_real_credential'; ai = { provider: 'odirouter', model: 'demo-vision-model', baseUrl: 'https://api.odirouter.ai/v1', hasKey: true, keyMasked: 'demo…0000', scope: 'server' };
+  hours = { 900101: 6, 900102: 9, 900103: 8 }; key = 'demo_order_key_not_a_real_credential';
+  ai = {
+    provider: 'odirouter', model: 'demo-vision-model', baseUrl: 'https://api.odirouter.ai/v1',
+    hasKey: true, hasOwnAPIKey: true, keyMasked: 'demo…0000', scope: 'account',
+    vpnMode: 'default', hasVPNKey: false, serverVPN: false,
+  };
   if (value === 'empty') { users = []; employees = {}; cards = {}; access = []; permissions = []; }
   if (value === 'invalid') permissions[0].pages = '{broken-demo-json';
 }
@@ -45,11 +56,24 @@ export function profilePreviewResponse(url, options = {}) {
   if (scenario === 'save-error') return json({ error: 'Демо: изменения не сохранены. Повторите попытку.' }, 503);
   if (method === 'POST' && /\/employees\/\d+\/verify$/.test(path)) return json({ ok: body.password === 'demo', error: body.password === 'demo' ? '' : 'Неверный пароль' });
   if (method === 'POST' && path === '/settings/ai/test') return body.apiKey === 'demo-invalid-key' ? json({ok:false,error:'Демо: провайдер отклонил API-ключ.'}) : json({ ok: true, model: body.model || ai.model });
-  if (method === 'POST' && path === '/settings/ai/models') return body.apiKey === 'demo-invalid-key' ? json({error:'Демо: провайдер отклонил API-ключ.'},502) : json({models:[{id:'demo-vision-model',name:'Модель для текста и фото · демо',contextLength:200000,vision:true},{id:'demo-fast-model',name:'Быстрая текстовая модель · демо',contextLength:128000,vision:false}],total:2,page:1,hasMore:false});
+  if (method === 'POST' && path === '/settings/ai/models') {
+    if (body.apiKey === 'demo-invalid-key') return json({ error: 'Демо: провайдер отклонил API-ключ.' }, 502);
+    const search = String(body.query || '').toLocaleLowerCase();
+    const all = demoModels.filter(model => `${model.name} ${model.id}`.toLocaleLowerCase().includes(search));
+    const page = Math.max(1, Number(body.page) || 1), pageSize = 3;
+    return json({ models: all.slice((page - 1) * pageSize, page * pageSize), total: all.length, page, hasMore: all.length > page * pageSize });
+  }
   mutated = true;
   if (method === 'PUT' && path === '/account') return json({ ok: true, name: body.name });
   if (method === 'PUT' && path === '/settings/business-day') { hours[dataId] = body.dayStartHour; return json({ ok: true, dayStartHour: body.dayStartHour }); }
-  if (method === 'PUT' && path === '/settings/ai') { ai = { ...ai, provider: body.provider, model: body.model, baseUrl: body.baseUrl, hasKey: ai.hasKey || !!body.apiKey }; return json({ ok: true }); }
+  if (method === 'PUT' && path === '/settings/ai') {
+    ai = {
+      ...ai, provider: body.provider, model: body.model, baseUrl: body.baseUrl,
+      hasKey: ai.hasKey || !!body.apiKey, hasOwnAPIKey: ai.hasOwnAPIKey || !!body.apiKey,
+      vpnMode: body.vpnMode || ai.vpnMode, hasVPNKey: !body.removeVPNKey && (ai.hasVPNKey || !!body.vpnKey),
+    };
+    return json({ ok: true });
+  }
   if (method === 'POST' && path === '/online-orders/key/rotate') { key = 'demo_rotated_key_not_a_real_credential'; return json({ key }); }
   if (method === 'POST' && path === '/workspaces') { const point = { id: ++nextId, accountId: 900100, dataAccountId: 900000 + nextId, name: body.name, isMain: false }; points.push(point); return json(point); }
   if (method === 'POST' && path === '/workspace-users') { const point = points.find(p => p.id === body.workspaceId); const user = { id: ++nextId, workspaceId: body.workspaceId, workspaceName: point?.name, dataAccountId: point?.dataAccountId, username: body.username, role: body.role }; users.push(user); return json(user); }

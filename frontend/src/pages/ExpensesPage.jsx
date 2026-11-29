@@ -1,3 +1,4 @@
+import WorkspaceHeading from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ArrowDownLeft, ArrowRight, Banknote, CalendarDays, CheckCircle2,
@@ -32,7 +33,7 @@ function ExpensePeriodPicker({ period, customDates, busy, onChange, onCustomDate
   const changeDate = (key, value) => onChange({ ...period, [key]: value });
   return (
     <section className="expense-period" aria-label="Период расходов">
-      <div className="expense-period-presets">
+      <div className="expense-period-presets workspace-period">
         {[["month", "Этот месяц"], ["today", "Сегодня"], ["previous", "Прошлый месяц"], ["all", "Всё время"]].map(([key, label]) => {
           const dates = expensePeriod(key);
           return (
@@ -67,8 +68,8 @@ function ExpensePeriodPicker({ period, customDates, busy, onChange, onCustomDate
 
 function ExpenseOverview({ summary, available, source, busy, onSource }) {
   return (
-    <section className="expense-overview" aria-label="Расходы за период">
-      <div className="expense-total expense-panel bg-white/[0.02] shadow-sm">
+    <section className="expense-overview workspace-metrics" aria-label="Расходы за период">
+      <div className="expense-total expense-panel" data-emphasis>
         <span className="expense-eyebrow">Потрачено за период</span>
         <strong>{available ? formatMoney(summary.total) : "—"}<small>₽</small></strong>
         <p>{available ? `${recordCount(summary.count)} · все категории и источники` : "Данные за период недоступны"}</p>
@@ -78,7 +79,7 @@ function ExpenseOverview({ summary, available, source, busy, onSource }) {
         const share = summary.total > 0 ? summary.sources[key] / summary.total * 100 : 0;
         return (
           <button
-            type="button" key={key} className={`expense-source-card expense-panel bg-white/[0.02] is-${key}`}
+            type="button" key={key} className={`expense-source-card expense-panel is-${key}`}
             aria-pressed={source === key} disabled={busy}
             onClick={() => onSource(source === key ? "all" : key)}
           >
@@ -124,8 +125,8 @@ function ExpenseBreakdown({ summary, onType, onPhotos, onOwner, owner, financeEr
   const [showAll, setShowAll] = useState(false);
   return (
     <aside className="expense-sidebar">
-      <section className="expense-panel bg-white/[0.02] shadow-sm">
-        <p className="expense-eyebrow">За выбранный период</p><h2>Структура расходов</h2>
+      <section className="expense-panel">
+        <h2>Структура расходов</h2>
         {summary.types.length ? (
           <div className="expense-breakdown">
             {(showAll ? summary.types : summary.types.slice(0, 5)).map((row) => (
@@ -139,13 +140,13 @@ function ExpenseBreakdown({ summary, onType, onPhotos, onOwner, owner, financeEr
           </div>
         ) : <p className="expense-help">Добавьте расходы, чтобы увидеть распределение по статьям.</p>}
       </section>
-      <section className="expense-panel expense-receipts bg-white/[0.02]">
+      <section className="expense-panel expense-receipts">
         <span className="expense-sidebar-icon"><FileText size={20} /></span>
         <h2>Чеки и накладные</h2>
-        <p>{summary.photos} из {summary.count} записей за период с фото. Чек можно открыть в деталях расхода.</p>
+        <p>{summary.photos} из {summary.count} записей с фото</p>
         <button type="button" className="expense-text-button" disabled={!summary.photos} onClick={onPhotos}>Показать с фото<ArrowRight size={15} /></button>
       </section>
-      <button type="button" className="expense-panel expense-owner-shortcut bg-white/[0.02]" onClick={onOwner}>
+      <button type="button" className="expense-panel expense-owner-shortcut" onClick={onOwner}>
         <span className="expense-eyebrow">Расчёты с владельцем</span>
         <strong>{owner ? `${formatMoney(Math.abs(num(owner.owed)))} ₽` : "—"}</strong>
         <span>{financeError ? "Расчёты временно недоступны" : owner && owner.owed < 0 ? "Переплата владельцу · за всё время" : "Долг бизнеса · за всё время"}<ArrowRight size={16} /></span>
@@ -157,7 +158,7 @@ function ExpenseBreakdown({ summary, onType, onPhotos, onOwner, owner, financeEr
 function OwnerWorkspace({ owner, opening, loading, error, blocked, onEntry, onOpening, onDelete, onRefresh }) {
   const [showAll, setShowAll] = useState(false);
   if (error || !owner) return (
-    <div className="expense-empty expense-panel bg-white/[0.02]">
+    <div className="expense-empty expense-panel">
       {loading ? <Loader2 size={30} className="animate-spin" /> : <AlertTriangle size={30} />}
       <h2>{loading ? "Загружаем расчёты" : "Расчёты пока недоступны"}</h2>
       <p>{error || "Дождитесь загрузки данных."}</p>
@@ -167,17 +168,17 @@ function OwnerWorkspace({ owner, opening, loading, error, blocked, onEntry, onOp
   const entries = Array.isArray(owner.entries) ? owner.entries : [];
   return (
     <div className="expense-owner-workspace">
-      <section className="expense-panel expense-owner-balance bg-white/[0.02] shadow-sm">
-        <div><p className="expense-eyebrow">За всё время · независимо от периода журнала</p><h2>{owner.owed < 0 ? "Переплата владельцу" : "Бизнес должен владельцу"}</h2><strong>{formatMoney(Math.abs(num(owner.owed)))}<small>₽</small></strong><p>На старте: {formatMoney(owner.openingOwed)} ₽ · расходы из личных денег + вклады − возвраты.</p></div>
+      <section className="expense-panel expense-owner-balance">
+        <div><p className="expense-eyebrow">За всё время</p><h2>{owner.owed < 0 ? "Переплата владельцу" : "Бизнес должен владельцу"}</h2><strong>{formatMoney(Math.abs(num(owner.owed)))}<small>₽</small></strong><p>На старте {formatMoney(owner.openingOwed)} ₽ · расходы из личных денег + вклады − возвраты.</p></div>
         <div className="expense-owner-controls">
           {Object.entries(OWNER_KINDS).map(([kind, meta]) => <button type="button" className="expense-button" key={kind} disabled={blocked || kind === "reimbursement" && owner.owed <= 0} onClick={() => onEntry(kind)}>{kind === "contribution" ? <Plus size={16} /> : <ArrowDownLeft size={16} />}{meta.action}</button>)}
           <button type="button" className="expense-text-button" disabled={blocked} onClick={onOpening}><Settings2 size={15} />Остатки на начало учёта</button>
         </div>
       </section>
-      <div className="expense-owner-metrics">
-        {[["Из личных на расходы", owner.fromExpenses], ["Внесено в кассу", owner.contributions], ["Возвращено владельцу", owner.reimbursements], ["Изъято прибыли", owner.withdrawals]].map(([label, amount]) => <div key={label} className="expense-panel bg-white/[0.02]"><span>{label}</span><strong>{formatMoney(amount)} ₽</strong></div>)}
+      <div className="expense-owner-metrics workspace-metrics">
+        {[["Из личных на расходы", owner.fromExpenses], ["Внесено в кассу", owner.contributions], ["Возвращено владельцу", owner.reimbursements], ["Изъято прибыли", owner.withdrawals]].map(([label, amount]) => <div key={label} className="expense-panel"><span>{label}</span><strong>{formatMoney(amount)} ₽</strong></div>)}
       </div>
-      <section className="expense-panel expense-owner-history bg-white/[0.02]">
+      <section className="expense-panel expense-owner-history">
         <div className="expense-section-heading"><div><h2>История расчётов</h2><p>Последние 100 операций. Личные расходы учитываются в журнале расходов.</p></div><span>{entries.length}</span></div>
         {entries.length ? (showAll ? entries : entries.slice(0, 6)).map((entry) => {
           const meta = OWNER_KINDS[entry.kind] || { label: entry.kind, sign: "" };
@@ -326,13 +327,12 @@ export default function ExpensesPage({ currentProfile, workerMode = false }) {
 
   return (
     <div className="expenses-page pb-nav sm:pb-10">
-      <header className="expense-page-heading">
-        <div><p className="expense-eyebrow">Финансы / ежедневный учёт</p><h1>Расходы точки</h1><p>Каждая трата на своём месте. Понятно, за что заплатили и откуда взяли деньги.</p></div>
-        <div className="expense-heading-actions">
-          <button type="button" className="expense-button" onClick={() => load()} disabled={busy || loading} aria-label="Обновить расходы"><RefreshCw size={17} className={loading ? "animate-spin" : ""} /><span>Обновить</span></button>
-          <button type="button" className="expense-primary" disabled={blocked} onClick={() => open({ kind: "create" })}><Plus size={18} />Новый расход</button>
-        </div>
-      </header>
+      <WorkspaceHeading icon={Wallet} title="Расходы точки" description="Журнал расходов и расчёты с владельцем"
+        actions={<>
+            <button type="button" className="expense-button" onClick={() => load()} disabled={busy || loading} aria-label="Обновить расходы"><RefreshCw size={17} className={loading ? "animate-spin" : ""} /><span>Обновить</span></button>
+            <button type="button" className="expense-primary workspace-primary" disabled={blocked} onClick={() => open({ kind: "create" })}><Plus size={18} />Новый расход</button>
+        </>}
+      />
       <ExpenseError>{loadError && `${loadError}${loaded ? " Показаны последние загруженные данные." : ""}`}</ExpenseError>
       {success && <div className="expense-success" role="status"><CheckCircle2 size={18} /><span>{success}</span><button type="button" aria-label="Скрыть сообщение" onClick={() => setSuccess("")}><X size={16} /></button></div>}
       {photoWarning && <div className="expense-warning" role="alert"><Paperclip size={18} /><span>{photoWarning}</span><button type="button" className="expense-button" disabled={busy} onClick={retryPhoto}>Повторить загрузку фото</button></div>}
@@ -349,7 +349,7 @@ export default function ExpensesPage({ currentProfile, workerMode = false }) {
           <ExpenseError>{rangeInvalid && "Дата начала позже даты окончания. Исправьте диапазон."}</ExpenseError>
           <ExpenseOverview summary={summary} available={loaded && !rangeInvalid} source={source} busy={busy} onSource={setSource} />
           <div className={`expense-journal-layout ${workerMode ? "is-worker" : ""}`}>
-            <section className="expense-journal expense-panel bg-white/[0.02] shadow-sm" ref={journalRef} aria-label="Журнал расходов">
+            <section className="expense-journal expense-panel" ref={journalRef} aria-label="Журнал расходов">
               <div className="expense-section-heading">
                 <div>
                   <h2>Все записи {loaded && !rangeInvalid && <span>{visible.length}</span>}</h2>

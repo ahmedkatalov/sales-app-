@@ -1,13 +1,7 @@
-// Общие премиум-метрики для героев страниц (Товары / Расходы / Долги).
-// Держим единый визуальный язык: лёгкий спарклайн-тренд и факт-блок с иконкой.
-
-// Лёгкий инлайн-спарклайн (area + line) без зависимостей. Тянется по ширине
-// контейнера (preserveAspectRatio="none"), штрих не искажается (non-scaling-stroke).
-// id градиента выводится из цвета — разные цвета не конфликтуют на одной странице.
-export function TrendSparkline({ values = [], color = "#fb7185", className = "" }) {
+export function TrendSparkline({ values = [], color = "var(--ui-accent)", className = "" }) {
   const pts = (Array.isArray(values) ? values : []).filter((v) => Number.isFinite(v));
   const W = 100, H = 100, pad = 10;
-  let line, area;
+  let line;
   if (pts.length >= 2) {
     const min = Math.min(...pts), max = Math.max(...pts);
     const flat = max === min;
@@ -19,23 +13,13 @@ export function TrendSparkline({ values = [], color = "#fb7185", className = "" 
       return `${x.toFixed(2)} ${y.toFixed(2)}`;
     });
     line = "M" + xy.join(" L");
-    area = `${line} L${W} ${H} L0 ${H} Z`;
   } else {
     const y = (H / 2).toFixed(2);
     line = `M0 ${y} L${W} ${y}`;
-    area = `${line} L${W} ${H} L0 ${H} Z`;
   }
-  const gid = `spark-${String(color).replace(/[^a-z0-9]/gi, "")}`;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className={className} aria-hidden="true">
-      <defs>
-        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.26" />
-          <stop offset="100%" stopColor={color} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <path d={area} fill={`url(#${gid})`} />
-      <path d={line} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+      <path d={line} fill="none" stroke={color} strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }

@@ -25,12 +25,14 @@ import { BrowserRouter, useLocation, useNavigate } from 'react-router-dom';
 import HomePage from './pages/HomePage';
 import WorkPage from './pages/WorkPage';
 import POSPage from './pages/POSPage';
+import ShopPage from './pages/ShopPage';
 import PendingPaymentsPage from './pages/PendingPaymentsPage';
 import { posPreviewResponse, setPendingPreviewScenario } from './pos-preview-data';
 import { workPreviewResponse } from './work-preview-data';
-import { initAppearance, buildCss, getAppearance, PRESETS } from './theme/engine';
+import { initAppearance, applyAppearance, getAppearance, PRESETS } from './theme/engine';
 import { applyTheme, getTheme } from './theme';
 import './index.css';
+import './design-preview.css';
 
 applyTheme(getTheme());
 initAppearance();
@@ -87,6 +89,12 @@ window.fetch = async (url, options = {}) => {
   return new Response(JSON.stringify(data), { status: 200 });
 };
 
+const PREVIEW_PAGES = {
+  home: 'Сводка', work: 'Товары', pos: 'Касса', pending: 'К оплате', debts: 'Долги',
+  expenses: 'Расходы', assistant: 'Помощник', warehouse: 'Склад', sales: 'Продажи',
+  analytics: 'Аналитика', team: 'Сотрудники', finance: 'Отчёт', appearance: 'Оформление',
+  profile: 'Настройки', login: 'Вход', workspace: 'Выбор точки', shop: 'Быстрая продажа',
+};
 const PREVIEW_ROUTES = { '/home': 'home', '/work': 'work', '/pos': 'pos', '/pending-payments': 'pending', '/debts': 'debts', '/expenses': 'expenses', '/ai-warehouse': 'assistant', '/warehouse': 'warehouse', '/sales-analytics': 'sales', '/analytics': 'analytics', '/finance': 'finance', '/appearance': 'appearance', '/profile': 'profile', '/team': 'team' };
 
 function PreviewApp() {
@@ -95,7 +103,9 @@ function PreviewApp() {
   const routes = PREVIEW_ROUTES;
   const page = routes[location.pathname] || new URLSearchParams(location.search).get('page') || 'home';
   const [mode, setMode] = useState(getTheme());
-  const [shellPreview] = useState(() => new URLSearchParams(location.search).get('shell') === '1');
+  const [palette, setPalette] = useState('saved');
+  const [appearance, setPreviewAppearance] = useState(getAppearance);
+  const [shellPreview] = useState(() => new URLSearchParams(location.search).get('shell') !== '0');
   const [entryScenario, setEntryScenario] = useState('normal');
   const entryPage = page === 'login' || page === 'workspace';
   const [navRole, setNavRole] = useState('owner');
@@ -106,10 +116,10 @@ function PreviewApp() {
     if (!routedPage) return;
     const params = new URLSearchParams(location.search);
     params.set('page', routedPage);
-    if (shellPreview) params.set('shell', '1');
-    navigate(`/design-preview.html?${params}`, { replace: true });
-  }, [location.pathname, location.search, navigate, shellPreview]);
-  const previewHref = key => `/design-preview.html?page=${key}${shellPreview ? '&shell=1' : ''}`;
+    params.set('shell', shellPreview ? '1' : '0');
+    navigate(`/design-preview.html?${params}`, { replace: true, state: location.state });
+  }, [location.pathname, location.search, location.state, navigate, shellPreview]);
+  const previewHref = key => `/design-preview.html?page=${key}${shellPreview ? '' : '&shell=0'}`;
   const [scenario, setScenario] = useState('normal');
   const [debtsScenario, setDebtsScenario] = useState('normal');
   const [expensesScenario, setExpensesScenario] = useState('normal');
@@ -122,10 +132,11 @@ function PreviewApp() {
   const [teamScenario, setTeamScenario] = useState('normal');
   const [teamPoint, setTeamPoint] = useState('center');
   const immersive = page === 'pos' || page === 'assistant';
+  const fixedHeight = !entryPage && (immersive || shellPreview || page === 'shop');
   let previewPage = <HomePage />;
   if (page === 'team') previewPage = <EmployeeAnalyticsPage key={`${teamScenario}-${teamPoint}`} initialWorkspace={teamPoint === 'park' ? teamPreviewOtherWorkspace : teamPreviewWorkspace} />;
   else if (page === 'profile') previewPage = <ProfilePreview key={profileScenario} scenario={profileScenario} />;
-  else if (page === 'appearance') previewPage = <AppearancePage preview roleOverride={new URLSearchParams(location.search).get('role') === 'admin' ? 'branch_admin' : 'owner'} />;
+  else if (page === 'appearance') previewPage = <AppearancePage preview previewAppearance={appearance} previewMode={mode} roleOverride={new URLSearchParams(location.search).get('role') === 'admin' ? 'branch_admin' : 'owner'} />;
   else if (page === 'finance') previewPage = <FinanceReportPage key={financeScenario} initialWorkspace={financePreviewWorkspace} />;
   else if (page === 'analytics') previewPage = <AnalyticsPage key={analyticsScenario} initialWorkspace={analyticsPreviewWorkspace} roleOverride={analyticsScenario === 'worker' ? 'branch_admin' : 'owner'} />;
   else if (page === 'sales') previewPage = <SalesAnalyticsPage key={salesScenario} workspaceName="Noor Coffee" />;
@@ -136,23 +147,39 @@ function PreviewApp() {
   else if (page === 'pending') previewPage = <PendingPaymentsPage key={scenario} />;
   else if (page === 'work') previewPage = <WorkPage />;
   return (
-    <div style={immersive || shellPreview ? { height: '100dvh', display: 'flex', flexDirection: 'column', overflow: 'hidden' } : undefined}>
-      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', padding: '12px 24px', color: 'var(--text-muted)', fontSize: 12, borderBottom: '1px solid var(--border)' }}>
-        <span style={{ marginRight: 'auto' }}>{shellPreview ? 'Навигация · демонстрационные данные' : 'Предпросмотр · демонстрационные данные'}</span>
-        {shellPreview && <><select aria-label="Роль навигации (демо)" value={navRole} style={{background:'var(--surface)',color:'var(--text)',padding:'.4rem'}} onChange={e => { const role=e.target.value;setNavRole(role);navigate(previewHref(role === 'worker' ? 'pending' : role === 'limited' ? 'warehouse' : 'home')); }}><option value="owner">Владелец</option><option value="admin">Администратор</option><option value="worker">Кассир</option><option value="limited">Ограниченный доступ</option><option value="empty">Нет разделов</option></select><select aria-label="Точки навигации (демо)" value={navScenario} style={{background:'var(--surface)',color:'var(--text)',padding:'.4rem'}} onChange={e => setNavScenario(e.target.value)}><option value="normal">Доступные точки</option><option value="error">Ошибка точек</option><option value="empty">Нет точек</option></select></>}
-        {!shellPreview && !entryPage && Object.entries({ home: 'Главная', work: 'Товары', pos: 'Касса', pending: 'К оплате', debts: 'Долги', expenses: 'Расходы', assistant: 'Помощник', warehouse: 'Склад', sales: 'Продажи', analytics: 'Аналитика', finance: 'Отчёт', appearance: 'Оформление', profile: 'Настройки', team: 'Сотрудники', login: 'Вход', workspace: 'Выбор точки' }).map(([key, label]) => (
-          <button key={key} onClick={() => navigate(previewHref(key))}>{label}</button>
-        ))}
-        {page !== 'appearance' && <select aria-label="Проверить оформление" defaultValue="saved" style={{ background: 'var(--surface)', color: 'var(--text)', padding: '.4rem' }} onChange={(event) => {
-          const preset = PRESETS.find(preset => preset.id === event.target.value);
-          document.getElementById('appearance-style').textContent = buildCss(event.target.value === 'large' ? { ...getAppearance(), fontScale:1.2, density:'comfortable', radius:1.8 } : preset ? { ...preset.appearance, bg: preset.appearance.bg ?? null, surface: preset.appearance.surface ?? null } : getAppearance());
+    <div className={fixedHeight ? 'preview-viewport' : undefined}>
+      <div className="preview-toolbar">
+        <span title="Демонстрационные данные">Демо</span>
+        <select aria-label="Страница предпросмотра" value={page} onChange={event => {
+          setEntryScenario('normal');
+          navigate(previewHref(event.target.value));
+        }}>
+          {Object.entries(PREVIEW_PAGES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        {shellPreview && !entryPage && page !== 'shop' && <><select aria-label="Роль навигации (демо)" value={navRole} style={{background:'var(--surface)',color:'var(--text)',padding:'.4rem'}} onChange={e => { const role=e.target.value;setNavRole(role);navigate(previewHref(role === 'worker' ? 'pending' : role === 'limited' ? 'warehouse' : 'home')); }}><option value="owner">Владелец</option><option value="admin">Администратор</option><option value="worker">Кассир</option><option value="limited">Ограниченный доступ</option><option value="empty">Нет разделов</option></select><select aria-label="Точки навигации (демо)" value={navScenario} style={{background:'var(--surface)',color:'var(--text)',padding:'.4rem'}} onChange={e => setNavScenario(e.target.value)}><option value="normal">Доступные точки</option><option value="error">Ошибка точек</option><option value="empty">Нет точек</option></select></>}
+        {page !== 'appearance' && <select aria-label="Проверить оформление" value={palette} onChange={(event) => {
+          const key = event.target.value;
+          const preset = PRESETS.find(preset => preset.id === key);
+          const nextAppearance = key === 'large'
+            ? { ...getAppearance(), fontScale: 1.2, density: 'comfortable', radius: 1.8 }
+            : preset
+              ? { ...preset.appearance, bg: preset.appearance.bg ?? null, surface: preset.appearance.surface ?? null }
+              : getAppearance();
+          setPalette(key);
+          setPreviewAppearance(nextAppearance);
+          applyAppearance(nextAppearance, { cache: false });
+          if (preset || key === 'saved') {
+            const next = preset?.mode || getTheme();
+            applyTheme(next);
+            setMode(next);
+          }
         }}>
           <option value="saved">Ваше оформление</option>
           <option value="large">Крупный текст · 120%</option>
           {PRESETS.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
         </select>}
-        {page !== 'appearance' && !shellPreview && !entryPage && <button onClick={() => { const next = mode === 'dark' ? 'light' : 'dark'; applyTheme(next); setMode(next); }}>{mode === 'dark' ? 'Светлая тема' : 'Тёмная тема'}</button>}
-        {entryPage && <><button onClick={() => {setEntryScenario('normal');navigate(previewHref('login'));}}>Вход</button><button onClick={() => {setEntryScenario('normal');navigate(previewHref('workspace'));}}>Выбор точки</button><span style={{fontSize:11}}>Демо: любые вымышленные логин и пароль · код 123456 · данные аккаунта не меняются</span><select aria-label="Сценарий входа (демо)" value={entryScenario} style={{background:'var(--surface)',color:'var(--text)',padding:'.4rem'}} onChange={e => setEntryScenario(e.target.value)}>{Object.entries(page === 'login' ? {normal:'Ввод данных',otp:'Код отправлен',restored:'Возврат после перезагрузки','request-error':'Нет сети','rate-limit':'Слишком много попыток','expired-code':'Код истёк','invalid-response':'Неполный ответ входа'} : {normal:'Доступные точки','load-error':'Ошибка и повтор загрузки',empty:'Нет доступа',single:'Одна точка','invalid-points':'Неполные данные','long-name':'Длинное название','select-error':'Ошибка открытия'}).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></>}
+        {page !== 'appearance' && (!shellPreview || immersive || page === 'shop') && !entryPage && <button onClick={() => { const next = mode === 'dark' ? 'light' : 'dark'; applyTheme(next); setMode(next); }}>{mode === 'dark' ? 'Светлая тема' : 'Тёмная тема'}</button>}
+        {entryPage && <><span className="preview-entry-info">Вымышленные данные · код 123456</span><select aria-label="Сценарий входа (демо)" value={entryScenario} style={{background:'var(--surface)',color:'var(--text)',padding:'.4rem'}} onChange={e => setEntryScenario(e.target.value)}>{Object.entries(page === 'login' ? {normal:'Ввод данных',otp:'Код отправлен',restored:'Возврат после перезагрузки','request-error':'Нет сети','rate-limit':'Слишком много попыток','expired-code':'Код истёк','invalid-response':'Неполный ответ входа'} : {normal:'Доступные точки','load-error':'Ошибка и повтор загрузки',empty:'Нет доступа',single:'Одна точка','invalid-points':'Неполные данные','long-name':'Длинное название','select-error':'Ошибка открытия'}).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></>}
         {page === 'team' && <><select aria-label="Состояние сотрудников (демо)" value={teamScenario} style={{ background:'var(--surface)',color:'var(--text)',padding:'.4rem' }} onChange={e => { setTeamPreviewScenario(e.target.value); setTeamScenario(e.target.value); }}>{Object.entries({normal:'Продажи команды',empty:'Нет продаж',zero:'Чеки с нулевой суммой',negative:'Отрицательные суммы',unassigned:'Без продавца',other:'Другие способы оплаты','load-error':'Ошибка загрузки','refresh-error':'Ошибка обновления',invalid:'Неполный отчёт',denied:'Нет доступа'}).map(([value,label]) => <option key={value} value={value}>Демо · {label}</option>)}</select><select aria-label="Точка сотрудников (демо)" value={teamPoint} style={{ background:'var(--surface)',color:'var(--text)',padding:'.4rem' }} onChange={e => setTeamPoint(e.target.value)}><option value="center">Центр</option><option value="park">Парк</option></select></>}
         {page === 'profile' && <select aria-label="Состояние настроек (демо)" value={profileScenario} style={{ background: 'var(--surface)', color: 'var(--text)', padding: '.4rem' }} onChange={event => { setProfilePreviewScenario(event.target.value); setProfileScenario(event.target.value); }}>{Object.entries({normal:'Настройки владельца',empty:'Пустые списки','load-error':'Ошибка загрузки','save-error':'Ошибка сохранения','refresh-error':'Сбой после сохранения','settings-error':'Настройки недоступны','managed-error':'Профили логина недоступны',invalid:'Неполные права',admin:'Администратор'}).map(([value,label]) => <option key={value} value={value}>Демо · {label}</option>)}</select>}
         {page === 'finance' && (
@@ -248,12 +275,12 @@ function PreviewApp() {
           </select>
         )}
       </div>
-      {entryPage ? <EntryPreview key={`${page}-${entryScenario}`} page={page} scenario={entryScenario} themeControl={<button className="entry-secondary" type="button" onClick={() => {const next=mode === 'dark' ? 'light' : 'dark';applyTheme(next);setMode(next);}}>{mode === 'dark' ? 'Светлая тема' : 'Тёмная тема'}</button>} /> : shellPreview ? <NavigationPreview role={navRole} scenario={navScenario} mode={navMode} setMode={setNavMode} theme={mode} onThemeChange={next => { applyTheme(next); setMode(next); }} immersive={immersive} currentPath={Object.keys(routes).find(path => routes[path] === page) || '/home'} resolvePath={path => previewHref(routes[path] || 'home')}>
+      {entryPage ? <EntryPreview key={`${page}-${entryScenario}`} page={page} scenario={entryScenario} themeControl={<button className="entry-secondary" type="button" onClick={() => {const next=mode === 'dark' ? 'light' : 'dark';applyTheme(next);setMode(next);}}>{mode === 'dark' ? 'Светлая тема' : 'Тёмная тема'}</button>} /> : page === 'shop' ? <ShopPage /> : shellPreview ? <NavigationPreview role={navRole} scenario={navScenario} mode={navMode} setMode={setNavMode} theme={mode} onThemeChange={next => { applyTheme(next); setMode(next); }} immersive={immersive} currentPath={Object.keys(routes).find(path => routes[path] === page) || '/home'} resolvePath={path => previewHref(routes[path] || 'home')}>
         {page === 'pos' ? <POSPage currentProfile={{ id:1,name:'Анна' }} ownerName="Анна" onExit={() => navigate(previewHref('home'))} /> : previewPage}
       </NavigationPreview> : page === 'pos' ? (
         <POSPage currentProfile={{ id: 1, name: 'Анна' }} ownerName="Анна" onExit={() => navigate('/design-preview.html?page=work')} />
       ) : page === 'assistant' ? previewPage : (
-        <div style={{ padding: 'clamp(16px, 3vw, 40px)', maxWidth: 1600, margin: 'auto' }}>
+        <div className="preview-content">
           {previewPage}
         </div>
       )}

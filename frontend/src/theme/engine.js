@@ -11,7 +11,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 const KEY_APPEARANCE = "sales_app_appearance";
-const KEY_APPEARANCE_CSS = "sales_app_appearance_css";
+const KEY_APPEARANCE_CSS = "sales_app_appearance_css_v2";
 const KEY_THEMES = "sales_app_themes";
 const KEY_HIDDEN_PRESETS = "sales_app_hidden_presets";
 const STYLE_ID = "appearance-style";
@@ -25,12 +25,12 @@ export const DEFAULT_APPEARANCE = {
   warning: null,
   error: null,
   info: null,
-  bg: "#0a0e17",     // цвет фона приложения — глубокий тёмный (плоский премиум-вид)
-  surface: "#141a28", // цвет блоков/карточек — сплошной, без стекла (разделение держат бордеры)
+  bg: "#08090a",
+  surface: "#18191b",
   radius: 1,         // множитель скругления (0 = острые, 1.8 = «таблетка»)
   glass: false,      // стеклянные поверхности (backdrop-blur) — по умолчанию выкл (плоский вид)
   blur: 1,           // множитель силы размытия стекла
-  shadow: "soft",    // soft | none | strong(glow)
+  shadow: "soft",    // soft | none | strong
   font: "system",    // system | rounded | serif | mono
   fontScale: 1,      // масштаб шрифта (0.9 … 1.15)
   density: "normal", // compact | normal | comfortable
@@ -47,7 +47,7 @@ export const FONT_STACKS = {
 
 export const FONT_LABELS = { system: "Системный", rounded: "Округлый", serif: "Серифный", mono: "Моно" };
 export const DENSITY_LABELS = { compact: "Плотно", normal: "Обычно", comfortable: "Просторно" };
-export const SHADOW_LABELS = { soft: "Мягкие", none: "Без теней", strong: "Свечение" };
+export const SHADOW_LABELS = { soft: "Мягкие", none: "Без теней", strong: "Глубокие" };
 
 export const RADIUS_PRESETS = {
   sharp: 0, minimal: 0.5, modern: 1, rounded: 1.35, apple: 1.2, material: 0.75, pill: 1.8,
@@ -190,8 +190,7 @@ export function buildCss(appearanceInput) {
   applyColor(a.error, FAMILY_MAP.error);
   applyColor(a.info, FAMILY_MAP.info);
 
-  // Бренд-градиент (кнопки/CTA)
-  if (a.accent) { root.push(`--brand:${a.accent};`); }
+  if (a.accent) root.push(`--brand:${a.accent};`);
   if (a.accent2) { root.push(`--brand-2:${a.accent2};`); }
 
   // Скругление (только при отличии от дефолта — иначе не трогаем токены Tailwind)
@@ -254,11 +253,9 @@ export function buildCss(appearanceInput) {
 
   // Тени
   if (a.shadow === "none") {
-    blocks.push(`html:root{--shadow-card:none;}`);
-    blocks.push(`[class*="shadow-"]{box-shadow:none!important;}`);
-  } else if (a.shadow === "strong" && a.accent) {
-    blocks.push(`html:root{--shadow-card:0 10px 40px -12px ${a.accent}55,0 4px 14px -6px ${a.accent}33;}`);
-    blocks.push(`[class*="shadow-"]{box-shadow:0 10px 40px -12px ${a.accent}55,0 4px 14px -6px ${a.accent}33!important;}`);
+    blocks.push(`html:root{--shadow-card:none;--ui-shadow-float:none;}`);
+  } else if (a.shadow === "strong") {
+    blocks.push(`html:root{--shadow-card:0 8px 22px -15px rgb(0 0 0 / .38);--ui-shadow-float:0 25px 60px -22px rgb(0 0 0 / .58);}`);
   }
 
   // Анимации выкл
@@ -278,47 +275,15 @@ export function buildCss(appearanceInput) {
   // перекраска токенов (см. index.css [data-theme="light"]) — она сама светлая.
   const DARK = ':root:not([data-theme="light"])';
 
-  // Цвет фона приложения: красим body, сплошную оболочку приложения/логина
-  // (bg-[#0a0e17] — корневой фон под контентом) и гасим страничные
-  // градиент-подложки героев.
-  if (a.bg) {
-    blocks.push(`${DARK}{--page-bg:${a.bg};}`);
-    blocks.push(`${DARK} body{background-color:${a.bg}!important;}`);
-    blocks.push(`${DARK} [class*="bg-[#0a0e17]"]{background-color:${a.bg}!important;}`);
-    blocks.push(`${DARK} [class*="bg-[linear-gradient"],${DARK} [class*="bg-[radial-gradient"]{background-image:none!important;background-color:${a.bg}!important;}`);
-  }
-
-  // Цвет блоков/карточек: переопределяем «карточные» полупрозрачные поверхности
-  // (bg-white/[0.0X] — именно карточки; bg-white/5 и /10 — это кнопки/чипы, их не трогаем).
-  if (a.surface) {
-    blocks.push(`${DARK}{--surface:${a.surface};--surface-2:${a.surface};}`);
-    const base = ["0.02", "0.03", "0.04", "0.045", "0.05", "0.06", "0.07", "0.08"]
-      .map((o) => `[class*="bg-white/[${o}]"]`);
-    // Кастомный «Цвет блоков» распространяем шире — на сплошные тёмные панели,
-    // слейтовые «колодцы» и hex-литералы, чтобы цвет применялся везде, где есть
-    // блок/панель (в т.ч. на страницах со старой разметкой и в сайдбаре).
-    // На ДЕФОЛТНОМ значении оставляем узкий набор, чтобы не менять базовый вид
-    // (вложенные колодцы/сайдбар остаются как задумано по умолчанию).
-    const extra = a.surface === DEFAULT_APPEARANCE.surface ? [] : [
-      `[class*="bg-slate-950"]`,
-      `[class*="bg-slate-900"]`,
-      `[class*="bg-[#0f172a]"]`,
-      `[class*="bg-[#111827]"]`,
-      `[class*="bg-[#141a28]"]`,
-      `[class*="bg-[#0d1424]"]`,
-      `[class*="bg-[#0b1020]"]`,
-      `[class*="bg-[#0a1122]"]`,
-      `[class*="bg-[#0c111d]"]`,
-    ];
-    const sel = [...base, ...extra].map((s) => `${DARK} ${s}`).join(",");
-    blocks.push(`${sel}{background-color:${a.surface}!important;}`);
-  }
+  const isHexColor = (value) => typeof value === "string" && /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(value);
+  if (isHexColor(a.bg)) blocks.push(`${DARK}{--appearance-bg:${a.bg};}`);
+  if (isHexColor(a.surface)) blocks.push(`${DARK}{--appearance-surface:${a.surface};}`);
 
   return blocks.join("\n");
 }
 
 // ── Применение / хранение ────────────────────────────────────────────
-export function applyAppearance(appearance) {
+export function applyAppearance(appearance, { cache = true } = {}) {
   if (typeof document === "undefined") return;
   const css = buildCss(appearance);
   let el = document.getElementById(STYLE_ID);
@@ -328,7 +293,9 @@ export function applyAppearance(appearance) {
     document.head.appendChild(el);
   }
   el.textContent = css;
-  try { localStorage.setItem(KEY_APPEARANCE_CSS, css); } catch { /* ignore */ }
+  if (cache) {
+    try { localStorage.setItem(KEY_APPEARANCE_CSS, css); } catch { /* ignore */ }
+  }
 }
 
 export function getAppearance() {

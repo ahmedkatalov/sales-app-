@@ -11,25 +11,86 @@ html:root .smart-modal-panel {
   background: var(--surface-opaque) !important;
   color: var(--text);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow-card);
+  border-radius: var(--ui-radius-lg);
+  box-shadow: var(--ui-shadow-float);
   isolation: isolate;
+  animation: modal-rise .2s cubic-bezier(.18,.76,.28,1);
 }
-.smart-modal-panel > div:last-child { overscroll-behavior: contain; }
-.smart-modal-panel > div:first-child { background: var(--surface-2); border-color: var(--border); backdrop-filter: none; -webkit-backdrop-filter: none; }
-.smart-modal-panel > div:first-child h2, .smart-modal-panel > div:last-child { color: var(--text); }
-.smart-modal-panel > div:first-child p { color: var(--text-muted); }
+@keyframes modal-rise { from { transform: translateY(.5rem); } to { transform: none; } }
+.app-modal-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  flex-shrink: 0;
+  min-height: 3.7rem;
+  padding: calc(var(--spacing) * 3) calc(var(--spacing) * 5);
+  background: var(--surface);
+  border-bottom: 1px solid var(--ui-rule);
+}
+.app-modal-heading h2 { color: var(--text); font-size: 1.17rem; font-weight: 670; line-height: 1.2; letter-spacing: -.02em; }
+.app-modal-heading p { color: var(--text-muted); font-size: .72rem; line-height: 1.3; margin-bottom: .25rem; }
+.app-modal-close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: max(40px, 2.5rem);
+  height: max(40px, 2.5rem);
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius);
+  color: var(--text-muted);
+}
+.app-modal-close:hover { background: var(--surface-hover); color: var(--text); }
+.app-modal-body {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: calc(var(--spacing) * 5);
+  color: var(--text);
+}
+.app-modal-footer {
+  flex-shrink: 0;
+  padding: calc(var(--spacing) * 3) calc(var(--spacing) * 5);
+  border-top: 1px solid var(--ui-rule);
+  background: var(--ui-field);
+}
 .smart-modal-panel, .smart-modal-panel * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb,var(--text-muted) 45%,transparent) transparent; }
 .smart-modal-panel ::-webkit-scrollbar { width: 7px; height: 7px; }
 .smart-modal-panel ::-webkit-scrollbar-thumb { background: color-mix(in srgb,var(--text-muted) 45%,transparent); border-radius: 1rem; }
-/* Legacy light forms use neutral surfaces and text rather than a forced dark palette. */
-html[data-theme="light"] .smart-modal-panel.legacy-light :is(.bg-white,.bg-slate-50,.bg-slate-100) { background: var(--surface-2) !important; }
-html[data-theme="light"] .smart-modal-panel.legacy-light :is(.text-slate-950,.text-slate-900,.text-slate-800) { color: var(--text) !important; }
-html[data-theme="light"] .smart-modal-panel.legacy-light :is(.text-slate-700,.text-slate-600,.text-slate-500,.text-slate-400) { color: var(--text-muted) !important; }
-html[data-theme="light"] .smart-modal-panel.legacy-light :is(.border,.border-t,.border-b,.border-y,.border-slate-100,.border-slate-200) { border-color: var(--border) !important; }
-html[data-theme="light"] .smart-modal-panel.legacy-light :is(input,select,textarea,.input,.btn-white) { background: var(--surface-2) !important; color: var(--text) !important; border-color: var(--border) !important; }
-html[data-theme="light"] .smart-modal-panel.legacy-light :is(input,textarea)::placeholder { color: var(--text-muted) !important; }
+/* Older form utilities use the same surface and foreground tokens in both modes. */
+.smart-modal-panel.legacy-light :is(.bg-white, .bg-slate-50, .bg-slate-100, thead) { background: var(--ui-field) !important; }
+.smart-modal-panel.legacy-light :is(.text-slate-950, .text-slate-900, .text-slate-800) { color: var(--text) !important; }
+.smart-modal-panel.legacy-light :is(.text-slate-700, .text-slate-600, .text-slate-500, .text-slate-400) { color: var(--text-muted) !important; }
+.smart-modal-panel.legacy-light :is(.border, .border-t, .border-b, .border-y, .border-slate-100, .border-slate-200) { border-color: var(--border) !important; }
+.smart-modal-panel.legacy-light .divide-y > :not([hidden]) ~ :not([hidden]) { border-color: var(--border); }
+.smart-modal-panel.legacy-light :is(.bg-blue-50, .bg-emerald-50, .bg-red-50, .bg-yellow-50) { background: color-mix(in srgb, var(--modal-tint) 13%, transparent) !important; }
+.smart-modal-panel.legacy-light .bg-blue-50 { --modal-tint: var(--brand); }
+.smart-modal-panel.legacy-light .bg-emerald-50 { --modal-tint: var(--color-emerald-400); }
+.smart-modal-panel.legacy-light .bg-red-50 { --modal-tint: var(--color-rose-400); }
+.smart-modal-panel.legacy-light .bg-yellow-50 { --modal-tint: var(--color-amber-400); }
+.smart-modal-panel.legacy-light :is(.text-blue-700, .text-blue-600, [class~="text-blue-900/70"]) { color: var(--ui-accent) !important; }
+.smart-modal-panel.legacy-light :is(.text-red-800, .text-red-600) { color: var(--color-rose-400) !important; }
+.smart-modal-panel.legacy-light .text-yellow-800 { color: var(--color-amber-400) !important; }
+.smart-modal-panel.legacy-light :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea, .input, .btn-white) {
+  background: var(--ui-field) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border) !important;
+  box-shadow: none !important;
+}
+.smart-modal-panel.legacy-light :is(input, textarea)::placeholder { color: var(--text-muted) !important; }
+.smart-modal-panel.legacy-light :is(input, select, textarea, .input):focus {
+  border-color: var(--ui-focus) !important;
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 1px;
+}
+.smart-modal-panel.legacy-light .btn-white:hover { background: var(--surface-hover) !important; }
+.smart-modal-panel.legacy-light .btn-blue { background: var(--ui-primary-bg) !important; color: var(--ui-primary-ink) !important; }
 @media(max-width:639px) {
   .app-modal-overlay { --modal-edge: .75rem; padding: .75rem .75rem max(.75rem,env(safe-area-inset-bottom)); }
   .app-modal-align { align-items: flex-end; }
   html:root .smart-modal-panel { max-height: calc(100dvh - .75rem - max(.75rem,env(safe-area-inset-bottom))); }
+  .app-modal-heading, .app-modal-body, .app-modal-footer { padding-inline: calc(var(--spacing) * 4); }
+  .app-modal-close { min-width: 44px; min-height: 44px; }
+  .app-modal-body :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea) { font-size: max(16px, .85rem); }
 }

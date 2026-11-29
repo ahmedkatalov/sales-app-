@@ -1,17 +1,40 @@
 import "./POSPage.css";
+import "./POSDialogs.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { del, get, getSession, post } from "../api";
 import Modal from "../components/Modal";
 import PendingPaymentsModal from "../components/PendingPaymentsModal";
-import { formatMoney, money, num, businessISO, prettyName } from "../utils/format";
+import { asArray, formatMoney, money, num, businessISO, prettyName } from "../utils/format";
 import { UNIT_LABELS, getWarehouseUnitCost } from "../utils/menu";
 import { useIngredientSuggest } from "../hooks/useIngredientSuggest";
-import { ChevronLeft, ChevronRight, Search, LayoutGrid, FolderOpen, Settings, ShoppingBag, ArrowRight, Sparkles, Plus, Minus, Package, AlertTriangle, Check, X, Lightbulb, Clock, Wallet, CreditCard, Trash2, Receipt, ClipboardList } from "lucide-react";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import useDialogFocus from "../utils/useDialogFocus";
+import {
+  AlertTriangle, ArrowRight, Banknote, Check, ChevronLeft, ChevronRight, ClipboardList,
+  Clock, Clock3, Coffee, CreditCard, Croissant, CupSoda, HandCoins, LayoutGrid, Lightbulb,
+  MapPin, MessageSquare, Minus, Package, PenLine, Plus, Receipt, ReceiptText, Search, Settings, Trash2, UserRound,
+  Utensils, Wallet, X,
+} from "lucide-react";
 
 // Бизнес-дата на N дней назад (0 = сегодня) с учётом времени открытия точки.
 // Вне компонента — eslint (react-hooks/purity) не любит Date.now/new Date в теле.
 const businessDayISO = (daysAgo = 0) => businessISO(new Date(Date.now() - daysAgo * 86400000));
+const receiptDrawerQuery = "(max-width: 900px), (max-width: 1100px) and (orientation: portrait)";
+const lineTotal = (item) => money(item.price) * money(item.qty);
+const categoryIcons = [
+  [/кофе|эспрессо|капучино|латте/i, Coffee],
+  [/выпечк|круассан|десерт|пекарн/i, Croissant],
+  [/напитк|лимонад|фреш|сок|тоник|коктейл/i, CupSoda],
+  [/завтрак|салат|закуск|горяч|кухня/i, Utensils],
+];
+
+function categoryIcon(name, section) {
+  return categoryIcons.find(([pattern]) => pattern.test(name))?.[1]
+    ?? categoryIcons.find(([pattern]) => pattern.test(section))?.[1]
+    ?? LayoutGrid;
+}
 
 const RECIPE_UNITS = [
   ["g", "г"],
@@ -165,29 +188,31 @@ function SmartIngredientInputPOS({ value, onChange, warehouseItems = [], onSelec
   return (
     <div className="relative sm:col-span-1" ref={wrapRef}>
       <div className="relative flex items-center">
-        <Sparkles size={14} strokeWidth={2.4} className="pointer-events-none absolute left-3 text-violet-300" />
+        <Search size={15} strokeWidth={1.7} className="pos-dialog-muted pointer-events-none absolute left-3" aria-hidden="true" />
         <input ref={inputRef} type="text" value={value}
           onChange={(e) => { onChange(e.target.value); setOpen(true); }}
           onFocus={() => setOpen(true)}
-          placeholder="Введите название — AI найдёт правильное..."
-          className="w-full rounded-2xl border border-violet-400/30 bg-violet-500/8 py-2.5 pl-8 pr-8 text-sm font-bold text-white outline-none placeholder:text-slate-500 focus:border-violet-400/60 focus:ring-2 focus:ring-violet-500/20"
+          placeholder="Название ингредиента"
+          aria-label="Название ингредиента"
+          className="pos-dialog-input w-full py-2.5 pl-9 pr-8 text-sm"
         />
-        {aiLoading && <span className="absolute right-3"><span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-violet-400/30 border-t-violet-400" /></span>}
+        {aiLoading && <span className="absolute right-3"><span className="pos-dialog-spinner" /></span>}
       </div>
       {open && merged.length > 0 && rect && createPortal(
         <div data-pos-ingredient-dropdown
           style={{ position: "fixed", left: rect.left, top: rect.top, width: rect.width, zIndex: 80 }}
-          className="overflow-hidden rounded-2xl border border-white/[0.08] bg-slate-900 shadow-lg shadow-black/50">
+          className="pos-ingredient-popup">
           {merged.map((s) => (
             <button key={s.key} type="button" onMouseDown={(e) => { e.preventDefault(); handleSelect(s); }}
-              className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-white/8">
-              <span className={`shrink-0 rounded-lg px-2 py-0.5 text-[10px] font-semibold ${s.source === "warehouse" ? "bg-emerald-500/20 text-emerald-300" : "bg-violet-500/20 text-violet-300"}`}>
-                {s.source === "warehouse" ? "склад" : "AI"}
-              </span>
+              className="flex w-full items-center gap-3 px-3 py-2.5 text-left">
+              <Package size={16} className="pos-dialog-muted shrink-0" strokeWidth={1.7} aria-hidden="true" />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-white">{s.name}</p>
-                {s.sub && <p className="text-xs text-slate-400">{s.sub}</p>}
+                <p className="truncate text-sm font-semibold">{s.name}</p>
+                {s.sub && <p className="pos-dialog-muted text-xs">{s.sub}</p>}
               </div>
+              <span className="pos-dialog-muted shrink-0 text-[0.65rem]">
+                {s.source === "warehouse" ? "Склад" : "Подсказка"}
+              </span>
             </button>
           ))}
         </div>,
@@ -198,7 +223,15 @@ function SmartIngredientInputPOS({ value, onChange, warehouseItems = [], onSelec
 }
 // ─────────────────────────────────────────────────────────────────────────────
 
-export default function POSPage({ currentProfile, ownerName, openProfile, isWorker, employees = [], onProfileChange, onExit }) {
+export default function POSPage(props) {
+  const { search } = useLocation();
+  const requestedOrderId = Number(new URLSearchParams(search).get("addTo"));
+  const routeOrderId = Number.isSafeInteger(requestedOrderId) && requestedOrderId > 0 ? requestedOrderId : null;
+  return <Register key={routeOrderId ?? "new"} {...props} routeOrderId={routeOrderId} />;
+}
+
+function Register({ currentProfile, ownerName, openProfile, isWorker, employees = [], onProfileChange, onExit, routeOrderId }) {
+  const navigate = useNavigate();
   const session = getSession();
   const isWorkspaceUser =
     session?.role === "worker" || session?.role === "workspace";
@@ -217,11 +250,18 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
     if (menuScrollRef.current) menuScrollRef.current.scrollTop = 0;
   }, [selectedSectionId, openedCategory?.id, search]);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const receiptDrawer = useMediaQuery(receiptDrawerQuery);
+  const receiptRef = useRef(null);
   const [menuToolsOpen, setMenuToolsOpen] = useState(false);
   const [menuLoading, setMenuLoading] = useState(true);
   const [menuLoadError, setMenuLoadError] = useState("");
 
   const [cart, setCart] = useState([]);
+  const [inlineOrder, setInlineOrder] = useState(null);
+  const [routeOrder, setRouteOrder] = useState(null);
+  const [additions, setAdditions] = useState([]);
+  const additionRequestRef = useRef(null);
+  const [retryAddition, setRetryAddition] = useState(false);
   const [discount, setDiscount] = useState("");
   const [paymentModal, setPaymentModal] = useState(false);
   const [customModal, setCustomModal] = useState(false); // «доп. позиция»: свободная продажа по названию+цене
@@ -341,7 +381,7 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
   const switchReceiptsDay = (day) => { setReceiptsDay(day); loadReceipts(day); };
 
   // «К оплате» прямо из кассы: счётчик отложенных чеков + модалка приёма оплаты.
-  const [pendingModal, setPendingModal] = useState(false);
+  const [pendingModal, setPendingModal] = useState(null);
   const [pendingCount, setPendingCount] = useState(0);
   const refreshPendingCount = useCallback(async () => {
     try {
@@ -355,6 +395,19 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
     window.addEventListener("sales-pending-change", onChange);
     return () => window.removeEventListener("sales-pending-change", onChange);
   }, [refreshPendingCount]);
+
+  useEffect(() => {
+    if (routeOrderId === null) return;
+    let active = true;
+    get("/pending-sales").then((list) => {
+      if (!active) return;
+      const sale = asArray(list).find((item) => Number(item.id) === routeOrderId);
+      setRouteOrder({ id: routeOrderId, sale, error: sale ? "" : "Этот чек уже оплачен или отменён." });
+    }).catch((error) => {
+      if (active) setRouteOrder({ id: routeOrderId, error: error.message || "Не удалось загрузить чек." });
+    });
+    return () => { active = false; };
+  }, [routeOrderId]);
 
   // Онлайн-заказы с сайта: вкладка «Заказы» в кассе. Опрашиваем каждые 5с — новый
   // заказ появляется САМ, без перезагрузки, со звонком.
@@ -567,7 +620,11 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
   const safe_categories = Array.isArray(categories) ? categories : [];
   const safe_cards = Array.isArray(cards) ? cards : [];
   const safe_warehouseItems = Array.isArray(warehouseItems) ? warehouseItems : [];
-  const safe_cart = Array.isArray(cart) ? cart : [];
+  const pendingOrder = inlineOrder || (routeOrder?.id === routeOrderId ? routeOrder?.sale : null);
+  const editingOrder = Boolean(pendingOrder);
+  const safe_cart = asArray(editingOrder ? additions : cart);
+  const setDraftItems = editingOrder ? setAdditions : setCart;
+  const additionsLocked = editingOrder && (submitting || retryAddition);
   const safe_debtCustomers = Array.isArray(debtCustomers) ? debtCustomers : [];
   const safe_recipe = Array.isArray(recipe) ? recipe : [];
 
@@ -646,10 +703,15 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
     [products]
   );
 
-  const subtotal = safe_cart.reduce((s, i) => s + money(i.price) * money(i.qty), 0);
+  const existingItems = asArray(pendingOrder?.items);
+  const addedSubtotal = safe_cart.reduce((sum, item) => sum + lineTotal(item), 0);
+  const existingSubtotal = editingOrder
+    ? num(pendingOrder.subtotal ?? existingItems.reduce((sum, item) => sum + lineTotal(item), 0))
+    : 0;
+  const subtotal = existingSubtotal + addedSubtotal;
   // Скидка 0..100% — как жёстко клампит бэкенд (sales_handlers.go), иначе итог
   // на экране расходится с записанной суммой продажи (напр. отрицательная скидка).
-  const discountPct = Math.min(100, Math.max(0, num(discount)));
+  const discountPct = Math.min(100, Math.max(0, num(editingOrder ? pendingOrder.discountPercent : discount)));
   const discountAmount = (subtotal * discountPct) / 100;
   const total = Math.max(0, subtotal - discountAmount);
   const change =
@@ -740,7 +802,8 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
   };
 
   const addToCart = (p) => {
-    setCart((prev) => {
+    if (additionsLocked) return;
+    setDraftItems((prev) => {
       const exists = prev.find((i) => i.productId === p.id);
 
       if (exists) {
@@ -766,12 +829,14 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
   // Доп. позиция: свободная продажа по названию + цене (нет в меню). productId<0 —
   // уникальный локальный ключ; на бэк уйдёт как productId 0 (без списания склада).
   const addCustomItem = () => {
+    if (additionsLocked) return;
     const name = customForm.name.trim();
     const price = num(customForm.price);
     const qty = Math.max(1, Math.floor(num(customForm.qty) || 1));
     if (!name) return setError("Введите название позиции");
-    if (price <= 0) return setError("Введите цену больше нуля");
-    setCart((prev) => [
+    if (!Number.isFinite(price) || price <= 0) return setError("Введите цену больше нуля");
+    if (!Number.isFinite(qty)) return setError("Введите количество");
+    setDraftItems((prev) => [
       ...prev,
       { productId: -(Date.now() + Math.floor(Math.random() * 1000)), name, type: "Доп. позиция", qty, price, cost: 0, custom: true },
     ]);
@@ -781,7 +846,8 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
   };
 
   const decreaseCartItem = (id) => {
-    setCart((prev) =>
+    if (additionsLocked) return;
+    setDraftItems((prev) =>
       prev
         .map((x) => (x.productId === id ? { ...x, qty: x.qty - 1 } : x))
         .filter((x) => x.qty > 0)
@@ -789,14 +855,16 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
   };
 
   const increaseCartItem = (id) => {
-    setCart((prev) =>
+    if (additionsLocked) return;
+    setDraftItems((prev) =>
       prev.map((x) => (x.productId === id ? { ...x, qty: x.qty + 1 } : x))
     );
   };
 
   const clearCart = () => {
-    if (!window.confirm(`Очистить чек (${safe_cart.length} поз.)?`)) return;
-    setCart([]);
+    if (additionsLocked || !window.confirm(editingOrder ? "Убрать все новые позиции?" : `Очистить чек (${safe_cart.length} поз.)?`)) return;
+    setDraftItems([]);
+    if (editingOrder) return;
     setDiscount("");
     setPaidAmount("");
     setCardId("");
@@ -907,22 +975,85 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
     }
   };
 
-  const salePayload = (override = {}) => ({
-    employeeId: currentProfile?.id ? Number(currentProfile.id) : 0,
-    employeeName: activeWorkerName,
-    sellerName: activeWorkerName,
-    discountPercent: discountPct,
-    items: safe_cart.map((item) => ({
-      productId: Math.max(0, Number(item.productId || item.id || 0)), // доп. позиция (productId<0) уходит как 0
-
+  const draftPayload = () => safe_cart.map((item) => ({
+      productId: Math.max(0, Number(item.productId || item.id || 0)),
       name: item.name,
       type: item.type,
       qty: num(item.qty),
       price: num(item.price),
       cost: num(item.cost),
-    })),
+  }));
+  const salePayload = (override = {}) => ({
+    employeeId: currentProfile?.id ? Number(currentProfile.id) : 0,
+    employeeName: activeWorkerName,
+    sellerName: activeWorkerName,
+    discountPercent: discountPct,
+    items: draftPayload(),
     ...override,
   });
+
+  const startAddition = (sale) => {
+    setPendingModal(null);
+    setInlineOrder(sale);
+    setAdditions([]);
+    setMenuToolsOpen(false);
+    setOpenedCategory(null);
+    setSelectedSectionId("all");
+    setSearch("");
+    setError("");
+  };
+
+  const returnToPending = (message = "") => {
+    const id = pendingOrder?.id ?? routeOrderId;
+    setInlineOrder(null);
+    setAdditions([]);
+    setMobileCartOpen(false);
+    setError("");
+    setRetryAddition(false);
+    additionRequestRef.current = null;
+    if (inlineOrder) {
+      setPendingModal({ id, message });
+    } else {
+      navigate(`/pending-payments${id ? `?order=${id}` : ""}`, { replace: true, state: { additionMessage: message } });
+    }
+  };
+
+  const cancelAddition = () => {
+    if (submittingRef.current) return;
+    const warning = retryAddition
+      ? "Ответ о сохранении не получен. Вернуться к списку и проверить заказ?"
+      : "Вернуться к заказу без добавленных позиций?";
+    if (safe_cart.length && !window.confirm(warning)) return;
+    returnToPending();
+  };
+
+  const saveAddition = async () => {
+    if (!editingOrder || !safe_cart.length || submittingRef.current) return;
+    const payload = additionRequestRef.current || {
+      items: draftPayload(),
+      clientRef: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    };
+    additionRequestRef.current = payload;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setError("");
+    try {
+      const saved = await post(`/pending-sales/${pendingOrder.id}/items`, payload);
+      if (Number(saved?.id) !== Number(pendingOrder.id)) throw new Error("Сервер не подтвердил дополнение");
+      window.dispatchEvent(new Event("sales-pending-change"));
+      returnToPending(`Чек №${saved.id} дополнен · к оплате ${formatMoney(saved.total)} ₽`);
+    } catch (err) {
+      const unknown = !err.status || err.status >= 500;
+      if (!unknown) additionRequestRef.current = null;
+      setRetryAddition(unknown);
+      setError(unknown
+        ? "Сохранение не подтверждено. Повторите запрос — позиции не добавятся дважды."
+        : err.message || "Не удалось дополнить заказ.");
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  };
 
   const resetSale = async () => {
     setMobileCartOpen(false);
@@ -1010,47 +1141,92 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
     }
   };
 
-  return (
-    <div className={`pos-shell ${mobileCartOpen ? "pos-cart-open" : ""}`}>
-      <div className="pos-inner">
-        <header className="pos-header">
-          <div className="pos-brand">
-            <button type="button" onClick={onExit} className="pos-icon-button" aria-label="Выйти из кассы" title="Выйти из кассы"><ChevronLeft size={21} /></button>
-            <div><p className="pos-eyebrow">Продажи</p><h1>Касса</h1></div>
-            <button type="button" onClick={openCashCheck} className={`pos-shift-status ${cashShift ? "is-open" : ""}`}>
-              <span />{cashShift ? "Смена открыта" : "Смена не открыта"}
-            </button>
-          </div>
-          <div className="pos-header-tools">
-            <button type="button" onClick={openCashCheck} className="pos-header-cash"><Wallet size={17} /><span>Наличные<strong>{cashShift ? `${formatMoney(cashShift.expectedCash)} ₽` : "Открыть смену"}</strong></span></button>
-            <div className="pos-seller bg-white/[0.02]">
-              <span className="pos-avatar" aria-hidden="true">{String(activeWorkerName).slice(0, 1).toUpperCase()}</span>
-              <div>
-                <span>Продавец</span>
-                {isWorker ? (
-                  <select aria-label="Сотрудник смены" value={currentProfile?.id || ""} onChange={(e) => onProfileChange?.(e.target.value)}>
-                    <option value="">Выберите сотрудника</option>
-                    {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
-                  </select>
-                ) : <strong>{activeWorkerName}</strong>}
-              </div>
-            </div>
-          </div>
-        </header>
+  const drawerOpen = receiptDrawer && mobileCartOpen;
+  const drawerFocused = drawerOpen && !paymentModal && !customModal && !cardModal;
+  useDialogFocus(receiptRef, drawerFocused);
+  useEffect(() => {
+    if (!drawerFocused) return;
+    const onKey = (event) => {
+      if (event.key === "Escape") setMobileCartOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerFocused]);
 
-        <nav className="pos-operations" aria-label="Операции кассы">
-          <button type="button" onClick={() => setPendingModal(true)}><Clock size={17} />Отложенные{pendingCount > 0 && <b>{pendingCount}</b>}</button>
-          <button type="button" onClick={openOrders}><ClipboardList size={17} />Заказы с сайта{ordersCount > 0 && <b>{ordersCount}</b>}</button>
-          <button type="button" onClick={openReceipts}><Receipt size={17} />Чеки</button>
-          <button type="button" onClick={openCardModal}><CreditCard size={17} />Счета для перевода</button>
-          <button type="button" onClick={openCashCheck} className="pos-operation-shift"><Wallet size={17} />Управление сменой</button>
-        </nav>
-        {error && !paymentModal && <div className="pos-error" role="alert"><AlertTriangle size={17} /><span>{error}</span><button type="button" onClick={() => setError("")} aria-label="Скрыть ошибку"><X size={16} /></button></div>}
+  if (routeOrderId !== null && !pendingOrder) {
+    const message = routeOrder?.id === routeOrderId && routeOrder.error;
+    return (
+      <div className="pos-shell">
+        <div className="pos-menu-empty pos-open-order" role={message ? "alert" : "status"}>
+          <Receipt size={32} />
+          <h1>{message ? `Чек №${routeOrderId} недоступен` : `Открываем чек №${routeOrderId}…`}</h1>
+          {message && <p>{message}</p>}
+          <button type="button" className="pos-button" onClick={() => returnToPending()}>К ожидающим заказам</button>
+        </div>
+      </div>
+    );
+  }
+
+  const checkoutAction = editingOrder ? saveAddition : confirmSale;
+  const checkoutLabel = editingOrder
+    ? (submitting ? "Сохраняем…" : retryAddition ? "Повторить сохранение" : "Сохранить дополнение")
+    : "Перейти к оплате";
+  const checkoutDisabled = !safe_cart.length || submitting;
+  const receiptLabel = editingOrder ? "Дополнения" : "Чек";
+  const addedTotal = addedSubtotal * (1 - discountPct / 100);
+  const errorBanner = error && (
+    <div className="pos-error" role="alert">
+      <AlertTriangle size={17} /><span>{error}</span>
+      <button type="button" onClick={() => setError("")} aria-label="Скрыть ошибку"><X size={16} /></button>
+    </div>
+  );
+
+  return (
+    <div className={`pos-shell${drawerOpen ? " pos-cart-open" : ""}`}>
+      <div className="pos-inner">
+        <div className="pos-command-bar">
+          <header className="pos-header">
+            <div className="pos-brand">
+              <button type="button" onClick={editingOrder ? cancelAddition : onExit} className="pos-icon-button"
+                disabled={editingOrder && submitting} aria-label={editingOrder ? "К ожидающим заказам" : "Выйти из кассы"}>
+                <ChevronLeft size={21} />
+              </button>
+              <h1>{editingOrder ? `Дополнить чек №${pendingOrder.id}` : "Касса"}</h1>
+              {!editingOrder && <button type="button" onClick={openCashCheck} className={`pos-shift-status ${cashShift ? "is-open" : ""}`}>
+                <span />{cashShift ? "Смена открыта" : "Смена не открыта"}
+              </button>}
+            </div>
+            {!editingOrder && <div className="pos-header-tools">
+              <button type="button" onClick={openCashCheck} className="pos-header-cash"><Wallet size={17} /><span>Наличные<strong>{cashShift ? `${formatMoney(cashShift.expectedCash)} ₽` : "Открыть смену"}</strong></span></button>
+              <div className="pos-seller">
+                <UserRound size={18} aria-hidden="true" />
+                <div>
+                  <span>Продавец</span>
+                  {isWorker ? (
+                    <select aria-label="Сотрудник смены" value={currentProfile?.id || ""} onChange={(e) => onProfileChange?.(e.target.value)}>
+                      <option value="">Выберите сотрудника</option>
+                      {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
+                    </select>
+                  ) : <strong>{activeWorkerName}</strong>}
+                </div>
+              </div>
+            </div>}
+          </header>
+
+          {!editingOrder && <nav className="pos-operations" aria-label="Операции кассы">
+            <button type="button" onClick={() => setPendingModal({})}><Clock3 size={17} />Отложенные{pendingCount > 0 && <b>{pendingCount}</b>}</button>
+            <button type="button" onClick={openOrders}><ClipboardList size={17} />Заказы с сайта{ordersCount > 0 && <b>{ordersCount}</b>}</button>
+            <button type="button" onClick={openReceipts}><ReceiptText size={17} />Чеки</button>
+            <button type="button" onClick={openCardModal}><CreditCard size={17} />Счета для перевода</button>
+            <button type="button" onClick={openCashCheck} className="pos-operation-shift"><Wallet size={17} />Управление сменой</button>
+          </nav>}
+        </div>
+        {!drawerOpen && !paymentModal && !customModal && errorBanner}
 
         <div className="pos-workspace">
           <section className="pos-menu" aria-label="Меню товаров">
             <div className="pos-menu-controls">
-              <label className="pos-search bg-white/[0.02]">
+              <label className="pos-search">
                 <Search size={19} />
                 <input aria-label="Поиск товаров" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={openedCategory ? "Найти товар в категории…" : "Найти товар по всему меню…"} />
                 {search && <button type="button" onClick={() => setSearch("")} aria-label="Очистить поиск"><X size={17} /></button>}
@@ -1065,50 +1241,50 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
             <div className="pos-menu-heading">
               <div className="pos-menu-context">
                 {openedCategory && <button type="button" className="pos-back-categories" onClick={() => { setOpenedCategory(null); setSearch(""); }} aria-label="Назад к категориям"><ChevronLeft size={18} /><span>Категории</span></button>}
-                <div><h2>{openedCategory ? prettyName(openedCategory.name) : search.trim() ? "Результаты поиска" : "Категории"}</h2><span>{showCategoryOverview ? `Категорий: ${visibleCategories.length} · выберите нужную` : `Товаров: ${displayProducts.length}${search.trim() ? ` · «${search.trim()}»` : " · нажмите, чтобы добавить в чек"}`}</span></div>
+                <div><h2>{openedCategory ? prettyName(openedCategory.name) : search.trim() ? "Результаты поиска" : "Категории"}</h2><span>{showCategoryOverview ? `${visibleCategories.length} катег.` : `${displayProducts.length} поз.`}</span></div>
               </div>
-              {!isWorkspaceUser && <button type="button" onClick={() => setMenuToolsOpen((value) => !value)} aria-expanded={menuToolsOpen} className="pos-icon-button" aria-label="Управление меню" title="Управление меню"><Settings size={18} /></button>}
+              {!editingOrder && !isWorkspaceUser && <button type="button" onClick={() => setMenuToolsOpen((value) => !value)} aria-expanded={menuToolsOpen} className="pos-icon-button" aria-label="Управление меню" title="Управление меню"><Settings size={18} /></button>}
             </div>
-            {menuToolsOpen && !isWorkspaceUser && (
+            {menuToolsOpen && !editingOrder && !isWorkspaceUser && (
               <div className="pos-menu-admin">
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
                   {/* ── Создать раздел inline ── */}
                   {inlineSection ? (
-                    <div className="flex flex-1 items-center gap-2 rounded-2xl border border-blue-400/30 bg-blue-500/10 px-3 py-2">
-                      <span className="text-sm font-semibold text-blue-300 shrink-0">Раздел:</span>
+                    <div className="pos-admin-form">
+                      <span className="pos-dialog-muted text-sm font-semibold shrink-0">Раздел:</span>
                       <input
                         value={newSectionName}
                         onChange={(e) => setNewSectionName(e.target.value)}
                         onKeyDown={(e) => { if (e.key === "Enter") { createSection(); setInlineSection(false); } if (e.key === "Escape") setInlineSection(false); }}
                         placeholder="Например: Бар, Кухня…"
                         autoFocus
-                        className="flex-1 bg-transparent text-sm font-bold text-white outline-none placeholder:text-blue-400/50"
+                        className="pos-dialog-input min-w-28 flex-1 px-3 py-1.5 text-sm"
                       />
-                      <button onClick={() => { createSection(); setInlineSection(false); }} className="shrink-0 rounded-xl bg-blue-600 px-3 py-2.5 text-xs font-semibold text-white hover:bg-blue-500">Добавить</button>
-                      <button onClick={() => setInlineSection(false)} aria-label="Закрыть" title="Закрыть" className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-white/10 hover:text-white"><X size={16}/></button>
+                      <button onClick={() => { createSection(); setInlineSection(false); }} className="pos-dialog-action shrink-0 px-3 py-2 text-xs">Добавить</button>
+                      <button onClick={() => setInlineSection(false)} aria-label="Закрыть" title="Закрыть" className="pos-dialog-icon h-10 w-10 shrink-0"><X size={16}/></button>
                     </div>
                   ) : (
                     <button onClick={() => setInlineSection(true)} title="Большая группа меню — Бар, Кухня"
-                      className="flex items-center gap-2.5 rounded-2xl border border-white/[0.08] bg-white/5 px-3 py-2 text-left transition hover:border-blue-400/40 hover:bg-blue-500/10">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-500/15 text-blue-300">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+                      className="pos-admin-button">
+                      <span className="pos-admin-icon">
+                        <Plus size={17} strokeWidth={1.7} aria-hidden="true" />
                       </span>
                       <span className="leading-tight">
-                        <span className="block text-sm font-semibold text-white">Раздел</span>
-                        <span className="block text-[10px] font-bold text-slate-400">напр. Бар, Кухня</span>
+                        <span className="block text-sm font-semibold">Раздел</span>
+                        <span className="pos-dialog-muted block text-xs">напр. Бар, Кухня</span>
                       </span>
                     </button>
                   )}
 
                   {/* ── Создать категорию inline ── */}
                   {inlineCategory ? (
-                    <div className="flex flex-1 flex-wrap items-center gap-2 rounded-2xl border border-violet-400/30 bg-violet-500/10 px-3 py-2">
-                      <span className="text-sm font-semibold text-violet-300 shrink-0">Категория:</span>
+                    <div className="pos-admin-form">
+                      <span className="pos-dialog-muted text-sm font-semibold shrink-0">Категория:</span>
                       {safe_sections.length > 0 && (
                         <select
                           value={newCategory.sectionId}
                           onChange={(e) => setNewCategory(p => ({ ...p, sectionId: e.target.value }))}
-                          className="rounded-xl border border-white/[0.08] bg-slate-900 px-2 py-1 text-xs font-bold text-white outline-none shrink-0">
+                          className="pos-dialog-input max-w-full px-2 py-1 text-sm">
                           <option value="">Выберите раздел…</option>
                           {safe_sections.map(s => <option key={s.id} value={s.id}>{prettyName(s.name)}</option>)}
                         </select>
@@ -1119,20 +1295,20 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
                         onKeyDown={(e) => { if (e.key === "Enter") { createCategory(); setInlineCategory(false); } if (e.key === "Escape") setInlineCategory(false); }}
                         placeholder="Например: Коктейли, Чаи…"
                         autoFocus
-                        className="flex-1 bg-transparent text-sm font-bold text-white outline-none placeholder:text-violet-400/50"
+                        className="pos-dialog-input min-w-28 flex-1 px-3 py-1.5 text-sm"
                       />
-                      <button onClick={() => { createCategory(); setInlineCategory(false); }} className="shrink-0 rounded-xl bg-violet-600 px-3 py-2.5 text-xs font-semibold text-white hover:bg-violet-500">Добавить</button>
-                      <button onClick={() => setInlineCategory(false)} aria-label="Закрыть" title="Закрыть" className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-white/10 hover:text-white"><X size={16}/></button>
+                      <button onClick={() => { createCategory(); setInlineCategory(false); }} className="pos-dialog-action shrink-0 px-3 py-2 text-xs">Добавить</button>
+                      <button onClick={() => setInlineCategory(false)} aria-label="Закрыть" title="Закрыть" className="pos-dialog-icon h-10 w-10 shrink-0"><X size={16}/></button>
                     </div>
                   ) : (
                     <button onClick={() => { setNewCategory(p => ({ ...p, sectionId: selectedSectionId !== "all" ? selectedSectionId : "" })); setInlineCategory(true); }} title="Группа товаров внутри раздела — Коктейли, Чаи"
-                      className="flex items-center gap-2.5 rounded-2xl border border-white/[0.08] bg-white/5 px-3 py-2 text-left transition hover:border-violet-400/40 hover:bg-violet-500/10">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-violet-500/15 text-violet-300">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+                      className="pos-admin-button">
+                      <span className="pos-admin-icon">
+                        <Plus size={17} strokeWidth={1.7} aria-hidden="true" />
                       </span>
                       <span className="leading-tight">
-                        <span className="block text-sm font-semibold text-white">Категория</span>
-                        <span className="block text-[10px] font-bold text-slate-400">напр. Коктейли, Чаи</span>
+                        <span className="block text-sm font-semibold">Категория</span>
+                        <span className="pos-dialog-muted block text-xs">напр. Коктейли, Чаи</span>
                       </span>
                     </button>
                   )}
@@ -1140,17 +1316,13 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
                   {/* ── Добавить товар ── */}
                   <button onClick={openProductModal} disabled={!openedCategory}
                     title={openedCategory ? `Добавить товар в «${prettyName(openedCategory.name)}»` : "Сначала откройте категорию"}
-                    className={`flex items-center gap-2.5 rounded-2xl px-3 py-2 text-left transition ${
-                      openedCategory
-                        ? "bg-indigo-600 text-white  hover:brightness-110"
-                        : "border border-dashed border-white/12 bg-white/[0.02] text-slate-400 cursor-not-allowed"
-                    }`}>
-                    <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${openedCategory ? "bg-white/20 text-white" : "bg-white/8 text-slate-400"}`}>
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+                    className="pos-admin-button">
+                    <span className="pos-admin-icon">
+                      <Plus size={17} strokeWidth={1.7} aria-hidden="true" />
                     </span>
                     <span className="leading-tight">
                       <span className="block text-sm font-semibold">Товар</span>
-                      <span className={`block text-[10px] font-bold ${openedCategory ? "text-white/75" : "text-slate-500"}`}>
+                      <span className="pos-dialog-muted block text-xs">
                         {openedCategory ? `в «${prettyName(openedCategory.name)}»` : "откройте категорию"}
                       </span>
                     </span>
@@ -1160,26 +1332,41 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
             )}
             <div className="pos-menu-scroll" ref={menuScrollRef}>
               {menuLoading ? (
-                <div className="pos-product-grid" role="status" aria-label="Загрузка меню">{Array.from({ length: 8 }, (_, index) => <div key={index} className="pos-product-skeleton bg-white/[0.02] animate-pulse" />)}</div>
+                <div className="pos-product-grid" role="status" aria-label="Загрузка меню">{Array.from({ length: 8 }, (_, index) => <div key={index} className="pos-product-skeleton animate-pulse" />)}</div>
               ) : menuLoadError ? (
                 <div className="pos-menu-empty"><AlertTriangle size={30} /><h3>Не удалось загрузить меню</h3><p>{menuLoadError}</p><button type="button" className="pos-button" onClick={() => load().catch((e) => setError(e.message))}>Попробовать снова</button></div>
               ) : showCategoryOverview ? (
                 visibleCategories.length ? <div className="pos-category-grid" aria-label="Категории меню">
-                  {visibleCategories.map(category => <button type="button" key={category.id} className="pos-category-card bg-white/[0.02] shadow-sm" onClick={() => { setOpenedCategory(category); setSearch(""); }} aria-label={`Открыть категорию ${prettyName(category.name)}`}>
-                    <span className="pos-category-icon" aria-hidden="true"><FolderOpen size={22} /></span>
-                    <span className="pos-category-copy"><small>{sectionNames.get(String(category.typeId)) || prettyName(category.typeName || category.type) || "Раздел"}</small><strong>{prettyName(category.name)}</strong><span>Товаров · {categoryCounts.get(String(category.id)) || 0}</span></span>
-                    <ChevronRight size={17} aria-hidden="true" />
-                  </button>)}
+                  {visibleCategories.map((category) => {
+                    const name = prettyName(category.name);
+                    const section = sectionNames.get(String(category.typeId)) || prettyName(category.typeName || category.type);
+                    const Icon = categoryIcon(name, section);
+                    return (
+                      <button type="button" key={category.id} className="pos-category-card" onClick={() => { setOpenedCategory(category); setSearch(""); }} aria-label={`Открыть категорию ${name}`}>
+                        <span className="pos-category-icon" aria-hidden="true"><Icon size={22} /></span>
+                        <span className="pos-category-copy">
+                          <strong>{name}</strong>
+                          <small>{[selectedSectionId === "all" && section, `${categoryCounts.get(String(category.id)) || 0} поз.`].filter(Boolean).join(" · ")}</small>
+                        </span>
+                        <ChevronRight size={16} aria-hidden="true" />
+                      </button>
+                    );
+                  })}
                 </div> : <div className="pos-menu-empty"><LayoutGrid size={32} /><h3>В этом разделе пока нет категорий</h3><p>Создайте категорию в управлении меню или выберите другой раздел.</p><button type="button" className="pos-button" onClick={() => setSelectedSectionId("all")}>Все разделы</button></div>
               ) : displayProducts.length ? (
                 <div className="pos-product-grid">
                   {displayProducts.map((product) => {
                     const quantity = cartQuantities.get(product.id) || 0;
                     return (
-                      <button type="button" key={product.id} onClick={() => addToCart(product)} className={`pos-product bg-white/[0.02] shadow-sm backdrop-blur-xl ${quantity ? "is-in-cart" : ""}`} aria-label={`Добавить ${prettyName(product.name)} · ${formatMoney(product.price)} ₽`}>
+                      <button type="button" key={product.id} disabled={additionsLocked} onClick={() => addToCart(product)} className={`pos-product ${quantity ? "is-in-cart" : ""}`} aria-label={`Добавить ${prettyName(product.name)} · ${formatMoney(product.price)} ₽`}>
                         <strong>{prettyName(product.name)}</strong>
                         {!openedCategory && <span className="pos-product-category">{categoryNames.get(String(product.categoryId)) || "Без категории"}</span>}
-                        <div className="pos-product-bottom"><span className="pos-product-price">{formatMoney(product.price)}<small>₽</small></span>{quantity > 0 ? <span className="pos-product-quantity">В чеке · {quantity}</span> : <span className="pos-product-add" aria-hidden="true"><Plus size={17} /></span>}</div>
+                        <div className="pos-product-bottom">
+                          <span className="pos-product-price">{formatMoney(product.price)}<small>₽</small></span>
+                          {quantity > 0
+                            ? <span className="pos-product-quantity" aria-label={`В чеке ${quantity} шт.`}>×{quantity}</span>
+                            : <span className="pos-product-add" aria-hidden="true"><Plus size={17} /></span>}
+                        </div>
                       </button>
                     );
                   })}
@@ -1187,39 +1374,51 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
               ) : (
                 <div className="pos-menu-empty"><Package size={32} /><h3>{search.trim() ? "Товар не найден" : "В этой категории пока нет товаров"}</h3><p>{search.trim() ? "Попробуйте другое название или вернитесь к категориям." : "Добавьте товары в меню, чтобы начать продажи."}</p><button type="button" onClick={() => { setSearch(""); setOpenedCategory(null); }} className="pos-button">К категориям</button></div>
               )}
-              {extraProducts.length > 0 && <section className="pos-extras" aria-label="Дополнения к заказу"><h3>Добавить к заказу</h3><div>{extraProducts.map((product) => <button type="button" key={product.id} onClick={() => addToCart(product)}><Plus size={14} /><span>{prettyName(product.name)}</span><strong>{formatMoney(product.price)} ₽</strong></button>)}</div></section>}
+              {extraProducts.length > 0 && <section className="pos-extras" aria-label="Дополнения к заказу"><h3>Добавить к заказу</h3><div>{extraProducts.map((product) => <button type="button" key={product.id} disabled={additionsLocked} onClick={() => addToCart(product)}><Plus size={14} /><span>{prettyName(product.name)}</span><strong>{formatMoney(product.price)} ₽</strong></button>)}</div></section>}
             </div>
           </section>
 
-          <aside className="pos-receipt bg-white/[0.02] shadow-sm backdrop-blur-xl" aria-label="Текущий чек">
+          {drawerOpen && <div className="pos-receipt-backdrop" aria-hidden="true" onClick={() => setMobileCartOpen(false)} />}
+          <aside ref={receiptRef} className="pos-receipt" tabIndex={drawerOpen ? -1 : undefined}
+            role={drawerOpen ? "dialog" : undefined} aria-modal={drawerOpen || undefined} aria-label={receiptLabel}>
             <div className="pos-receipt-heading">
               <div>
-                <span className="pos-eyebrow">Текущий заказ</span>
-                <h2>Новый чек<span>{cartItemCount}</span></h2>
+                <h2><ReceiptText size={19} aria-hidden="true" />{editingOrder ? `Чек №${pendingOrder.id}` : "Текущий чек"}{cartItemCount > 0 && <span>{cartItemCount}</span>}</h2>
               </div>
               <div>
-                {safe_cart.length > 0 && (
-                  <button type="button" className="pos-icon-button pos-clear" aria-label="Очистить чек" title="Очистить чек" onClick={clearCart}>
-                    <Trash2 size={17} />
-                  </button>
-                )}
                 <button type="button" className="pos-icon-button pos-close-cart" onClick={() => setMobileCartOpen(false)} aria-label="Вернуться к меню">
                   <X size={21} />
                 </button>
+                {safe_cart.length > 0 && (
+                  <button type="button" className="pos-icon-button pos-clear" disabled={additionsLocked}
+                    aria-label={editingOrder ? "Очистить дополнения" : "Очистить чек"}
+                    title={editingOrder ? "Очистить дополнения" : "Очистить чек"} onClick={clearCart}>
+                    <Trash2 size={17} />
+                  </button>
+                )}
               </div>
             </div>
-            {activeOnlineOrderId && (
+            {!editingOrder && activeOnlineOrderId && (
               <div className="pos-online-order"><ClipboardList size={15} />Заказ с сайта №{activeOnlineOrderId}</div>
             )}
             <div className="pos-cart-lines">
-              {safe_cart.length ? safe_cart.map((item, index) => (
+              {drawerOpen && !paymentModal && !customModal && errorBanner}
+              {editingOrder && (
+                <details className="pos-saved-items">
+                  <summary><span>Уже в заказе</span><b>{formatMoney(pendingOrder.total)} ₽</b></summary>
+                  {existingItems.map((item, index) => (
+                    <div key={index}><span>{prettyName(item.name || item.productName)} × {item.qty}</span><b>{formatMoney(lineTotal(item))} ₽</b></div>
+                  ))}
+                </details>
+              )}
+              {safe_cart.length ? safe_cart.map((item) => (
                 <div className="pos-cart-line" key={item.productId}>
                   <div className="pos-cart-line-title">
-                    <span>{String(index + 1).padStart(2, "0")}</span>
                     <strong>{prettyName(item.name)}</strong>
                     <button
                       type="button"
-                      onClick={() => setCart((items) => items.filter((entry) => entry.productId !== item.productId))}
+                      disabled={additionsLocked}
+                      onClick={() => setDraftItems((items) => items.filter((entry) => entry.productId !== item.productId))}
                       aria-label={`Убрать ${prettyName(item.name)} из чека`}
                     >
                       <X size={15} />
@@ -1228,38 +1427,39 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
                   <div className="pos-cart-line-controls">
                     <span>{formatMoney(item.price)} ₽ / шт.</span>
                     <div className="pos-quantity-control">
-                      <button type="button" onClick={() => decreaseCartItem(item.productId)} aria-label={`Уменьшить количество ${prettyName(item.name)}`}>
+                      <button type="button" disabled={additionsLocked} onClick={() => decreaseCartItem(item.productId)} aria-label={`Уменьшить количество ${prettyName(item.name)}`}>
                         <Minus size={15} />
                       </button>
                       <strong>{item.qty}</strong>
-                      <button type="button" onClick={() => increaseCartItem(item.productId)} aria-label={`Увеличить количество ${prettyName(item.name)}`}>
+                      <button type="button" disabled={additionsLocked} onClick={() => increaseCartItem(item.productId)} aria-label={`Увеличить количество ${prettyName(item.name)}`}>
                         <Plus size={15} />
                       </button>
                     </div>
-                    <b>{formatMoney(money(item.price) * money(item.qty))} ₽</b>
+                    <b>{formatMoney(lineTotal(item))} ₽</b>
                   </div>
                 </div>
               )) : (
                 <div className="pos-cart-empty">
-                  <ShoppingBag size={36} strokeWidth={1.3} />
-                  <h3>Начните новый заказ</h3>
-                  <p>Нажмите на товар в меню.<br />Здесь появятся позиции вашего чека.</p>
+                  <span className="pos-empty-icon"><ReceiptText size={26} aria-hidden="true" /></span>
+                  <h3>{editingOrder ? "Выберите новые позиции" : "Начните новый заказ"}</h3>
+                  <p>Нажмите на товар в меню.</p>
                 </div>
               )}
             </div>
             <button
               type="button"
               className="pos-custom-item"
+              disabled={additionsLocked}
               onClick={() => {
                 setCustomForm({ name: "", price: "", qty: "1" });
                 setError("");
                 setCustomModal(true);
               }}
             >
-              <Plus size={16} />Произвольная позиция<span>Название и цена</span>
+              <Plus size={16} />Произвольная позиция
             </button>
             <div className="pos-checkout">
-              <div className="pos-discount">
+              {!editingOrder && <div className="pos-discount">
                 <label htmlFor="pos-discount">Скидка на чек</label>
                 <div>
                   <input
@@ -1274,83 +1474,95 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
                   />
                   <span>%</span>
                 </div>
-              </div>
-              <dl className="pos-checkout-breakdown">
-                <div><dt>Сумма товаров</dt><dd>{formatMoney(subtotal)} ₽</dd></div>
-                {discountAmount > 0 && <div><dt>Скидка {discountPct}%</dt><dd>−{formatMoney(discountAmount)} ₽</dd></div>}
-              </dl>
+              </div>}
+              {editingOrder ? (
+                <dl className="pos-checkout-breakdown">
+                  <div><dt>Новые позиции{discountPct > 0 ? ` со скидкой ${discountPct}%` : ""}</dt><dd>+{formatMoney(addedTotal)} ₽</dd></div>
+                </dl>
+              ) : discountAmount > 0 && (
+                <dl className="pos-checkout-breakdown">
+                  <div><dt>Сумма товаров</dt><dd>{formatMoney(subtotal)} ₽</dd></div>
+                  <div><dt>Скидка {discountPct}%</dt><dd>−{formatMoney(discountAmount)} ₽</dd></div>
+                </dl>
+              )}
               <div className="pos-checkout-total">
-                <span>К оплате</span><strong>{formatMoney(total)}<small>₽</small></strong>
+                <span>{editingOrder ? "Новый итог" : "К оплате"}</span><strong>{formatMoney(total)}<small>₽</small></strong>
               </div>
-              <button type="button" className="pos-pay-button" onClick={confirmSale} disabled={!safe_cart.length || submitting}>
-                <span>Перейти к оплате</span><ArrowRight size={20} />
+              <button type="button" className="pos-pay-button pos-primary" onClick={checkoutAction} disabled={checkoutDisabled}>
+                <span>{checkoutLabel}</span><ArrowRight size={20} />
               </button>
-              <p className="pos-checkout-hint">Наличные · перевод · в долг · отложить</p>
             </div>
           </aside>
         </div>
-        <div className="pos-mobile-checkout"><button type="button" className="pos-pay-button" onClick={() => setMobileCartOpen(true)}><ShoppingBag size={18} /><span>Чек{cartItemCount > 0 ? ` · ${cartItemCount} шт.` : " пока пуст"}</span><strong>{formatMoney(total)} ₽</strong><ChevronRight size={19} /></button></div>
+        <div className="pos-mobile-checkout">
+          <button type="button" className="pos-pay-button pos-dock-receipt" onClick={() => setMobileCartOpen(true)}>
+            <ReceiptText size={19} /><span>{receiptLabel} · {cartItemCount} шт.</span><strong>{formatMoney(total)} ₽</strong><ChevronRight size={18} />
+          </button>
+          <button type="button" className="pos-pay-button pos-primary pos-dock-action" onClick={checkoutAction} disabled={checkoutDisabled}>
+            <span>{editingOrder ? checkoutLabel : "К оплате"}</span><ArrowRight size={18} />
+          </button>
+        </div>
 
       {ordersModal && (
         <Modal title="Заказы с сайта" section={ordersCount > 0 ? `${ordersCount} новых` : "Заказы"} onClose={() => setOrdersModal(false)} legacyLight={false}>
           <div className="space-y-3">
             {ordersLoading ? (
-              <div className="py-10 text-center text-sm font-bold text-slate-400">Загружаю заказы…</div>
+              <div className="py-10 text-center text-sm font-medium pos-dialog-muted">Загружаю заказы…</div>
             ) : orders.length === 0 ? (
               <div className="flex flex-col items-center py-10 text-center">
-                <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-3xl bg-white/5 text-slate-500"><ClipboardList size={30} strokeWidth={1.8} /></div>
-                <p className="text-base font-semibold text-white">Заказов пока нет</p>
-                <p className="mt-1 text-sm font-bold text-slate-400">Новый заказ придёт сюда сам — со звонком 🛎, обновлять не нужно.</p>
+                <div className="pos-dialog-empty-icon mb-3"><ClipboardList size={24} /></div>
+                <p className="text-base font-semibold">Заказов пока нет</p>
+                <p className="mt-1 text-sm font-medium pos-dialog-muted">Новые заказы появятся здесь автоматически.</p>
               </div>
             ) : (
-              <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
+              <div className="space-y-3">
                 {orders.map((o) => {
                   const items = Array.isArray(o.items) ? o.items : [];
                   const time = String(o.createdAt || "").slice(11, 16);
                   const isNew = o.status === "new";
                   return (
-                    <div key={o.id} className={`overflow-hidden rounded-3xl border ${isNew ? "border-pink-400/40 bg-pink-500/[0.08] shadow-lg shadow-pink-500/5" : "border-white/[0.08] bg-white/[0.02]"}`}>
+                    <div key={o.id} className="pos-dialog-surface overflow-hidden">
                       {/* Шапка заказа */}
                       <div className="flex items-center justify-between gap-2 px-4 pt-3.5">
-                        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${isNew ? "bg-pink-500/25 text-pink-100" : "bg-white/10 text-slate-300"}`}>
-                          {isNew && <span className="h-1.5 w-1.5 rounded-full bg-pink-300 motion-safe:animate-pulse" />}
-                          {isNew ? "НОВЫЙ ЗАКАЗ" : "В РАБОТЕ"}
+                        <span className={`pos-dialog-status${isNew ? "is-new" : ""}`}>
+                          {isNew && <Clock size={14} aria-hidden="true" />}
+                          {isNew ? "Новый заказ" : "В работе"}
                         </span>
-                        <span className="text-xs font-semibold text-slate-400">🌐 сайт{time ? ` · ${time}` : ""}</span>
+                        <span className="pos-dialog-muted text-xs">{time}</span>
                       </div>
                       {/* Клиент + сумма */}
                       <div className="flex items-end justify-between gap-3 px-4 pt-2">
                         <div className="min-w-0">
-                          <p className="truncate text-[16px] font-semibold leading-tight text-white">{o.customerName || "Клиент"}</p>
-                          {o.customerPhone && <a href={`tel:${o.customerPhone}`} className="text-[13px] font-bold text-blue-300">{o.customerPhone}</a>}
+                          <p className="truncate text-[16px] font-semibold leading-tight">{o.customerName || "Клиент"}</p>
+                          {o.customerPhone && <a href={`tel:${o.customerPhone}`} className="pos-dialog-accent text-sm font-medium underline underline-offset-2">{o.customerPhone}</a>}
                         </div>
                         <div className="shrink-0 text-right">
-                          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Сумма</p>
-                          <p className="text-xl font-semibold leading-none text-emerald-300">{formatMoney(o.total)}</p>
+                          <p className="text-xs font-medium pos-dialog-muted">Сумма</p>
+                          <p className="text-xl font-semibold leading-none">{formatMoney(o.total)}</p>
                         </div>
                       </div>
                       {/* Позиции */}
-                      <div className="mx-4 mt-3 space-y-1.5 rounded-2xl bg-slate-950/40 p-3">
+                      <div className="mx-4 mt-3 space-y-1.5 pos-dialog-inset p-3">
                         {items.map((it, i) => (
-                          <div key={i} className="flex items-center justify-between gap-2 text-[13px] font-bold text-slate-200">
+                          <div key={i} className="flex items-center justify-between gap-2 text-[13px] font-medium">
                             <span className="flex min-w-0 items-center gap-2">
-                              <span className="shrink-0 rounded-lg bg-blue-500/15 px-1.5 py-0.5 text-[12px] font-semibold text-blue-200">×{num(it.qty)}</span>
+                              <span className="shrink-0 px-1.5 py-0.5 text-[12px] font-semibold">×{num(it.qty)}</span>
                               <span className="truncate">{prettyName(it.name)}</span>
                             </span>
-                            <span className="shrink-0 text-slate-400">{formatMoney(num(it.price) * num(it.qty))}</span>
+                            <span className="shrink-0 pos-dialog-muted">{formatMoney(num(it.price) * num(it.qty))}</span>
                           </div>
                         ))}
                       </div>
-                      {o.comment && <p className="mx-4 mt-2 rounded-2xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-[12px] font-bold text-amber-200">💬 {o.comment}</p>}
-                      {o.address && <p className="mx-4 mt-1.5 text-[12px] font-bold text-slate-400">📍 {o.address}</p>}
+                      {o.comment && <p className="pos-dialog-inset mx-4 mt-2 flex items-start gap-2 px-3 py-2 text-xs break-words"><MessageSquare size={14} aria-hidden="true" className="pos-dialog-muted shrink-0" /><span className="min-w-0">{o.comment}</span></p>}
+                      {o.address && <p className="pos-dialog-muted mx-4 mt-2 flex items-start gap-2 text-xs break-words"><MapPin size={14} aria-hidden="true" className="shrink-0" /><span className="min-w-0">{o.address}</span></p>}
                       {/* Действия */}
                       <div className="flex gap-2 p-4 pt-3">
                         <button type="button" onClick={() => acceptOrder(o)}
-                          className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-indigo-600 px-3 py-3 text-sm font-semibold text-white shadow-lg transition active:scale-95">
-                          <Check size={16} strokeWidth={2.6} /> Принять в кассу
+                          className="pos-dialog-action flex flex-1 items-center justify-center gap-1.5 px-3 py-3 text-sm">
+                          <Check size={16} strokeWidth={1.7} /> Принять в кассу
                         </button>
                         <button type="button" onClick={() => rejectOrder(o)}
-                          className="rounded-2xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm font-semibold text-red-300 transition hover:bg-red-500/20 active:scale-95">
+                          className="pos-dialog-danger px-4 py-3 text-sm">
                           Отклонить
                         </button>
                       </div>
@@ -1360,83 +1572,83 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
               </div>
             )}
 
-            <button type="button" onClick={() => setOrdersModal(false)} className="w-full rounded-2xl border border-white/[0.08] bg-white/[0.06] px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/10">Закрыть</button>
+            <button type="button" onClick={() => setOrdersModal(false)} className="pos-dialog-button w-full px-4 py-3 text-sm">Закрыть</button>
           </div>
         </Modal>
       )}
 
-      {pendingModal && <PendingPaymentsModal onClose={() => { setPendingModal(false); refreshPendingCount(); }} />}
+      {pendingModal && <PendingPaymentsModal
+        onClose={() => { setPendingModal(null); refreshPendingCount(); }}
+        onAddItems={startAddition} selectedId={pendingModal.id} message={pendingModal.message}
+      />}
 
       {cashCheckModal && (
         <Modal title="Проверить кассу" section="Наличные" onClose={() => setCashCheckModal(false)} legacyLight={false}>
           <div className="space-y-4">
             {/* Работа за сегодня: продаж, выручка, сколько нала принесли продажи за день */}
-            <div className="rounded-3xl border border-violet-400/20 bg-violet-500/[0.08] p-4">
+            <div className="pos-dialog-surface p-4">
               <div className="flex items-center justify-between">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-violet-300/80">Работа за сегодня</p>
-                {cashCheckLoading && <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/20 border-t-white/70" />}
+                <p className="text-xs font-semibold pos-dialog-muted">Работа за сегодня</p>
+                {cashCheckLoading && <span className="pos-dialog-spinner" />}
               </div>
-              <div className="mt-2.5 grid grid-cols-2 gap-2">
-                <div className="rounded-2xl bg-white/[0.05] px-2.5 py-2.5 text-center">
-                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Продаж</p>
-                  <p className="mt-0.5 text-2xl font-semibold tabular-nums text-white">{num(todayStats?.salesCount)}</p>
+              <div className="pos-dialog-dividers mt-2.5 grid grid-cols-3">
+                <div className="min-w-0 px-2 py-1.5">
+                  <p className="text-xs font-medium pos-dialog-muted">Продаж</p>
+                  <p className="pos-dialog-metric mt-0.5">{num(todayStats?.salesCount)}</p>
                 </div>
-                <div className="rounded-2xl bg-white/[0.05] px-2.5 py-2.5 text-center">
-                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Выручка</p>
-                  <p className="mt-0.5 text-base font-semibold tabular-nums text-white sm:text-lg">{formatMoney(num(todayStats?.totalRevenue))}</p>
+                <div className="min-w-0 px-2 py-1.5">
+                  <p className="text-xs font-medium pos-dialog-muted">Выручка</p>
+                  <p className="pos-dialog-metric mt-0.5">{formatMoney(num(todayStats?.totalRevenue))}</p>
                 </div>
-                <div className="col-span-2 rounded-2xl bg-emerald-500/10 px-2.5 py-2.5 text-center">
-                  <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-300/80">Налом</p>
-                  <p className="mt-0.5 text-base font-semibold tabular-nums text-emerald-300 sm:text-lg">{formatMoney(num(todayStats?.cashTotal))}</p>
+                <div className="min-w-0 px-2 py-1.5">
+                  <p className="text-xs font-medium pos-dialog-muted">Наличными</p>
+                  <p className="pos-dialog-metric mt-0.5">{formatMoney(num(todayStats?.cashTotal))}</p>
                 </div>
               </div>
-              <p className="mt-2 text-[11px] font-bold leading-snug text-slate-500">
-                «Налом» — сколько наличных принесли продажи именно за сегодня. Общая касса ниже — с разменом и за всю смену.
-              </p>
             </div>
 
           {cashShift ? (
             <div className="space-y-4">
               {/* Главное число: сколько наличных должно быть в кассе прямо сейчас */}
-              <div className="rounded-3xl border border-emerald-400/25 bg-emerald-500/[0.08] p-5 text-center sm:p-6">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300/80">В кассе сейчас должно быть</p>
-                <p className={`mt-1 text-4xl font-semibold tabular-nums sm:text-5xl ${num(cashShift.expectedCash) < 0 ? "text-red-300" : "text-white"}`}>
+              <div className="pos-dialog-inset p-5 text-center sm:p-6">
+                <p className="text-xs font-semibold pos-dialog-muted">В кассе сейчас должно быть</p>
+                <p className={`mt-1 text-4xl font-semibold tabular-nums sm:text-5xl ${num(cashShift.expectedCash) < 0 ? "pos-dialog-loss" : ""}`}>
                   {formatMoney(cashShift.expectedCash)}
                 </p>
-                <p className="mt-2 text-xs font-bold text-slate-400">
+                <p className="mt-2 text-xs font-medium pos-dialog-muted">
                   Смена открыта{cashShift.openedBy ? ` · ${cashShift.openedBy}` : ""}
                 </p>
               </div>
 
               {/* Из чего складывается — чисто касса, без прибыли и безнала */}
               <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
-                <div className="rounded-2xl border border-white/[0.08] bg-white/[0.05] px-4 py-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-300/80">Размен</p>
-                  <p className="mt-1 text-2xl font-semibold tabular-nums text-white">{formatMoney(cashShift.openingCash)}</p>
+                <div className="pos-dialog-surface px-4 py-3">
+                  <p className="text-xs font-semibold pos-dialog-muted">Размен</p>
+                  <p className="mt-1 text-2xl font-semibold tabular-nums">{formatMoney(cashShift.openingCash)}</p>
                 </div>
-                <div className="rounded-2xl border border-white/[0.08] bg-white/[0.05] px-4 py-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-300/80">Продажи налом</p>
-                  <p className="mt-1 text-2xl font-semibold tabular-nums text-emerald-300">{formatMoney(cashShift.cashSales)}</p>
+                <div className="pos-dialog-surface px-4 py-3">
+                  <p className="text-xs font-semibold pos-dialog-muted">Продажи налом</p>
+                  <p className="mt-1 text-2xl font-semibold tabular-nums">{formatMoney(cashShift.cashSales)}</p>
                 </div>
-                <div className="rounded-2xl border border-white/[0.08] bg-white/[0.05] px-4 py-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-300/80">Внесено</p>
-                  <p className="mt-1 text-2xl font-semibold tabular-nums text-white">{formatMoney(cashShift.cashIn)}</p>
+                <div className="pos-dialog-surface px-4 py-3">
+                  <p className="text-xs font-semibold pos-dialog-muted">Внесено</p>
+                  <p className="mt-1 text-2xl font-semibold tabular-nums">{formatMoney(cashShift.cashIn)}</p>
                 </div>
-                <div className="rounded-2xl border border-white/[0.08] bg-white/[0.05] px-4 py-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-300/80">Изъято</p>
-                  <p className="mt-1 text-2xl font-semibold tabular-nums text-red-300">{num(cashShift.cashOut) > 0 ? "−" : ""}{formatMoney(cashShift.cashOut)}</p>
+                <div className="pos-dialog-surface px-4 py-3">
+                  <p className="text-xs font-semibold pos-dialog-muted">Изъято</p>
+                  <p className="mt-1 text-2xl font-semibold tabular-nums pos-dialog-loss">{num(cashShift.cashOut) > 0 ? "−" : ""}{formatMoney(cashShift.cashOut)}</p>
                 </div>
               </div>
 
               {num(cashShift.debtCash) > 0 && (
-                <div className="rounded-2xl border border-emerald-400/20 bg-emerald-500/[0.06] px-4 py-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300/80">Оплата долгов</p>
-                  <p className="mt-1 text-2xl font-semibold tabular-nums text-emerald-300">+{formatMoney(cashShift.debtCash)}</p>
+                <div className="pos-dialog-surface px-4 py-3">
+                  <p className="text-xs font-semibold pos-dialog-muted">Оплата долгов</p>
+                  <p className="mt-1 text-2xl font-semibold tabular-nums">+{formatMoney(cashShift.debtCash)}</p>
                 </div>
               )}
 
               {(num(cashShift.cashExpenses) > 0 || num(cashShift.ownerCash) !== 0) && (
-                <p className="text-center text-[11px] font-bold text-slate-500">
+                <p className="text-center text-[11px] font-medium pos-dialog-muted">
                   {num(cashShift.cashExpenses) > 0 ? `Учтены расходы из кассы −${formatMoney(cashShift.cashExpenses)}` : ""}
                   {num(cashShift.cashExpenses) > 0 && num(cashShift.ownerCash) !== 0 ? " · " : ""}
                   {num(cashShift.ownerCash) > 0 ? `внёс владелец +${formatMoney(cashShift.ownerCash)}` : num(cashShift.ownerCash) < 0 ? `выдано владельцу −${formatMoney(Math.abs(num(cashShift.ownerCash)))}` : ""}
@@ -1447,40 +1659,40 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
               <div className="grid grid-cols-2 gap-2">
                 <button type="button"
                   onClick={() => { setCashCheckModal(false); setShiftInput(""); setShiftNote(""); setShiftModal("in"); }}
-                  className="min-h-11 rounded-2xl border border-white/[0.08] bg-white/5 px-2 py-2.5 text-sm font-semibold text-emerald-300 transition hover:bg-white/10 active:scale-95">+ Внести</button>
+                  className="pos-dialog-button flex items-center justify-center gap-2 px-2 py-2.5"><Plus size={16} aria-hidden="true" />Внести</button>
                 <button type="button"
                   onClick={() => { setCashCheckModal(false); setShiftInput(""); setShiftNote(""); setShiftModal("out"); }}
-                  className="min-h-11 rounded-2xl border border-white/[0.08] bg-white/5 px-2 py-2.5 text-sm font-semibold text-red-300 transition hover:bg-white/10 active:scale-95">− Изъять</button>
+                  className="pos-dialog-button flex items-center justify-center gap-2 px-2 py-2.5"><Minus size={16} aria-hidden="true" />Изъять</button>
                 <button type="button"
                   onClick={() => { setCashCheckModal(false); setShiftInput(""); setShiftNote(""); setShiftModal("close"); }}
-                  className="col-span-2 min-h-11 rounded-2xl bg-indigo-600 px-2 py-2.5 text-sm font-semibold leading-tight text-white transition hover:brightness-110 active:scale-95">Закрыть смену</button>
+                  className="pos-dialog-action col-span-2 min-h-11 px-2 py-2.5 text-sm leading-tight">Закрыть смену</button>
               </div>
 
               <button type="button" onClick={() => setCashCheckModal(false)}
-                className="w-full rounded-2xl border border-white/[0.08] bg-white/[0.06] px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/10">
+                className="pos-dialog-button w-full px-4 py-3 text-sm">
                 Закрыть
               </button>
             </div>
           ) : (
             <div className="flex flex-col items-center justify-center py-6 text-center">
-              <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-white/5 text-slate-500">
-                <Wallet size={30} strokeWidth={1.8} />
+              <div className="pos-dialog-empty-icon mb-3">
+                <Wallet size={24} />
               </div>
-              <p className="text-lg font-semibold text-white">{cashCheckLoading ? "Проверяю кассу…" : "Смена не открыта"}</p>
+              <p className="text-lg font-semibold">{cashCheckLoading ? "Проверяю кассу…" : "Смена не открыта"}</p>
               {!cashCheckLoading && (
-                <p className="mt-1.5 max-w-xs text-sm font-bold text-slate-400">
+                <p className="mt-1.5 max-w-xs text-sm font-medium pos-dialog-muted">
                   Откройте смену с разменом — и касса начнёт считать наличные: продажи налом, внесения, погашения долгов.
                 </p>
               )}
               {!cashCheckLoading && (
                 <button type="button"
                   onClick={() => { setCashCheckModal(false); setShiftInput(""); setShiftNote(""); setShiftModal("open"); }}
-                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3.5 font-semibold text-white shadow-lg shadow-emerald-950/30 transition hover:brightness-110 active:scale-95">
-                  <Wallet size={18} strokeWidth={2.4} /> Открыть смену
+                  className="pos-dialog-action mt-5 flex w-full items-center justify-center gap-2 px-4 py-3.5">
+                  <Wallet size={18} strokeWidth={1.7} /> Открыть смену
                 </button>
               )}
               <button type="button" onClick={() => setCashCheckModal(false)}
-                className="mt-2 w-full rounded-2xl border border-white/[0.08] bg-white/[0.06] px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/10">
+                className="pos-dialog-button mt-2 w-full px-4 py-3 text-sm">
                 Закрыть
               </button>
             </div>
@@ -1492,19 +1704,19 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
       {shiftModal === "open" && (
         <Modal title="Открыть смену" section="Касса" onClose={() => setShiftModal(null)} legacyLight={false}>
           {error && <div className="pos-error" role="alert"><AlertTriangle size={17} /><span>{error}</span></div>}
-          <p className="mb-4 text-sm text-slate-400">
+          <p className="mb-4 text-sm pos-dialog-muted">
             Введите размен — наличные, которые уже лежат в кассе на начало смены. Дальше система прибавит продажи налом и внесения.
           </p>
           <input type="number" value={shiftInput} autoFocus inputMode="decimal" onChange={(e) => setShiftInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); openShift(); } }}
             placeholder="Размен, сумма"
-            className="w-full rounded-2xl border border-white/[0.08] bg-slate-950/60 px-4 py-4 font-bold text-white outline-none placeholder:text-slate-500 focus:border-emerald-400/70 focus:ring-4 focus:ring-emerald-500/10" />
-          <p className="mt-2 text-[11px] font-bold text-slate-500">Открывает: {currentProfile?.name || activeWorkerName}</p>
+            className="pos-dialog-input w-full px-4 py-4" />
+          <p className="mt-2 text-[11px] font-medium pos-dialog-muted">Открывает: {currentProfile?.name || activeWorkerName}</p>
           <div className="mt-6 flex gap-3">
             <button type="button" onClick={() => setShiftModal(null)}
-              className="flex-1 rounded-2xl border border-white/[0.08] bg-white/10 px-5 py-3.5 font-semibold text-white transition hover:bg-white/15">Отмена</button>
+              className="pos-dialog-button flex-1 px-5 py-3.5">Отмена</button>
             <button type="button" onClick={openShift} disabled={shiftBusy}
-              className="flex-1 rounded-2xl bg-emerald-600 px-5 py-3.5 font-semibold text-white shadow-lg shadow-emerald-950/30 transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-60">
+              className="pos-dialog-action flex-1 px-5 py-3.5 disabled:cursor-not-allowed disabled:opacity-60">
               {shiftBusy ? "Открываю…" : "Открыть смену"}
             </button>
           </div>
@@ -1514,58 +1726,58 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
       {cardModal && (
         <Modal title="Счета" section="Оплата переводом" onClose={() => setCardModal(false)} legacyLight={false} zIndex={60}>
           <div className="space-y-4">
-            <p className="text-sm text-slate-400">Карты и счета, на которые принимаете переводы. Новую можно добавить прямо здесь — она сразу появится при оплате переводом.</p>
+            <p className="text-sm pos-dialog-muted">Карты и счета, на которые принимаете переводы. Новую можно добавить прямо здесь — она сразу появится при оплате переводом.</p>
 
-            <div className="grid gap-2.5 rounded-2xl border border-white/[0.08] bg-slate-950/50 p-3">
+            <div className="grid gap-2.5 pos-dialog-inset p-3">
               <input
                 value={cardForm.name}
                 onChange={(e) => setCardForm((p) => ({ ...p, name: e.target.value }))}
                 autoFocus
                 placeholder="Название (напр. Сбер, Kaspi)"
                 onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCard(); } }}
-                className="w-full rounded-2xl border border-white/[0.08] bg-slate-950/60 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 focus:border-sky-400/70 focus:ring-4 focus:ring-sky-500/10"
+                className="pos-dialog-input w-full px-4 py-3"
               />
               <input
                 value={cardForm.owner}
                 onChange={(e) => setCardForm((p) => ({ ...p, owner: e.target.value }))}
                 placeholder="Владелец / примечание (необязательно)"
                 onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCard(); } }}
-                className="w-full rounded-2xl border border-white/[0.08] bg-slate-950/60 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 focus:border-sky-400/70"
+                className="pos-dialog-input w-full px-4 py-3"
               />
               <button
                 type="button"
                 onClick={addCard}
                 disabled={cardBusy}
-                className="flex items-center justify-center gap-2 rounded-2xl bg-sky-600 px-4 py-3 font-semibold text-white shadow-lg transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-60"
+                className="pos-dialog-action flex items-center justify-center gap-2 px-4 py-3 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <Plus size={18} strokeWidth={2.6} /> {cardBusy ? "Добавляю…" : "Добавить карту"}
+                <Plus size={18} strokeWidth={1.7} /> {cardBusy ? "Добавляю…" : "Добавить карту"}
               </button>
             </div>
 
             <div className="space-y-2">
               {safe_cards.length === 0 ? (
                 <div className="flex flex-col items-center py-6 text-center">
-                  <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-white/5 text-slate-500">
-                    <CreditCard size={26} strokeWidth={1.8} />
+                  <div className="pos-dialog-empty-icon mb-3">
+                    <CreditCard size={24} />
                   </div>
-                  <p className="font-semibold text-white">Пока нет карт</p>
-                  <p className="mt-1 text-sm font-bold text-slate-400">Добавьте первую карту выше.</p>
+                  <p className="font-semibold">Пока нет карт</p>
+                  <p className="mt-1 text-sm font-medium pos-dialog-muted">Добавьте первую карту выше.</p>
                 </div>
               ) : (
                 safe_cards.map((c) => (
-                  <div key={c.id} className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.02] px-4 py-3">
+                  <div key={c.id} className="flex items-center justify-between gap-3 pos-dialog-surface px-4 py-3">
                     <div className="min-w-0">
-                      <p className="truncate font-semibold text-white">{c.name}</p>
-                      {c.owner && <p className="truncate text-xs font-bold text-slate-400">{c.owner}</p>}
+                      <p className="truncate font-semibold">{c.name}</p>
+                      {c.owner && <p className="truncate text-xs font-medium pos-dialog-muted">{c.owner}</p>}
                     </div>
                     <button
                       type="button"
                       onClick={() => removeCard(c.id)}
                       disabled={cardBusy}
                       aria-label="Удалить карту"
-                      className="flex shrink-0 items-center gap-1.5 rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-300 transition hover:bg-red-500/20 active:scale-95 disabled:opacity-60"
+                      className="pos-dialog-danger flex shrink-0 items-center gap-1.5 px-3 py-2 text-xs disabled:opacity-60"
                     >
-                      <Trash2 size={14} strokeWidth={2.4} /> Удалить
+                      <Trash2 size={14} strokeWidth={1.7} /> Удалить
                     </button>
                   </div>
                 ))
@@ -1575,7 +1787,7 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
             <button
               type="button"
               onClick={() => setCardModal(false)}
-              className="w-full rounded-2xl border border-white/[0.08] bg-white/[0.06] px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/10"
+              className="pos-dialog-button w-full px-4 py-3 text-sm"
             >
               Закрыть
             </button>
@@ -1586,71 +1798,71 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
       {receiptsModal && (
         <Modal title="Чеки" section={receiptsDay === "yesterday" ? "За вчера" : "За сегодня"} onClose={() => setReceiptsModal(false)} legacyLight={false}>
           <div className="space-y-3">
-            <div className="flex gap-1.5 rounded-2xl bg-white/[0.05] p-1">
+            <div className="flex gap-1.5 pos-dialog-inset p-1">
               {[["today", "Сегодня"], ["yesterday", "Вчера"]].map(([k, label]) => (
                 <button key={k} type="button" onClick={() => switchReceiptsDay(k)} disabled={receiptsLoading && receiptsDay === k}
-                  className={`flex-1 rounded-xl px-3 py-2 text-[13px] font-semibold transition active:scale-95 ${receiptsDay === k ? "bg-indigo-600 text-white shadow-lg" : "text-slate-300 hover:bg-white/5"}`}>
+                  aria-pressed={receiptsDay === k} className="pos-dialog-choice flex-1 px-3 py-2 text-sm">
                   {label}
                 </button>
               ))}
             </div>
             {receiptsLoading ? (
-              <div className="py-10 text-center text-sm font-bold text-slate-400">Загружаю чеки…</div>
+              <div className="py-10 text-center text-sm font-medium pos-dialog-muted">Загружаю чеки…</div>
             ) : (() => {
               const sales = receiptsSales;
               const sum = sales.reduce((a, s) => a + num(s.total), 0);
               const scopeLabel = receiptsDay === "yesterday" ? "за вчера" : "за сегодня";
               return (
               <>
-                <div className="flex items-center justify-between gap-3 rounded-2xl border border-violet-400/20 bg-violet-500/10 px-4 py-3">
+                <div className="flex items-center justify-between gap-3 pos-dialog-inset px-4 py-3">
                   <div className="min-w-0">
-                    <p className="truncate text-[11px] font-semibold uppercase tracking-wide text-violet-300/80">Чеков {scopeLabel}</p>
-                    <p className="text-2xl font-semibold text-white">{sales.length}</p>
+                    <p className="truncate text-xs font-semibold pos-dialog-muted">Чеков {scopeLabel}</p>
+                    <p className="text-2xl font-semibold">{sales.length}</p>
                   </div>
                   <div className="shrink-0 text-right">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-violet-300/80">Сумма</p>
-                    <p className="text-2xl font-semibold text-emerald-300">{formatMoney(sum)}</p>
+                    <p className="text-xs font-semibold pos-dialog-muted">Сумма</p>
+                    <p className="text-2xl font-semibold">{formatMoney(sum)}</p>
                   </div>
                 </div>
                 {sales.length === 0 ? (
                   <div className="flex flex-col items-center py-8 text-center">
-                    <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-white/5 text-slate-500"><Receipt size={26} strokeWidth={1.8} /></div>
-                    <p className="font-semibold text-white">{receiptsDay === "yesterday" ? "Вчера чеков не было" : "Пока нет чеков"}</p>
-                    <p className="mt-1 text-sm font-bold text-slate-400">{receiptsDay === "yesterday" ? "За вчерашний день продаж нет." : "Как пробьёте первую продажу — она появится здесь."}</p>
+                    <div className="pos-dialog-empty-icon mb-3"><ReceiptText size={24} /></div>
+                    <p className="font-semibold">{receiptsDay === "yesterday" ? "Вчера чеков не было" : "Пока нет чеков"}</p>
+                    <p className="mt-1 text-sm font-medium pos-dialog-muted">{receiptsDay === "yesterday" ? "За вчерашний день продаж нет." : "Как пробьёте первую продажу — она появится здесь."}</p>
                   </div>
                 ) : (
-                  <div className="max-h-[52vh] space-y-2 overflow-y-auto pr-1">
+                  <div className="space-y-2">
                     {sales.map((s) => {
                       const pt = s.paymentType || s.payment_type;
-                      const pay = pt === "transfer"
-                        ? { t: s.cardName ? `Перевод · ${s.cardName}` : "Перевод", c: "bg-sky-500/15 text-sky-300" }
+                      const paymentLabel = pt === "transfer"
+                        ? (s.cardName ? `Перевод · ${s.cardName}` : "Перевод")
                         : pt === "debt"
-                        ? { t: "Долг", c: "bg-amber-500/15 text-amber-300" }
-                        : { t: "Наличные", c: "bg-emerald-500/15 text-emerald-300" };
+                        ? "Долг"
+                        : "Наличные";
                       const time = String(s.createdAt || s.created_at || "").slice(11, 16);
                       const items = Array.isArray(s.items) ? s.items : [];
                       return (
-                        <div key={s.id} className="rounded-2xl border border-white/[0.08] bg-white/[0.02] px-3.5 py-3">
+                        <div key={s.id} className="pos-dialog-surface px-3.5 py-3">
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex min-w-0 items-center gap-1.5">
-                              <span className="shrink-0 rounded-lg bg-white/5 px-2 py-1 text-xs font-semibold text-slate-300">{time || "—"}</span>
-                              <span className={`shrink-0 rounded-lg px-2 py-1 text-[11px] font-semibold ${pay.c}`}>{pay.t}</span>
-                              {s.employeeName && <span className="truncate text-xs font-bold text-slate-400">· {s.employeeName}</span>}
+                              <span className="shrink-0 px-2 py-1 text-xs font-semibold pos-dialog-muted">{time || "—"}</span>
+                              <span className="pos-dialog-muted min-w-0 truncate text-xs font-semibold">{paymentLabel}</span>
+                              {s.employeeName && <span className="truncate text-xs font-medium pos-dialog-muted">· {s.employeeName}</span>}
                             </div>
-                            <span className="shrink-0 text-base font-semibold text-white">{formatMoney(s.total)}</span>
+                            <span className="shrink-0 text-base font-semibold">{formatMoney(s.total)}</span>
                           </div>
                           {items.length > 0 && (
-                            <div className="mt-2 space-y-0.5 border-t border-white/5 pt-2">
+                            <div className="mt-2 space-y-0.5 pos-dialog-rule border-t pt-2">
                               {items.map((it, i) => (
-                                <div key={i} className="flex items-center justify-between gap-2 text-[12px] font-bold text-slate-300">
-                                  <span className="min-w-0 truncate">{prettyName(it.name)} <span className="text-slate-500">× {num(it.qty)}</span></span>
-                                  <span className="shrink-0 text-slate-400">{formatMoney(num(it.total) || num(it.price) * num(it.qty))}</span>
+                                <div key={i} className="flex items-center justify-between gap-2 text-[12px] font-medium pos-dialog-muted">
+                                  <span className="min-w-0 truncate">{prettyName(it.name)} <span className="pos-dialog-muted">× {num(it.qty)}</span></span>
+                                  <span className="shrink-0 pos-dialog-muted">{formatMoney(num(it.total) || num(it.price) * num(it.qty))}</span>
                                 </div>
                               ))}
                             </div>
                           )}
                           {num(s.changeAmount) > 0 && (
-                            <p className="mt-1.5 text-[11px] font-bold text-slate-500">Сдача: {formatMoney(s.changeAmount)}</p>
+                            <p className="mt-1.5 text-[11px] font-medium pos-dialog-muted">Сдача: {formatMoney(s.changeAmount)}</p>
                           )}
                         </div>
                       );
@@ -1660,7 +1872,7 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
               </>
               );
             })()}
-            <button type="button" onClick={() => setReceiptsModal(false)} className="w-full rounded-2xl border border-white/[0.08] bg-white/[0.06] px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/10">Закрыть</button>
+            <button type="button" onClick={() => setReceiptsModal(false)} className="pos-dialog-button w-full px-4 py-3 text-sm">Закрыть</button>
           </div>
         </Modal>
       )}
@@ -1668,16 +1880,16 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
       {(shiftModal === "in" || shiftModal === "out") && (
         <Modal legacyLight={false} title={shiftModal === "in" ? "Внести в кассу" : "Изъять из кассы"} onClose={() => setShiftModal(null)}>
           {error && <div className="pos-error" role="alert"><AlertTriangle size={17} /><span>{error}</span></div>}
-          <p className="mb-4 text-sm text-slate-400">
+          <p className="mb-4 text-sm pos-dialog-muted">
             {shiftModal === "in" ? "Деньги, которые вы кладёте в кассу (не продажа)." : "Деньги, которые вы забираете из кассы (выплата, инкассация, такси и т.п.)."}
           </p>
           <input type="number" value={shiftInput} autoFocus onChange={(e) => setShiftInput(e.target.value)}
-            placeholder="Сумма, ₽" className="w-full rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500" />
+            placeholder="Сумма, ₽" className="pos-dialog-input w-full px-4 py-3" />
           <input type="text" value={shiftNote} onChange={(e) => setShiftNote(e.target.value)}
-            placeholder="Комментарий (за что)" className="mt-3 w-full rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500" />
+            placeholder="Комментарий (за что)" className="pos-dialog-input mt-3 w-full px-4 py-3" />
           <div className="mt-6 flex gap-3">
-            <button type="button" onClick={() => setShiftModal(null)} className="btn-white flex-1">Отмена</button>
-            <button type="button" onClick={() => addShiftMovement(shiftModal)} disabled={shiftBusy} className="btn-blue flex-1 disabled:cursor-not-allowed disabled:opacity-60">{shiftBusy ? "…" : shiftModal === "in" ? "Внести" : "Изъять"}</button>
+            <button type="button" onClick={() => setShiftModal(null)} className="pos-dialog-button flex-1">Отмена</button>
+            <button type="button" onClick={() => addShiftMovement(shiftModal)} disabled={shiftBusy} className="pos-dialog-action flex-1 disabled:cursor-not-allowed disabled:opacity-60">{shiftBusy ? "…" : shiftModal === "in" ? "Внести" : "Изъять"}</button>
           </div>
         </Modal>
       )}
@@ -1685,30 +1897,30 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
       {shiftModal === "close" && cashShift && (
         <Modal legacyLight={false} title="Закрыть смену" onClose={() => setShiftModal(null)}>
           {error && <div className="pos-error" role="alert"><AlertTriangle size={17} /><span>{error}</span></div>}
-          <div className="mb-4 flex items-start gap-2.5 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-3.5">
-            <AlertTriangle size={18} strokeWidth={2.4} className="mt-0.5 shrink-0 text-amber-300" />
-            <p className="text-[13px] font-bold leading-5 text-amber-100">
+          <div className="mb-4 flex items-start gap-2.5 pos-dialog-inset p-3.5">
+            <AlertTriangle size={18} strokeWidth={1.7} className="mt-0.5 shrink-0 pos-dialog-review" />
+            <p className="text-[13px] font-medium leading-5 pos-dialog-review">
               Вы закрываете смену. Касса обнулится: чтобы продолжить продавать, потом откройте новую смену с разменом. Отменить закрытие нельзя.
             </p>
           </div>
-          <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4">
+          <div className="pos-dialog-surface p-4">
             <div className="flex items-baseline justify-between">
-              <span className="text-sm text-slate-400">По программе должно быть</span>
-              <b className="text-xl font-semibold text-white">{formatMoney(cashShift.expectedCash)}</b>
+              <span className="text-sm pos-dialog-muted">По программе должно быть</span>
+              <b className="text-xl font-semibold">{formatMoney(cashShift.expectedCash)}</b>
             </div>
-            <div className="mt-1 text-[11px] text-slate-500">размен {formatMoney(cashShift.openingCash)} + налом {formatMoney(cashShift.cashSales)} + внесено {formatMoney(cashShift.cashIn)} − изъято {formatMoney(cashShift.cashOut)}{cashShift.cashExpenses > 0 ? <> − расходы {formatMoney(cashShift.cashExpenses)}</> : null}{cashShift.ownerCash ? <> {cashShift.ownerCash > 0 ? "+ владелец " : "− владельцу "}{formatMoney(Math.abs(cashShift.ownerCash))}</> : null}</div>
+            <div className="mt-1 text-[11px] pos-dialog-muted">размен {formatMoney(cashShift.openingCash)} + налом {formatMoney(cashShift.cashSales)} + внесено {formatMoney(cashShift.cashIn)} − изъято {formatMoney(cashShift.cashOut)}{cashShift.cashExpenses > 0 ? <> − расходы {formatMoney(cashShift.cashExpenses)}</> : null}{cashShift.ownerCash ? <> {cashShift.ownerCash > 0 ? "+ владелец " : "− владельцу "}{formatMoney(Math.abs(cashShift.ownerCash))}</> : null}</div>
           </div>
-          <p className="mb-2 mt-4 text-sm font-bold text-slate-300">Пересчитайте деньги в кассе и впишите фактическую сумму:</p>
+          <p className="mb-2 mt-4 text-sm font-medium pos-dialog-muted">Пересчитайте деньги в кассе и впишите фактическую сумму:</p>
           <input type="number" value={shiftInput} autoFocus onChange={(e) => setShiftInput(e.target.value)}
-            placeholder="Фактически в кассе, ₽" className="w-full rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500" />
+            placeholder="Фактически в кассе, ₽" className="pos-dialog-input w-full px-4 py-3" />
           {shiftInput !== "" && (
-            <p className={`mt-2 text-sm font-semibold ${num(shiftInput) - cashShift.expectedCash < -0.005 ? "text-red-400" : num(shiftInput) - cashShift.expectedCash > 0.005 ? "text-amber-400" : "text-emerald-400"}`}>
+            <p className={`mt-2 text-sm font-semibold ${num(shiftInput) - cashShift.expectedCash < -0.005 ? "pos-dialog-loss" : num(shiftInput) - cashShift.expectedCash > 0.005 ? "pos-dialog-review" : "pos-dialog-matched"}`}>
               {(() => { const d = num(shiftInput) - cashShift.expectedCash; if (Math.abs(d) < 0.005) return <><Check size={14} className="inline"/> Сходится</>; return d < 0 ? `Недостача ${formatMoney(-d)}` : `Излишек ${formatMoney(d)}`; })()}
             </p>
           )}
           <div className="mt-6 flex gap-3">
-            <button type="button" onClick={() => setShiftModal(null)} className="btn-white flex-1">Отмена</button>
-            <button type="button" onClick={closeShift} disabled={shiftBusy} className="btn-blue flex-1 disabled:cursor-not-allowed disabled:opacity-60">{shiftBusy ? "…" : "Да, закрыть смену"}</button>
+            <button type="button" onClick={() => setShiftModal(null)} className="pos-dialog-button flex-1">Отмена</button>
+            <button type="button" onClick={closeShift} disabled={shiftBusy} className="pos-dialog-action flex-1 disabled:cursor-not-allowed disabled:opacity-60">{shiftBusy ? "…" : "Да, закрыть смену"}</button>
           </div>
         </Modal>
       )}
@@ -1716,57 +1928,57 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
       {shiftResult && (
         <Modal legacyLight={false} title="Смена закрыта" onClose={() => setShiftResult(null)}>
           <div className="space-y-2">
-            <div className="flex justify-between text-slate-300"><span>Размен</span><b className="text-white">{formatMoney(shiftResult.openingCash)}</b></div>
-            <div className="flex justify-between text-slate-300"><span>Продажи налом</span><b className="text-white">{formatMoney(shiftResult.cashSales)}</b></div>
-            <div className="flex justify-between text-slate-300"><span>Внесено</span><b className="text-white">{formatMoney(shiftResult.cashIn)}</b></div>
-            <div className="flex justify-between text-slate-300"><span>Изъято</span><b className="text-white">−{formatMoney(shiftResult.cashOut)}</b></div>
+            <div className="flex justify-between pos-dialog-muted"><span>Размен</span><b>{formatMoney(shiftResult.openingCash)}</b></div>
+            <div className="flex justify-between pos-dialog-muted"><span>Продажи налом</span><b>{formatMoney(shiftResult.cashSales)}</b></div>
+            <div className="flex justify-between pos-dialog-muted"><span>Внесено</span><b>{formatMoney(shiftResult.cashIn)}</b></div>
+            <div className="flex justify-between pos-dialog-muted"><span>Изъято</span><b>−{formatMoney(shiftResult.cashOut)}</b></div>
             {shiftResult.cashExpenses > 0 && (
-              <div className="flex justify-between text-slate-300"><span>Расходы из кассы</span><b className="text-white">−{formatMoney(shiftResult.cashExpenses)}</b></div>
+              <div className="flex justify-between pos-dialog-muted"><span>Расходы из кассы</span><b>−{formatMoney(shiftResult.cashExpenses)}</b></div>
             )}
-            <div className="flex justify-between border-t border-white/[0.08] pt-2 text-lg"><span className="font-semibold">Должно быть</span><b className="font-semibold text-white">{formatMoney(shiftResult.expectedCash)}</b></div>
-            <div className="flex justify-between text-lg"><span className="font-semibold">По факту</span><b className="font-semibold text-white">{formatMoney(shiftResult.countedCash)}</b></div>
+            <div className="flex justify-between pos-dialog-rule border-t pt-2 text-lg"><span className="font-semibold">Должно быть</span><b className="font-semibold">{formatMoney(shiftResult.expectedCash)}</b></div>
+            <div className="flex justify-between text-lg"><span className="font-semibold">По факту</span><b className="font-semibold">{formatMoney(shiftResult.countedCash)}</b></div>
           </div>
-          <div className={`mt-4 rounded-2xl p-4 text-center font-semibold ${Math.abs(shiftResult.difference) < 0.005 ? "bg-emerald-500/15 text-emerald-300" : shiftResult.difference < 0 ? "bg-red-500/15 text-red-300" : "bg-amber-500/15 text-amber-300"}`}>
+          <div className={`mt-4 pos-dialog-inset p-4 text-center font-semibold ${Math.abs(shiftResult.difference) < 0.005 ? "pos-dialog-matched" : shiftResult.difference < 0 ? "pos-dialog-loss" : "pos-dialog-review"}`}>
             {Math.abs(shiftResult.difference) < 0.005 ? <><Check size={14} className="inline"/> Касса сошлась</> : shiftResult.difference < 0 ? `Недостача ${formatMoney(-shiftResult.difference)}` : `Излишек ${formatMoney(shiftResult.difference)}`}
           </div>
-          <button type="button" onClick={() => setShiftResult(null)} className="btn-blue mt-6 w-full">Закрыть</button>
+          <button type="button" onClick={() => setShiftResult(null)} className="pos-dialog-action mt-6 w-full">Закрыть</button>
         </Modal>
       )}
 
       {customModal && (
-        <Modal legacyLight={false} title="Произвольная продажа" section="Касса" onClose={() => setCustomModal(false)}>
+        <Modal legacyLight={false} title="Произвольная позиция" section="Касса" onClose={() => setCustomModal(false)}>
           {error && <div className="pos-error" role="alert"><AlertTriangle size={17} /><span>{error}</span></div>}
           <div className="space-y-3">
-            <p className="text-sm font-bold text-slate-400">Произвольная продажа — впишите название и цену. Позиция не привязана к меню и не списывает склад.</p>
+            <p className="pos-dialog-muted text-sm">Разовая продажа без списания со склада.</p>
             <label className="block">
-              <span className="mb-1.5 block text-xs font-semibold text-slate-400">Название</span>
+              <span className="mb-1.5 block text-xs font-semibold pos-dialog-muted">Название</span>
               <input autoFocus value={customForm.name} onChange={(e) => setCustomForm((f) => ({ ...f, name: e.target.value }))}
                 onKeyDown={(e) => { if (e.key === "Enter") addCustomItem(); }}
                 placeholder="Напр. Пакет, Разное, Печенье"
-                className="w-full rounded-2xl border border-white/[0.08] bg-slate-950/60 px-4 py-3 font-bold text-white outline-none focus:border-blue-400/70" />
+                className="pos-dialog-input w-full px-4 py-3" />
             </label>
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
-                <span className="mb-1.5 block text-xs font-semibold text-slate-400">Цена, ₽</span>
+                <span className="mb-1.5 block text-xs font-semibold pos-dialog-muted">Цена, ₽</span>
                 <input type="number" inputMode="decimal" value={customForm.price} onChange={(e) => setCustomForm((f) => ({ ...f, price: e.target.value }))}
                   onKeyDown={(e) => { if (e.key === "Enter") addCustomItem(); }}
-                  placeholder="0" className="w-full rounded-2xl border border-white/[0.08] bg-slate-950/60 px-4 py-3 font-bold text-white outline-none focus:border-blue-400/70" />
+                  placeholder="0" className="pos-dialog-input w-full px-4 py-3" />
               </label>
               <label className="block">
-                <span className="mb-1.5 block text-xs font-semibold text-slate-400">Кол-во</span>
+                <span className="mb-1.5 block text-xs font-semibold pos-dialog-muted">Количество</span>
                 <input type="number" inputMode="numeric" value={customForm.qty} onChange={(e) => setCustomForm((f) => ({ ...f, qty: e.target.value }))}
                   onKeyDown={(e) => { if (e.key === "Enter") addCustomItem(); }}
-                  placeholder="1" className="w-full rounded-2xl border border-white/[0.08] bg-slate-950/60 px-4 py-3 font-bold text-white outline-none focus:border-blue-400/70" />
+                  placeholder="1" className="pos-dialog-input w-full px-4 py-3" />
               </label>
             </div>
             {num(customForm.price) > 0 && (
-              <div className="rounded-2xl bg-blue-500/10 px-4 py-3 text-sm font-semibold text-blue-200">
+              <div className="pos-dialog-inset px-4 py-3 text-sm font-semibold">
                 В чек: {customForm.name.trim() || "позиция"} · {Math.max(1, Math.floor(num(customForm.qty) || 1))} шт · {formatMoney(num(customForm.price) * Math.max(1, Math.floor(num(customForm.qty) || 1)))}
               </div>
             )}
             <div className="flex gap-2 pt-1">
-              <button type="button" onClick={() => setCustomModal(false)} className="flex-1 rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-semibold text-slate-200 transition hover:bg-white/10">Отмена</button>
-              <button type="button" onClick={addCustomItem} className="flex-1 rounded-2xl bg-indigo-600 px-4 py-3 font-semibold text-white shadow-lg transition active:scale-95">Добавить в чек</button>
+              <button type="button" onClick={() => setCustomModal(false)} className="pos-dialog-button flex-1 px-4 py-3">Отмена</button>
+              <button type="button" onClick={addCustomItem} className="pos-dialog-action flex-1 px-4 py-3">Добавить в чек</button>
             </div>
           </div>
         </Modal>
@@ -1775,13 +1987,28 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
       {paymentModal && (
         <Modal
           title="Оплата заказа"
-          section="Завершение продажи"
           wide
           legacyLight={false}
           onClose={() => { if (!submittingRef.current) setPaymentModal(false); }}
+          footer={
+            <div className="pos-payment-actions">
+              <button type="button" className="pos-button" disabled={submitting} onClick={() => setPaymentModal(false)}>К заказу</button>
+              <button
+                type="button"
+                className="pos-pay-button pos-primary"
+                disabled={submitting || !safe_cart.length || (paymentType === "cash" && paidAmount !== "" && change < -0.005)}
+                onClick={() => submitSale(paymentType)}
+              >
+                {submitting ? "Сохраняем…"
+                  : paymentType === "pending" ? "Отложить чек"
+                  : paymentType === "debt" ? "Записать долг"
+                  : `Принять ${formatMoney(total)} ₽`}
+              </button>
+            </div>
+          }
         >
           <div className="pos-payment-layout">
-            <div className="pos-payment-summary bg-white/[0.02]">
+            <div className="pos-payment-summary">
               <span className="pos-eyebrow">К оплате</span>
               <strong>{formatMoney(total)}<small>₽</small></strong>
               <p>{cartItemCount} шт. · {activeWorkerName}</p>
@@ -1798,9 +2025,10 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
             <div className="pos-payment-form">
               <div className="pos-payment-methods" role="group" aria-label="Способ оплаты">
                 {[
-                  { key: "cash", label: "Наличные", icon: Wallet },
+                  { key: "cash", label: "Наличные", icon: Banknote },
                   { key: "transfer", label: "Перевод", icon: CreditCard },
-                  { key: "debt", label: "В долг", icon: Receipt },
+                  { key: "debt", label: "В долг", icon: HandCoins },
+                  { key: "pending", label: "Отложить", icon: Clock3 },
                 ].map(({ key, label, icon: Icon }) => (
                   <button
                     type="button"
@@ -1881,31 +2109,7 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
                   </div>
                 </div>
               )}
-              <button
-                type="button"
-                className="pos-pending-choice"
-                aria-pressed={paymentType === "pending"}
-                disabled={submitting}
-                onClick={() => { setPaymentType("pending"); setError(""); }}
-              >
-                <Clock size={18} />
-                <span>Отложить чек<small>Сохранить заказ для оплаты позже</small></span>
-                {paymentType === "pending" && <Check size={17} />}
-              </button>
-              <div className="pos-payment-actions">
-                <button type="button" className="pos-button" disabled={submitting} onClick={() => setPaymentModal(false)}>К заказу</button>
-                <button
-                  type="button"
-                  className="pos-pay-button"
-                  disabled={submitting || !safe_cart.length || (paymentType === "cash" && paidAmount !== "" && change < -0.005)}
-                  onClick={() => submitSale(paymentType)}
-                >
-                  {submitting ? "Сохраняем…"
-                    : paymentType === "pending" ? "Отложить чек"
-                    : paymentType === "debt" ? "Записать долг"
-                    : `Принять ${formatMoney(total)} ₽`}
-                </button>
-              </div>
+              {paymentType === "pending" && <p className="pos-payment-help">Чек появится в разделе «К оплате».</p>}
             </div>
           </div>
         </Modal>
@@ -1923,7 +2127,7 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
                   categoryId: e.target.value,
                 }))
               }
-              className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 sm:col-span-2"
+              className="pos-dialog-input px-4 py-3 sm:col-span-2"
             >
               <option value="">Выберите категорию</option>
               {safe_categories.map((c) => (
@@ -1936,7 +2140,7 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
             <div className="sm:col-span-2 flex flex-col gap-2">
               {/* AI советник — переключатель отдельной строкой над полем */}
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-400">Название позиции</span>
+                <span className="text-xs font-semibold pos-dialog-muted">Название позиции</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -1945,15 +2149,12 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
                     if (!next) setAiSuggestion(null);
                     else if (newProduct.name?.trim().length >= 3) analyzeProductName(newProduct.name);
                   }}
-                  className={`flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                    aiAdvisorEnabled
-                      ? "bg-violet-500/20 text-violet-300 border border-violet-400/30"
-                      : "bg-white/5 text-slate-500 border border-white/[0.08]"
-                  }`}
+                  aria-pressed={aiAdvisorEnabled}
+                  className="pos-dialog-choice flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-xs"
                 >
                   {aiSuggestionLoading
-                    ? <><span className="inline-block h-2.5 w-2.5 animate-spin rounded-full border-2 border-violet-400/30 border-t-violet-400" /> Думаю...</>
-                    : <><Sparkles size={14} strokeWidth={2.4} /> {aiAdvisorEnabled ? "Подсказки AI: вкл" : "Подсказки AI: выкл"}</>
+                    ? <><span className="pos-dialog-spinner" /> Думаю...</>
+                    : <><Lightbulb size={15} aria-hidden="true" /> {aiAdvisorEnabled ? "Подсказки AI: вкл" : "Подсказки AI: выкл"}</>
                   }
                 </button>
               </div>
@@ -1967,36 +2168,36 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
                   }
                 }}
                 placeholder="Название позиции..."
-                className="w-full rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500"
+                className="pos-dialog-input w-full px-4 py-3"
               />
             </div>
 
             {/* AI предложение */}
             {aiSuggestion && (
-              <div className="sm:col-span-2 rounded-2xl border border-violet-400/20 bg-linear-to-br from-violet-500/10 to-blue-500/5 p-4">
+              <div className="sm:col-span-2 pos-dialog-surface p-4">
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div>
-                    <p className="text-xs font-semibold uppercase tracking-wide text-violet-300"><Sparkles size={13} strokeWidth={2.4} className="mr-1 inline" />AI предлагает</p>
-                    <p className="mt-1 text-base font-semibold text-white">{aiSuggestion.displayName}</p>
-                    <p className="text-sm text-slate-400">{aiSuggestion.description}</p>
+                    <p className="text-xs font-semibold pos-dialog-muted">Подсказка AI</p>
+                    <p className="mt-1 text-base font-semibold">{aiSuggestion.displayName}</p>
+                    <p className="text-sm pos-dialog-muted">{aiSuggestion.description}</p>
                   </div>
                   <button type="button" onClick={() => setAiSuggestion(null)} aria-label="Закрыть" title="Закрыть"
-                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-white/10 hover:text-white"><X size={16}/></button>
+                    className="pos-dialog-icon h-10 w-10 shrink-0"><X size={16}/></button>
                 </div>
 
                 <div className="flex gap-3 mb-3 text-sm">
-                  <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/20 px-3 py-2">
-                    <p className="text-xs text-slate-400">Типичная цена</p>
-                    <p className="font-semibold text-emerald-300">{aiSuggestion.typicalPrice} ₽</p>
+                  <div className="pos-dialog-inset px-3 py-2">
+                    <p className="text-xs pos-dialog-muted">Типичная цена</p>
+                    <p className="font-semibold">{aiSuggestion.typicalPrice} ₽</p>
                   </div>
-                  <div className="rounded-xl bg-orange-500/10 border border-orange-400/20 px-3 py-2">
-                    <p className="text-xs text-slate-400">Себестоимость</p>
-                    <p className="font-semibold text-orange-300">{aiSuggestion.estimatedCost} ₽</p>
+                  <div className="pos-dialog-inset px-3 py-2">
+                    <p className="text-xs pos-dialog-muted">Себестоимость</p>
+                    <p className="font-semibold">{aiSuggestion.estimatedCost} ₽</p>
                   </div>
                 </div>
 
                 <div className="mb-3 space-y-1.5">
-                  <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide">Состав:</p>
+                  <p className="text-xs font-semibold pos-dialog-muted">Состав:</p>
                   {(aiSuggestion.ingredients || []).map((ing, i) => {
                     const found = safe_warehouseItems.find(w =>
                       String(w.name || "").toLowerCase().includes(String(ing.name || "").toLowerCase()) ||
@@ -2004,25 +2205,24 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
                     );
                     return (
                       <div key={i} className="flex items-center gap-2 text-sm">
-                        <span className={`h-2 w-2 rounded-full shrink-0 ${found ? "bg-emerald-400" : "bg-yellow-400"}`} />
-                        <span className="font-bold text-white">{ing.name}</span>
-                        <span className="text-slate-400">{ing.quantity} {ing.unit}</span>
-                        {ing.hint && <span className="text-slate-500 text-xs">— {ing.hint}</span>}
+                        <span className="font-medium">{ing.name}</span>
+                        <span className="pos-dialog-muted">{ing.quantity} {ing.unit}</span>
+                        {ing.hint && <span className="pos-dialog-muted text-xs">— {ing.hint}</span>}
                         {found
-                          ? <span className="ml-auto text-xs text-emerald-400">есть на складе</span>
-                          : <span className="ml-auto text-xs text-yellow-500">нет на складе</span>}
+                          ? <span className="ml-auto text-xs pos-dialog-matched">есть на складе</span>
+                          : <span className="ml-auto text-xs pos-dialog-review">нет на складе</span>}
                       </div>
                     );
                   })}
                 </div>
 
                 {aiSuggestion.tip && (
-                  <p className="text-xs text-slate-400 italic mb-3"><Lightbulb size={13} className="inline"/> {aiSuggestion.tip}</p>
+                  <p className="text-xs pos-dialog-muted italic mb-3"><Lightbulb size={13} className="inline"/> {aiSuggestion.tip}</p>
                 )}
 
                 <button type="button" onClick={applyAiSuggestion}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 py-2.5 font-semibold text-white text-sm hover:opacity-90 transition">
-                  <Sparkles size={15} strokeWidth={2.4} /> Применить всё — заполнить состав и цены
+                  className="pos-dialog-action inline-flex w-full items-center justify-center gap-1.5 py-2.5 text-sm">
+                  <Check size={16} aria-hidden="true" /> Заполнить состав и цены
                 </button>
               </div>
             )}
@@ -2034,7 +2234,7 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
               }
               inputMode="decimal"
               placeholder="Себестоимость"
-              className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500"
+              className="pos-dialog-input px-4 py-3"
               readOnly={safe_recipe.length > 0}
             />
 
@@ -2045,24 +2245,24 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
               }
               inputMode="decimal"
               placeholder="Цена продажи"
-              className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500"
+              className="pos-dialog-input px-4 py-3"
             />
           </div>
 
-          <div className="mt-6 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4">
+          <div className="mt-6 pos-dialog-surface p-4">
             <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
                 <h3 className="text-xl font-semibold">Состав / рецепт</h3>
-                <p className="text-sm text-slate-400">
+                <p className="text-sm pos-dialog-muted">
                   Опционально. Укажите, сколько сырья уходит на 1 позицию. Например: эспрессо — зерно 20 г, капучино — зерно 18 г и молоко 180 мл.
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] px-4 py-3 text-right shadow-sm">
-                <p className="text-xs font-bold text-slate-400">
+              <div className="pos-dialog-surface px-4 py-3 text-right">
+                <p className="text-xs font-medium pos-dialog-muted">
                   Авто себестоимость
                 </p>
-                <p className="font-semibold text-blue-400">
+                <p className="font-semibold">
                   {formatMoney(recipeCost)}
                 </p>
               </div>
@@ -2076,23 +2276,23 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
                 const isManual = row.mode === "manual";
 
                 return (
-                  <div key={index} className="flex flex-col gap-2 rounded-2xl border border-white/8 bg-white/[0.02] p-3">
+                  <div key={index} className="flex flex-col gap-2 pos-dialog-inset p-3">
                     {/* Переключатель режима */}
                     <div className="flex flex-wrap items-center gap-2">
                       <button type="button"
                         onClick={() => updateRecipeRow(index, "mode", "warehouse")}
-                        className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 min-h-[40px] text-xs font-semibold transition ${!isManual ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30" : "bg-white/5 text-slate-400 border border-white/[0.08] hover:bg-white/10"}`}>
-                        <Package size={13} strokeWidth={2.5}/> Со склада
+                        aria-pressed={!isManual} className="pos-dialog-choice inline-flex items-center gap-1.5 px-3 py-2 text-xs">
+                        <Package size={13} strokeWidth={1.7}/> Со склада
                       </button>
                       <button type="button"
                         onClick={() => { updateRecipeRow(index, "mode", "manual"); updateRecipeRow(index, "warehouseItemId", ""); }}
-                        className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 min-h-[40px] text-xs font-semibold transition ${isManual ? "bg-violet-500/20 text-violet-300 border border-violet-400/30" : "bg-white/5 text-slate-400 border border-white/[0.08] hover:bg-white/10"}`}>
-                        <Sparkles size={13} strokeWidth={2.5} /> Вручную (AI)
+                        aria-pressed={isManual} className="pos-dialog-choice inline-flex items-center gap-1.5 px-3 py-2 text-xs">
+                        <PenLine size={14} aria-hidden="true" /> Вручную
                       </button>
                       <button type="button" onClick={() => removeRecipeRow(index)}
                         aria-label="Удалить ингредиент" title="Удалить ингредиент"
-                        className="ml-auto rounded-xl bg-red-500/10 px-3 py-2 min-h-[40px] text-xs font-semibold text-red-400 hover:bg-red-500/20">
-                        удалить
+                        className="pos-dialog-danger ml-auto px-3 py-2 min-h-[40px] text-xs">
+                        <Trash2 size={15} aria-hidden="true" />
                       </button>
                     </div>
 
@@ -2117,7 +2317,7 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
                             updateRecipeRow(index, "warehouseItemId", e.target.value);
                             if (item) updateRecipeRow(index, "quantityUnit", item.unit);
                           }}
-                          className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none"
+                          className="pos-dialog-input px-4 py-3"
                         >
                           <option value="">Выберите сырьё со склада</option>
                           {safe_warehouseItems.map((item) => (
@@ -2131,12 +2331,12 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
                       <input type="number" value={row.quantity}
                         onChange={(e) => updateRecipeRow(index, "quantity", e.target.value)}
                         placeholder="Кол-во"
-                        className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500"
+                        className="pos-dialog-input px-4 py-3"
                       />
 
                       <select value={row.quantityUnit || selected?.unit || "pcs"}
                         onChange={(e) => updateRecipeRow(index, "quantityUnit", e.target.value)}
-                        className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none">
+                        className="pos-dialog-input px-4 py-3">
                         {RECIPE_UNITS.map(([value, label]) => (
                           <option key={value} value={value}>{label}</option>
                         ))}
@@ -2144,13 +2344,13 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
                     </div>
 
                     {isManual && row.ingredientName && !row.warehouseItemId && (
-                      <p className="text-xs font-bold text-yellow-500"><AlertTriangle size={14} className="inline"/> Добавьте на склад — привяжется автоматически</p>
+                      <p className="text-xs font-medium pos-dialog-review"><AlertTriangle size={14} className="inline"/> Добавьте на склад — привяжется автоматически</p>
                     )}
                     {isManual && row.warehouseItemId && (
-                      <p className="text-xs font-bold text-emerald-400"><Check size={14} className="inline"/> Найден и привязан к складу</p>
+                      <p className="text-xs font-medium pos-dialog-matched"><Check size={14} className="inline"/> Найден и привязан к складу</p>
                     )}
                     {selected && num(row.quantity) > 0 && (
-                      <p className="rounded-2xl border border-blue-400/20 bg-blue-400/10 px-4 py-2 text-xs font-bold text-blue-300">
+                      <p className="pos-dialog-inset px-4 py-2 text-xs font-medium">
                         {row.quantity} {UNIT_LABELS[row.quantityUnit || selected.unit] || row.quantityUnit} → {convertRecipePreview(selected, row.quantity, row.quantityUnit || selected.unit).storageQty.toFixed(2)} {UNIT_LABELS[selected.unit] || selected.unit}
                       </p>
                     )}
@@ -2159,13 +2359,13 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
               })}
 
               {!safe_recipe.length && (
-                <p className="rounded-2xl border border-white/[0.08] bg-white/[0.02] px-4 py-3 text-sm text-slate-400">
+                <p className="pos-dialog-surface px-4 py-3 text-sm pos-dialog-muted">
                   Состав можно не указывать. Без состава позиция будет продаваться без списания со склада.
                 </p>
               )}
 
               {!safe_warehouseItems.length && (
-                <p className="rounded-2xl border border-yellow-400/20 bg-yellow-400/10 px-4 py-3 text-sm font-bold text-yellow-300">
+                <p className="pos-dialog-inset px-4 py-3 text-sm font-medium pos-dialog-muted">
                   На складе пока нет сырья. Сначала добавьте зерно, молоко, курицу, рис и т.д. на странице “Склад”.
                 </p>
               )}
@@ -2174,13 +2374,13 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
             <div className="mt-3 flex gap-2">
               <button type="button"
                 onClick={() => addRecipeRow("warehouse")}
-                className="flex-1 rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-semibold text-slate-100 transition hover:bg-white/10">
-                + Со склада
+                className="pos-dialog-button inline-flex flex-1 items-center justify-center gap-1.5 px-4 py-3">
+                <Package size={15} aria-hidden="true" /> Со склада
               </button>
               <button type="button"
                 onClick={() => addRecipeRow("manual")}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-2xl border border-violet-400/20 bg-violet-500/8 px-4 py-3 font-semibold text-violet-200 transition hover:bg-violet-500/15">
-                <Sparkles size={15} strokeWidth={2.4} /> Вручную (AI)
+                className="pos-dialog-button inline-flex flex-1 items-center justify-center gap-1.5 px-4 py-3">
+                <PenLine size={15} aria-hidden="true" /> Вручную
               </button>
             </div>
           </div>
@@ -2191,12 +2391,12 @@ export default function POSPage({ currentProfile, ownerName, openProfile, isWork
                 setProductModal(false);
                 setRecipe([]);
               }}
-              className="flex-1 rounded-2xl border border-white/[0.08] bg-white/5 px-5 py-3 font-semibold text-slate-200 transition hover:bg-white/10"
+              className="pos-dialog-button flex-1 px-5 py-3"
             >
               Отмена
             </button>
 
-            <button onClick={createProduct} disabled={savingProduct} className="flex-1 rounded-2xl bg-indigo-600 px-5 py-3 font-semibold text-white  disabled:cursor-not-allowed disabled:opacity-60">
+            <button onClick={createProduct} disabled={savingProduct} className="pos-dialog-action flex-1 px-5 py-3 disabled:cursor-not-allowed disabled:opacity-60">
               {savingProduct ? "Сохраняю…" : "Создать"}
             </button>
           </div>

@@ -1,6 +1,6 @@
 import { useEffect, useState, lazy, Suspense } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-
+import { CircleAlert, CircleCheck, Info, LoaderCircle, TriangleAlert } from "lucide-react";
 
 import { hydrateAppearance } from "./theme/engine";
 import AppShell from "./components/AppShell";
@@ -54,20 +54,7 @@ function inferToastType(text) {
   return "info";
 }
 
-const TOAST_META = {
-  success: { ring: "bg-emerald-500/20 text-emerald-400", label: "Готово" },
-  error:   { ring: "bg-red-500/20 text-red-400",         label: "Ошибка" },
-  warning: { ring: "bg-amber-500/20 text-amber-300",     label: "Внимание" },
-  info:    { ring: "bg-blue-500/20 text-blue-300",       label: "Уведомление" },
-};
-
-function ToastIcon({ type }) {
-  const p = { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2.4, strokeLinecap: "round", strokeLinejoin: "round" };
-  if (type === "success") return <svg {...p}><path d="M20 6 9 17l-5-5" /></svg>;
-  if (type === "error")   return <svg {...p}><circle cx="12" cy="12" r="10" /><path d="m15 9-6 6M9 9l6 6" /></svg>;
-  if (type === "warning") return <svg {...p}><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>;
-  return <svg {...p}><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></svg>;
-}
+const TOAST_ICONS = { success: CircleCheck, error: CircleAlert, warning: TriangleAlert, info: Info };
 
 export default function App() {
   const [session, setSessionState] = useState(getSession());
@@ -341,10 +328,10 @@ export default function App() {
         keyboardVisible={keyboardVisible} pendingCount={pendingCount} debtCount={debtCount}
         accessLoading={!isOwner && !userPages}>
         <Suspense fallback={
-          <div className="grid min-h-[60vh] place-items-center">
-            <div className="flex items-center gap-3 text-slate-400">
-              <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/20 border-t-blue-400" />
-              <span className="text-sm font-bold">Загрузка…</span>
+          <div className="grid min-h-[60vh] place-items-center" role="status">
+            <div className="flex items-center gap-2 text-[var(--text-muted)]">
+              <LoaderCircle size={20} className="animate-spin" aria-hidden="true" />
+              <span className="text-sm font-medium">Загрузка…</span>
             </div>
           </div>
         }>
@@ -385,35 +372,18 @@ export default function App() {
           {pwError && <p role="alert" className="sh-profile-error">{pwError}</p>}
           <div className="sh-dialog-actions">
             <button type="button" disabled={pwBusy} onClick={() => { setPwPrompt(null); setPwInput(""); setPwError(""); }} className="sh-button">Отмена</button>
-            <button type="button" disabled={pwBusy} onClick={confirmProfilePw} className="sh-button">{pwBusy ? "Проверяю…" : "Выбрать продавца"}</button>
+            <button type="button" disabled={pwBusy} onClick={confirmProfilePw} className="sh-button workspace-primary">{pwBusy ? "Проверяю…" : "Выбрать продавца"}</button>
           </div>
         </NavigationDialog>
       )}
 
-      {/* Тосты на мобиле — над навигацией */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-60 flex flex-col-reverse gap-2 px-4 lg:hidden"
-        style={{ paddingBottom: "calc(var(--nav-h) + env(safe-area-inset-bottom, 0px) + 12px)" }}>
-        {toasts.slice(-2).map((toast) => {
-          const meta = TOAST_META[toast.type] || TOAST_META.info;
+      <div className="app-notifications" aria-label="Уведомления">
+        {toasts.map(({ id, text, type }) => {
+          const Icon = TOAST_ICONS[type] || Info;
           return (
-            <div key={toast.id} className="animate-toast pointer-events-auto flex items-center gap-3 rounded-2xl border border-white/12 bg-slate-800/97 px-4 py-3.5 shadow-2xl backdrop-blur-xl">
-              <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${meta.ring}`}><ToastIcon type={toast.type} /></span>
-              <p className="text-sm font-black text-white leading-snug">{toast.text}</p>
-            </div>
-          );
-        })}
-      </div>
-      {/* Тосты на десктопе — правый верхний угол */}
-      <div className="pointer-events-none fixed right-5 top-5 z-60 hidden w-full max-w-sm flex-col gap-2.5 lg:flex">
-        {toasts.map((toast) => {
-          const meta = TOAST_META[toast.type] || TOAST_META.info;
-          return (
-            <div key={toast.id} className="animate-toast pointer-events-auto flex items-start gap-3.5 rounded-2xl border border-white/12 bg-slate-800/97 px-5 py-4 shadow-2xl backdrop-blur-xl">
-              <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${meta.ring}`}><ToastIcon type={toast.type} /></span>
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{meta.label}</p>
-                <p className="mt-0.5 text-sm font-black text-white">{toast.text}</p>
-              </div>
+            <div key={id} className="app-notification animate-toast" data-tone={type} role={type === "error" ? "alert" : "status"}>
+              <Icon size={18} aria-hidden="true" />
+              <span>{text}</span>
             </div>
           );
         })}

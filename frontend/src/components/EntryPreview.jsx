@@ -42,7 +42,7 @@ export default function EntryPreview({ page, scenario, themeControl }) {
     if (scenario === 'select-error') throw new Error('Не удалось открыть точку. Повторите попытку.');
     setSelected(point); setStage('done');
   }, [scenario]);
-  if (stage === 'done') return <EntryLayout workspace stage={3} themeControl={themeControl}><section className="entry-card entry-complete backdrop-blur-xl" role="status"><CheckCircle2 size={30} /><h1>Точка готова к работе</h1><p className="entry-copy">{selected?.name}</p><p className="entry-note">Это демонстрация: вход и выбор точки не изменили ваш аккаунт.</p><button type="button" className="entry-text-button" onClick={() => setStage('workspace')}><ArrowLeft size={16} />Вернуться к выбору</button></section></EntryLayout>;
+  if (stage === 'done') return <EntryLayout workspace stage={3} themeControl={themeControl}><section className="entry-card entry-complete" role="status"><CheckCircle2 size={26} /><h1>Точка готова к работе</h1><p className="entry-copy">{selected?.name}</p><button type="button" className="entry-text-button" onClick={() => setStage('workspace')}><ArrowLeft size={16} />Вернуться к выбору</button></section></EntryLayout>;
   if (stage === 'workspace') return <WorkspaceSelectPage session={demoSession} loadWorkspaces={loadWorkspaces} persistWorkspace={noPersist} onSelect={choose} onLogout={() => setStage('login')} themeControl={themeControl} />;
   return <LoginPage onAuth={() => setStage('workspace')} request={request} pendingStore={pendingStore} themeControl={themeControl} />;
 }

@@ -73,13 +73,13 @@ export default function MenuPdfImportModal({ onClose, onImported }) {
         {/* Результат импорта */}
         {result ? (
           <div className="space-y-4">
-            <div className="flex items-center gap-3 rounded-2xl border border-emerald-400/30 bg-emerald-500/10 p-4">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-300">
+            <div className="flex items-center gap-3 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) p-4">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--ui-radius-lg)] bg-(--ui-field) text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))]">
                 <Check size={22} strokeWidth={2.6} />
               </span>
               <div>
-                <p className="text-base font-semibold text-white">Импорт завершён</p>
-                <p className="text-sm font-bold text-slate-400">Меню обновлено</p>
+                <p className="text-base font-semibold text-(color:--text)">Импорт завершён</p>
+                <p className="text-sm font-bold text-(color:--text-muted)">Меню обновлено</p>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
@@ -91,34 +91,34 @@ export default function MenuPdfImportModal({ onClose, onImported }) {
                 ["Строк состава", result.recipeRows],
                 ["Сырья на склад", result.createdWarehouseItems],
               ].map(([label, val]) => (
-                <div key={label} className="rounded-2xl border border-white/[0.08] bg-white/[0.05] p-3">
-                  <p className="text-xl font-semibold text-white">{val ?? 0}</p>
-                  <p className="text-[11px] font-bold leading-tight text-slate-400">{label}</p>
+                <div key={label} className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) p-3">
+                  <p className="text-xl font-semibold text-(color:--text)">{val ?? 0}</p>
+                  <p className="text-[11px] font-bold leading-tight text-(color:--text-muted)">{label}</p>
                 </div>
               ))}
             </div>
-            <button onClick={onClose} className="w-full rounded-2xl bg-indigo-600 px-5 py-3 font-semibold text-white shadow-lg transition hover:brightness-110 active:scale-[0.98]">
+            <button onClick={onClose} className="w-full rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-5 py-3 font-semibold text-(color:--ui-primary-ink) transition">
               Готово
             </button>
           </div>
         ) : (
           <>
             {/* Загрузка файла */}
-            <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-white/15 bg-white/[0.02] px-4 py-8 text-center transition hover:border-blue-400/50 hover:bg-white/[0.06]">
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/15 text-blue-300">
+            <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-[var(--ui-radius-lg)] border-2 border-dashed border-(--border) bg-(--surface) px-4 py-8 text-center transition hover:border-(--ui-accent) hover:bg-(--surface-hover)">
+              <span className="flex h-12 w-12 items-center justify-center rounded-[var(--ui-radius-lg)] bg-(--brand-soft) text-(color:--ui-accent)">
                 {parsing ? <Loader2 size={24} className="animate-spin" /> : <Upload size={24} strokeWidth={2.2} />}
               </span>
-              <span className="text-sm font-semibold text-white">{parsing ? "Читаю PDF…" : fileName || "Выберите PDF с меню"}</span>
-              <span className="max-w-md text-xs font-bold leading-5 text-slate-400">
+              <span className="text-sm font-semibold text-(color:--text)">{parsing ? "Читаю PDF…" : fileName || "Выберите PDF с меню"}</span>
+              <span className="max-w-md text-xs font-bold leading-5 text-(color:--text-muted)">
                 Формат «Меню — состав блюд»: категории, блюда и состав в граммах. Всё распознаётся на устройстве, без интернета.
               </span>
               <input type="file" accept="application/pdf,.pdf" onChange={onFile} className="hidden" disabled={parsing} />
             </label>
 
             {error && (
-              <div className="flex items-start gap-2 rounded-2xl border border-red-400/30 bg-red-500/10 p-3">
-                <AlertTriangle size={16} className="mt-0.5 shrink-0 text-red-300" />
-                <p className="text-sm font-bold text-red-200">{error}</p>
+              <div className="flex items-start gap-2 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) p-3">
+                <AlertTriangle size={16} className="mt-0.5 shrink-0 text-[color-mix(in_oklab,var(--color-rose-400)_70%,var(--text))]" />
+                <p className="text-sm font-bold text-[color-mix(in_oklab,var(--color-rose-400)_70%,var(--text))]">{error}</p>
               </div>
             )}
 
@@ -127,34 +127,34 @@ export default function MenuPdfImportModal({ onClose, onImported }) {
               <>
                 <div className="flex flex-wrap gap-2">
                   {[["категорий", stats.cats], ["блюд", stats.dishes], ["ингредиентов", stats.ings]].map(([l, v]) => (
-                    <span key={l} className="rounded-full border border-white/[0.08] bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-white">
-                      {v} <span className="font-bold text-slate-400">{l}</span>
+                    <span key={l} className="rounded-full border border-(--border) bg-(--surface) px-3 py-1.5 text-xs font-semibold text-(color:--text)">
+                      {v} <span className="font-bold text-(color:--text-muted)">{l}</span>
                     </span>
                   ))}
                 </div>
 
                 <div className="max-h-[38vh] space-y-2 overflow-y-auto pr-1">
                   {parsed.categories.map((c) => (
-                    <div key={c.name} className="overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.02]">
+                    <div key={c.name} className="overflow-hidden rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface)">
                       <button
                         type="button"
                         onClick={() => setOpen((o) => ({ ...o, [c.name]: !o[c.name] }))}
-                        className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition hover:bg-white/[0.02]"
+                        className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition hover:bg-(--surface-hover)"
                       >
-                        <span className="flex items-center gap-2 font-semibold text-white">
-                          <FileText size={15} className="text-blue-300" /> {c.name}
+                        <span className="flex items-center gap-2 font-semibold text-(color:--text)">
+                          <FileText size={15} className="text-(color:--ui-accent)" /> {c.name}
                         </span>
                         <span className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-slate-400">{c.dishes.length} блюд</span>
-                          <ChevronDown size={16} className={`text-slate-400 transition ${open[c.name] ? "rotate-180" : ""}`} />
+                          <span className="text-xs font-bold text-(color:--text-muted)">{c.dishes.length} блюд</span>
+                          <ChevronDown size={16} className={`text-(color:--text-muted) transition ${open[c.name] ? "rotate-180" : ""}`} />
                         </span>
                       </button>
                       {open[c.name] && (
                         <div className="space-y-1.5 px-4 pb-3">
                           {c.dishes.map((d) => (
-                            <div key={d.name} className="rounded-xl bg-white/[0.02] px-3 py-2">
-                              <p className="text-sm font-semibold text-white">{d.name}</p>
-                              <p className="mt-0.5 text-[11px] font-bold leading-snug text-slate-400">
+                            <div key={d.name} className="rounded-[var(--ui-radius)] bg-(--surface) px-3 py-2">
+                              <p className="text-sm font-semibold text-(color:--text)">{d.name}</p>
+                              <p className="mt-0.5 text-[11px] font-bold leading-snug text-(color:--text-muted)">
                                 {d.recipe.map((r) => `${r.name} ${r.quantity}${r.unit}`).join(" · ") || "состав пуст"}
                               </p>
                             </div>
@@ -165,28 +165,28 @@ export default function MenuPdfImportModal({ onClose, onImported }) {
                   ))}
                 </div>
 
-                <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-3.5">
-                  <input type="checkbox" checked={createWh} onChange={(e) => setCreateWh(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-blue-500" />
+                <label className="flex cursor-pointer items-start gap-3 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) p-3.5">
+                  <input type="checkbox" checked={createWh} onChange={(e) => setCreateWh(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-(--ui-accent)" />
                   <span>
-                    <span className="block text-sm font-semibold text-white">Завести недостающее сырьё на складе</span>
-                    <span className="block text-xs font-bold leading-snug text-slate-400">
+                    <span className="block text-sm font-semibold text-(color:--text)">Завести недостающее сырьё на складе</span>
+                    <span className="block text-xs font-bold leading-snug text-(color:--text-muted)">
                       Создаст ингредиенты на складе с количеством 0 (потом проставите остатки и цены). Без галочки состав всё равно импортируется и свяжется с уже существующим сырьём.
                     </span>
                   </span>
                 </label>
 
-                <p className="text-xs font-bold leading-snug text-slate-500">
+                <p className="text-xs font-bold leading-snug text-(color:--text-muted)">
                   Существующие категории пополнятся, повторные блюда не создаются. Цены блюд проставите вручную в меню.
                 </p>
 
                 <div className="flex gap-2.5">
-                  <button onClick={onClose} className="rounded-2xl border border-white/[0.08] bg-white/[0.05] px-5 py-3 font-semibold text-slate-200 transition hover:bg-white/10">
+                  <button onClick={onClose} className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) px-5 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover)">
                     Отмена
                   </button>
                   <button
                     onClick={doImport}
                     disabled={importing}
-                    className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-5 py-3 font-semibold text-white shadow-lg transition hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
+                    className="flex flex-1 items-center justify-center gap-2 rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-5 py-3 font-semibold text-(color:--ui-primary-ink) transition disabled:opacity-50"
                   >
                     {importing ? <><Loader2 size={16} className="animate-spin" /> Импортирую…</> : <>Импортировать {stats.dishes} блюд</>}
                   </button>

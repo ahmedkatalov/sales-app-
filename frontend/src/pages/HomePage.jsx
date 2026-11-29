@@ -1,23 +1,26 @@
+import "../components/ReportUI.css";
 import "./HomePage.css";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { NavLink } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowRight,
   BarChart3,
+  CalendarDays,
+  LayoutDashboard,
   Boxes,
   Clock3,
   FileText,
-  Minus,
   Package,
-  ReceiptText,
   ShoppingCart,
-  Sparkles,
+  Landmark,
   TrendingDown,
   TrendingUp,
   Wallet,
 } from "lucide-react";
-import { get, getCurrentWorkspace, getSession } from "../api";
+import { get } from "../api";
+import WorkspaceHeading from "../components/WorkspaceHeading";
+import ReportShareBar from "../components/ReportShareBar";
 import { formatMoney, businessISO } from "../utils/format";
 
 // ── helpers (module-level: new Date() здесь безопасен для react-hooks/purity) ──
@@ -31,106 +34,90 @@ const monthBounds = () => {
   return [localISO(new Date(d.getFullYear(), d.getMonth(), 1)), localISO(new Date(d.getFullYear(), d.getMonth() + 1, 0))];
 };
 
-const greeting = () => {
-  const h = new Date().getHours();
-  if (h < 6) return "Доброй ночи";
-  if (h < 12) return "Доброе утро";
-  if (h < 18) return "Добрый день";
-  return "Добрый вечер";
-};
-
-const prefersReducedMotion = () =>
-  typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
-// безопасные вычисления (без NaN/Infinity на нулях)
 const pct = (part, whole) => (num(whole) > 0 ? (num(part) / num(whole)) * 100 : 0);
 const roundPct = (part, whole) => Math.round(pct(part, whole));
 
-// Плавный «счётчик» для крупных чисел (easeOutCubic), устойчив к throttling вкладки.
-function useCountUp(value, duration = 900) {
-  const [display, setDisplay] = useState(value);
-  const fromRef = useRef(0);
-  const rafRef = useRef(0);
-  useEffect(() => {
-    const to = num(value);
-    if (prefersReducedMotion()) { setDisplay(to); fromRef.current = to; return; }
-    cancelAnimationFrame(rafRef.current);
-    const from = fromRef.current;
-    let start = 0;
-    const finish = () => { fromRef.current = to; setDisplay(to); };
-    const step = (t) => {
-      if (!start) start = t;
-      const p = Math.min(1, (t - start) / duration);
-      const eased = 1 - Math.pow(1 - p, 3);
-      setDisplay(from + (to - from) * eased);
-      if (p < 1) rafRef.current = requestAnimationFrame(step);
-      else finish();
-    };
-    rafRef.current = requestAnimationFrame(step);
-    const safety = setTimeout(finish, duration + 150);
-    return () => { cancelAnimationFrame(rafRef.current); clearTimeout(safety); };
-  }, [value, duration]);
-  return display;
-}
-
-function AnimatedMoney({ value }) {
-  const a = useCountUp(num(value));
-  return <>{formatMoney(Math.round(a))}</>;
-}
-function DeltaPill({ percent, suffix = "против вчера", size = "sm" }) {
-  if (percent === null || percent === undefined) {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2.5 py-1 text-[12px] font-bold text-slate-400">
-        <Minus size={13} /> нет данных за вчера
-      </span>
-    );
-  }
+function RevenueChange({ percent }) {
   const up = percent >= 0;
   const Icon = up ? TrendingUp : TrendingDown;
-  const cls = up ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300";
   const text = `${up ? "+" : "−"}${Math.abs(Math.round(percent))}%`;
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold tabular-nums ${cls} ${size === "sm" ? "text-[12px]" : "text-sm"}`}>
-      <Icon size={size === "sm" ? 14 : 16} strokeWidth={2.8} />
-      {text}
-      <span className="font-bold opacity-70">{suffix}</span>
+    <span className="home-revenue-change">
+      <Icon size={15} aria-hidden="true" />
+      <b>{text}</b> к прошлому дню
     </span>
   );
 }
 
-function SplitBar({ cash, transfer }) {
-  const total = num(cash) + num(transfer);
-  const cashPct = pct(cash, total);
+function Money({ value }) {
+  return <>{formatMoney(value)} <small>₽</small></>;
+}
+
+function PaymentSplit({ cash, transfer }) {
+  const payments = [
+    { key: "cash", label: "Наличные", value: cash, color: "var(--report-main)" },
+    { key: "transfer", label: "Переводы", value: transfer, color: "var(--report-secondary)" },
+  ];
   return (
-    <div>
-      <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
-        <div className="bg-emerald-400/80" style={{ width: `${cashPct}%` }} />
-        <div className="bg-blue-400/80" style={{ width: `${total > 0 ? 100 - cashPct : 0}%` }} />
-      </div>
-      <div className="mt-2 flex items-center justify-between gap-2 text-[12px] font-bold">
-        <span className="truncate text-emerald-300">Наличные {total > 0 ? Math.round(cashPct) : 0}% · {formatMoney(cash)}</span>
-        <span className="truncate text-right text-blue-300">Переводы {total > 0 ? 100 - Math.round(cashPct) : 0}% · {formatMoney(transfer)}</span>
-      </div>
+    <div className="home-payment">
+      <ReportShareBar rows={payments} label="Распределение оплат за сегодня" />
+      <dl>
+        {payments.map(({ key, label, value, color }) => (
+          <div key={key}><dt><i style={{ backgroundColor: color }} aria-hidden="true" />{label}</dt><dd><Money value={value} /></dd></div>
+        ))}
+      </dl>
     </div>
   );
 }
 
-export default function HomePage() {
-  const session = getSession();
-  const workspace = getCurrentWorkspace();
-  const rawName = session?.ownerName || session?.username || "";
-  const firstName = String(rawName).split(/[\s@]/)[0] || "";
+function WeekRevenue({ days, total, average }) {
+  const [selectedDate, setSelectedDate] = useState(null);
+  const selected = days.find(day => day.date === selectedDate);
+  const min = Math.min(0, ...days.map(day => day.revenue));
+  const max = Math.max(1, ...days.map(day => day.revenue));
+  const range = max - min;
+  const position = value => (value - min) * 100 / range;
 
+  return (
+    <section className="home-panel home-week" aria-labelledby="home-week-title">
+      <header className="home-panel-heading">
+        <div><h2 id="home-week-title">Выручка за 7 дней</h2><strong className="home-week-total"><Money value={total} /></strong></div>
+        <NavLink className="home-panel-link" to="/sales-analytics" aria-label="Открыть аналитику продаж" title="Аналитика продаж"><ArrowRight size={19} /></NavLink>
+      </header>
+      <div className="home-chart" role="group" aria-label="Выручка по дням">
+        {days.map(day => (
+          <button type="button" key={day.date} aria-pressed={selectedDate === day.date} className={day.isToday ? 'is-today' : undefined}
+            aria-label={`${day.displayDate}: ${formatMoney(day.revenue)} ₽`} title={`${day.displayDate}: ${formatMoney(day.revenue)} ₽`}
+            onClick={() => setSelectedDate(current => current === day.date ? null : day.date)}>
+            <span className="home-chart-value" aria-hidden="true">{formatMoney(day.revenue)}</span>
+            <span className="home-chart-track" aria-hidden="true">
+              <span className="home-chart-zero" style={{ bottom: `${position(0)}%` }} />
+              <span className="home-chart-fill" style={{
+                bottom: `${position(Math.min(0, day.revenue))}%`,
+                height: `${Math.abs(day.revenue) * 100 / range}%`,
+              }} />
+            </span>
+            <span className="home-chart-day" aria-hidden="true">{day.label}</span>
+          </button>
+        ))}
+      </div>
+      <p className="home-chart-caption" aria-live="polite">
+        {selected ? <>{selected.displayDate} <strong><Money value={selected.revenue} /></strong></> : <>В среднем <strong><Money value={average} /></strong> в день</>}
+      </p>
+    </section>
+  );
+}
+
+export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [showOnboarding, setShowOnboarding] = useState(false);
 
   const todayLabel = useMemo(
-    () => new Date().toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" }),
+    () => new Date(`${businessISO()}T12:00:00`).toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" }),
     []
   );
-  const hello = useMemo(() => greeting(), []);
 
   const load = async () => {
     setLoading(true);
@@ -170,7 +157,9 @@ export default function HomePage() {
     const dailyMap = {};
     (Array.isArray(daily?.days) ? daily.days : []).forEach((d) => { dailyMap[d.date] = d; });
     const spark = weekDates.map((w) => ({
+      date: w.iso,
       label: w.label,
+      displayDate: new Date(`${w.iso}T12:00:00`).toLocaleDateString("ru-RU", { day: "numeric", month: "long" }),
       revenue: num(dailyMap[w.iso]?.revenue),
       isToday: w.iso === today,
     }));
@@ -230,10 +219,10 @@ export default function HomePage() {
 
   const health = [
     { key: "pending", to: "/pending-payments", icon: Clock3, label: "Ожидают оплаты",
-      value: data?.pending?.count > 0 ? formatMoney(data.pending.sum) : "0 ₽",
+      value: data?.pending?.count > 0 ? `${formatMoney(data.pending.sum)} ₽` : "0 ₽",
       level: data?.pending?.count > 0 ? "watch" : "ok" },
     { key: "debts", to: "/debts", icon: FileText, label: "Долги клиентов",
-      value: data?.debts?.count > 0 ? formatMoney(data.debts.sum) : "0 ₽",
+      value: data?.debts?.count > 0 ? `${formatMoney(data.debts.sum)} ₽` : "0 ₽",
       level: data?.debts?.count > 0 ? "act" : "ok" },
     { key: "neg", to: "/warehouse", icon: AlertTriangle, label: "Товары в минусе",
       value: `${data?.negStock?.count || 0}`,
@@ -242,33 +231,99 @@ export default function HomePage() {
       value: `${data?.lowStock?.count || 0}`,
       level: data?.lowStock?.count > 0 ? "watch" : "ok" },
   ];
-  const allClear = health.every((h) => h.level === "ok");
-  // Умное здоровье: показываем ТОЛЬКО реальные проблемы, отсортированные по тяжести.
-  const sevOrder = { act: 0, watch: 1 };
-  const problems = health.filter((h) => h.level !== "ok").sort((a, b) => (sevOrder[a.level] ?? 2) - (sevOrder[b.level] ?? 2));
+  const attentionCount = health.filter(item => item.level !== "ok").length;
+  const todayMetrics = [
+    { label: "Чистая прибыль", value: <Money value={todayProfit} /> },
+    { label: "Чеков", value: num(t.salesCount).toLocaleString("ru-RU") },
+    { label: "Средний чек", value: avgCheck === null ? "—" : <Money value={avgCheck} /> },
+  ];
 
   return (
-    <main className="home-dashboard pb-nav">
-      <header className="home-heading">
-        <div><p className="home-eyebrow">{workspace?.name || "Ваша точка"} / Обзор</p><h1>Обзор точки</h1><p>{hello}{firstName ? `, ${firstName}` : ""}. Сводка работы вашей точки.</p></div>
-        <div className="home-heading-right"><span>{todayLabel}</span><NavLink className="home-primary" to="/pos"><ShoppingCart size={18} /> Новая продажа <ArrowRight size={18} /></NavLink></div>
-      </header>
-      {showOnboarding && <div className="home-notice"><Sparkles size={20}/><p>Начните с точных цифр — укажите стартовые балансы.</p><NavLink to="/finance?setup=1">Настроить</NavLink><button onClick={() => { try { localStorage.setItem("okvion_opening_onboarding_dismissed", "1"); } catch { /* Storage unavailable */ } setShowOnboarding(false); }}>Позже</button></div>}
-      {error && <div className="home-notice" role="alert"><p>{error}</p><button onClick={load}>Повторить</button></div>}
-      {loading ? <div className="home-loading" role="status">Собираем показатели вашей точки…</div> : <>
-        <div className="home-overview">
-          <section className="home-revenue bg-white/[0.02] shadow-sm backdrop-blur-sm"><div className="home-section-label"><span>Продажи сегодня</span><span className="home-live">Текущий день</span></div><p className="home-metric-label">Выручка</p><div className="home-big-number"><AnimatedMoney value={todayRev}/></div><DeltaPill percent={revDelta}/><div className="home-payment"><SplitBar cash={t.cashTotal} transfer={t.transferTotal}/></div><div className="home-revenue-bottom"><span>Маржа сегодня</span><strong>{margin === null ? "—" : `${Math.round(margin)}%`}</strong></div></section>
-          <section className="home-week bg-white/[0.02] shadow-sm backdrop-blur-sm"><div className="home-section-label"><span>Динамика выручки</span><NavLink to="/sales-analytics" aria-label="Открыть аналитику продаж"><ArrowRight size={20}/></NavLink></div><div className="home-week-total">{formatMoney(data.weekTotal)}<span>за последние 7 дней</span></div><div className="home-chart">{data.spark.map((day, index) => <div className="home-chart-column" key={index}><span className="home-chart-value">{formatMoney(day.revenue)}</span><div className="home-chart-track"><div className={day.isToday ? "is-today" : ""} style={{height: `${Math.max(2, pct(day.revenue, Math.max(1, ...data.spark.map(d => d.revenue))))}%`}}/></div><span>{day.label}</span></div>)}</div><p className="home-chart-caption">В среднем {formatMoney(data.weekAvg)} в день</p></section>
+    <div className="home-dashboard report-ui pb-nav">
+      <WorkspaceHeading icon={LayoutDashboard} title="Обзор точки" context={<><CalendarDays size={14} /><span className="home-date">{todayLabel}</span></>}
+        actions={<NavLink className="workspace-primary" to="/pos"><ShoppingCart size={18} />Новая продажа<ArrowRight size={16} /></NavLink>}
+      />
+      {showOnboarding && (
+        <div className="home-notice">
+          <Landmark size={18} /><p>Укажите стартовые остатки, чтобы отчёты учитывали деньги на момент начала работы.</p>
+          <NavLink to="/finance?setup=1">Настроить</NavLink>
+          <button type="button" onClick={() => {
+            try { localStorage.setItem("okvion_opening_onboarding_dismissed", "1"); } catch { /* Storage unavailable */ }
+            setShowOnboarding(false);
+          }}>Позже</button>
         </div>
-        <div className="home-stat-strip bg-white/[0.02]">{[{label:"Чистая прибыль сегодня",value:formatMoney(todayProfit)},{label:"Средний чек сегодня",value:avgCheck === null ? "—" : formatMoney(avgCheck)},{label:"Продаж сегодня",value:num(t.salesCount).toLocaleString("ru-RU")},{label:"Выручка за месяц",value:formatMoney(mRev)}].map(stat => <div key={stat.label}><p>{stat.label}</p><strong>{stat.value}</strong></div>)}</div>
-        <div className="home-section-title"><h2>Контроль операций</h2><span>{allClear ? "Всё в порядке" : `${problems.length} показателя требуют внимания`}</span></div>
-        <div className="home-attention bg-white/[0.02]">{health.map(({key,to,icon:Icon,label,value,level}) => <NavLink key={key} to={to} className={`home-alert home-alert-${level}`}><Icon size={20}/><span>{label}<strong>{value}</strong></span><ArrowRight size={17}/></NavLink>)}</div>
-        <div className="home-bottom-grid">
-          <section className="home-panel bg-white/[0.02] shadow-sm backdrop-blur-sm"><div className="home-section-title"><div><p className="home-eyebrow">Товары</p><h2>Лидеры месяца</h2></div><NavLink to="/sales-analytics"><ArrowRight size={20}/></NavLink></div>{topProducts.length ? <div className="home-products">{topProducts.map((product,index) => <div className="home-product" key={`${product.name}-${index}`}><span className="home-rank">{String(index+1).padStart(2,"0")}</span><div className="home-product-name"><strong>{product.name}</strong><div className="home-product-track"><span style={{width:`${pct(product.revenue,maxTopRev)}%`}}/></div></div><div className="home-product-value"><strong>{formatMoney(product.revenue)}</strong><span>{num(product.qty)} шт.</span></div></div>)}</div> : <div className="home-empty"><Package size={32}/><p>Здесь появятся ваши бестселлеры</p><span>Оформите первую продажу, чтобы начать.</span><NavLink to="/pos">Перейти в кассу <ArrowRight size={16}/></NavLink></div>}</section>
-          <section className="home-panel home-month bg-white/[0.02] shadow-sm backdrop-blur-sm"><p className="home-eyebrow">Финансы</p><h2>Итоги месяца</h2><div className="home-month-profit"><span>Чистая прибыль</span><strong>{formatMoney(mProfit)}</strong></div><dl><div><dt>Маржа</dt><dd>{mRev > 0 ? `${roundPct(mProfit,mRev)}%` : "—"}</dd></div><div><dt>Средний чек</dt><dd>{num(m.salesCount) > 0 ? formatMoney(mRev/num(m.salesCount)) : "—"}</dd></div><div><dt>Скидки</dt><dd>{formatMoney(num(m.totalDiscount))}</dd></div></dl>{showForecast && <p className="home-forecast">При текущем темпе выручка к концу месяца составит около <strong>{formatMoney(data.forecast)}</strong>.</p>}<NavLink className="home-report-link" to="/analytics">Смотреть отчёт <ArrowRight size={18}/></NavLink></section>
-        </div>
-        <div className="home-section-title"><h2>Рабочие инструменты</h2><span>Быстрый переход</span></div><nav className="home-tools" aria-label="Рабочие инструменты">{[{to:"/pos",icon:ShoppingCart,label:"Касса"},{to:"/expenses",icon:Wallet,label:"Расходы"},{to:"/work",icon:Boxes,label:"Товары"},{to:"/warehouse",icon:Package,label:"Склад"},{to:"/sales-analytics",icon:ReceiptText,label:"Продажи"},{to:"/analytics",icon:BarChart3,label:"Аналитика"}].map(({to,icon:Icon,label}) => <NavLink to={to} key={to}><Icon size={20}/><span>{label}</span><ArrowRight size={16}/></NavLink>)}</nav>
-      </>}
-    </main>
+      )}
+      {error && <div className="home-notice" role="alert"><p>{error}</p><button type="button" onClick={load}>Повторить</button></div>}
+      {loading ? <div className="home-loading" role="status">Собираем показатели точки…</div> : data && (
+        <>
+          <section className="home-summary workspace-metrics" aria-label="Сводка за сегодня">
+            <div data-emphasis>
+              <span>Выручка сегодня</span><strong><Money value={todayRev} /></strong>
+              {revDelta !== null && <RevenueChange percent={revDelta} />}
+            </div>
+            {todayMetrics.map(metric => <div key={metric.label}><span>{metric.label}</span><strong>{metric.value}</strong></div>)}
+          </section>
+
+          <div className="home-main-grid">
+            <WeekRevenue days={data.spark} total={data.weekTotal} average={data.weekAvg} />
+            <section className="home-panel home-operations" aria-labelledby="home-operations-title">
+              <header className="home-panel-heading">
+                <div><h2 id="home-operations-title">Контроль операций</h2><p>{attentionCount ? `Требуют внимания · ${attentionCount}` : "Всё в порядке"}</p></div>
+              </header>
+              <ul>
+                {health.map(({ key, to, icon: Icon, label, value, level }) => (
+                  <li key={key}><NavLink to={to} className={`home-alert home-alert-${level}`}>
+                    <span className="home-alert-icon"><Icon size={17} /></span>
+                    <span>{label}</span><strong>{value}</strong><ArrowRight size={15} />
+                  </NavLink></li>
+                ))}
+              </ul>
+            </section>
+          </div>
+
+          <div className="home-detail-grid">
+            <section className="home-panel home-products-panel">
+              <header className="home-panel-heading">
+                <div><h2>Лидеры месяца</h2><p>По выручке</p></div>
+                <NavLink className="home-panel-link" to="/sales-analytics" aria-label="Открыть отчёт по товарам"><ArrowRight size={19} /></NavLink>
+              </header>
+              {topProducts.length ? <ol className="home-products">
+                {topProducts.map((product, index) => (
+                  <li className="home-product" key={`${product.name}-${index}`}>
+                    <span className="home-rank">{index + 1}</span>
+                    <div className="home-product-name"><strong>{product.name}</strong><div className="home-product-track" aria-hidden="true"><span style={{ width: `${Math.max(0, pct(product.revenue, maxTopRev))}%` }} /></div></div>
+                    <div className="home-product-value"><strong><Money value={product.revenue} /></strong><span>{num(product.qty)} шт.</span></div>
+                  </li>
+                ))}
+              </ol> : <div className="home-empty"><Package size={28} /><p>Здесь появятся самые продаваемые товары</p><NavLink to="/pos">Перейти в кассу <ArrowRight size={15} /></NavLink></div>}
+            </section>
+            <section className="home-panel home-month">
+              <header className="home-panel-heading"><h2>Итоги месяца</h2><NavLink className="home-panel-link" to="/analytics" aria-label="Открыть аналитику месяца"><ArrowRight size={19} /></NavLink></header>
+              <dl>
+                <div><dt>Выручка</dt><dd><Money value={mRev} /></dd></div>
+                <div><dt>Чистая прибыль</dt><dd><Money value={mProfit} /></dd></div>
+                <div><dt>Маржа</dt><dd>{mRev > 0 ? `${roundPct(mProfit, mRev)}%` : "—"}</dd></div>
+                <div><dt>Средний чек</dt><dd>{num(m.salesCount) > 0 ? <Money value={mRev / num(m.salesCount)} /> : "—"}</dd></div>
+                <div><dt>Скидки</dt><dd><Money value={num(m.totalDiscount)} /></dd></div>
+              </dl>
+              {showForecast && <p className="home-forecast">Прогноз выручки <strong><Money value={data.forecast} /></strong></p>}
+            </section>
+            <section className="home-panel home-day">
+              <header className="home-panel-heading"><h2>Оплаты сегодня</h2><Wallet size={18} /></header>
+              <PaymentSplit cash={num(t.cashTotal)} transfer={num(t.transferTotal)} />
+              <p className="home-margin">Маржа сегодня <strong>{margin === null ? "—" : `${Math.round(margin)}%`}</strong></p>
+            </section>
+          </div>
+          <nav className="home-tools" aria-label="Быстрые переходы">
+            {[
+              { to: "/expenses", icon: Wallet, label: "Расходы" },
+              { to: "/work", icon: Boxes, label: "Товары" },
+              { to: "/warehouse", icon: Package, label: "Склад" },
+              { to: "/analytics", icon: BarChart3, label: "Аналитика" },
+            ].map(({ to, icon: Icon, label }) => <NavLink to={to} key={to}><Icon size={18} /><span>{label}</span><ArrowRight size={15} /></NavLink>)}
+          </nav>
+        </>
+      )}
+    </div>
   );
 }

@@ -202,6 +202,13 @@ type Sale struct {
 
 type PendingSale struct {
 	Sale
+	Revision  int `json:"revision"`
+	additions []pendingSaleAddition
+}
+
+type pendingSaleAddition struct {
+	Ref       string `json:"ref"`
+	ItemStart int    `json:"itemStart"`
 }
 
 type DebtCustomer struct {

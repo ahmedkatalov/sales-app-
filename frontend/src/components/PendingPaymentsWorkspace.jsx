@@ -1,5 +1,6 @@
+import WorkspaceHeading from "./WorkspaceHeading";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 import {
   AlertTriangle, ArrowLeft, ArrowRight, Banknote, Check, CheckCircle2,
   ChevronRight, Clock, CreditCard, Loader2, Plus, Receipt, RefreshCw, Search,
@@ -38,7 +39,7 @@ const itemTotal = (item) => num(item.total ?? num(item.price) * quantityOf(item)
 const sellerOf = (sale) => sale.employeeName || sale.sellerName || sale.seller_name || "Продавец не указан";
 const parseAmount = (value) => Number(String(value).trim().replace(/\s/g, "").replace(",", "."));
 
-function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, onConfirm, onCancel, onBack, onClearError }) {
+function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, onConfirm, onAddItems, onCancel, onBack, onClearError }) {
   const [method, setMethod] = useState("cash");
   const [cashGiven, setCashGiven] = useState("");
   const [cardId, setCardId] = useState("");
@@ -75,14 +76,21 @@ function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, on
   };
 
   return (
-    <div className="pending-detail-panel bg-white/[0.02] shadow-sm backdrop-blur-xl">
+    <div className="pending-detail-panel">
       <div className="pending-detail-heading">
-        <div><span className="pending-eyebrow">Приём оплаты</span><h2>Чек №{sale.id}</h2></div>
-        <button type="button" className="pending-icon-button pending-back" onClick={onBack} disabled={disabled} aria-label="К списку чеков"><ArrowLeft size={19} /></button>
-        <span className="pending-status"><Clock size={13} />Ожидает</span>
+        <button type="button" className="pending-icon-button pending-back" onClick={onBack} disabled={busy} aria-label="К списку чеков"><ArrowLeft size={19} /></button>
+        <div>
+          <h2>Чек №{sale.id}</h2>
+          <div className="pending-receipt-meta"><span>{sellerOf(sale)}</span><span>{dateLabel(sale)}</span></div>
+        </div>
       </div>
-      <div className="pending-receipt-meta"><span><UserRound size={14} />{sellerOf(sale)}</span><span>{dateLabel(sale)}</span></div>
-      <div className="pending-detail-total"><span>К оплате</span><strong>{formatMoney(total)}<small>₽</small></strong><p>В ожидании · {waitingLabel(waitingMs(sale, now)).toLowerCase()}</p></div>
+      <div className="pending-detail-total">
+        <div><span>К оплате</span><strong>{formatMoney(total)}<small>₽</small></strong></div>
+        <button type="button" className="pending-button pending-add-items" disabled={disabled} onClick={() => onAddItems(sale)}>
+          <Plus size={17} />Дополнить заказ
+        </button>
+      </div>
+      <div className="pending-status"><Clock size={14} />Ожидает · {waitingLabel(waitingMs(sale, now)).toLowerCase()}</div>
       <div className="pending-receipt-items" aria-label="Состав чека">
         {items.length ? items.map((item, index) => (
           <div key={`${item.productId || "custom"}-${index}`}>
@@ -123,14 +131,14 @@ function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, on
         <button type="button" className="pending-primary" onClick={confirm} disabled={disabled || (method === "cash" && (!validAmount || insufficient)) || (method === "transfer" && !cards.length)}>
           {busy ? <><Loader2 size={17} className="animate-spin" />Сохраняем оплату…</> : <><Check size={18} />Принять {formatMoney(total)} ₽</>}
         </button>
-        <p className="pending-payment-note">После подтверждения чек появится в продажах.</p>
       </div>
-      <div className="pending-detail-footer"><button type="button" disabled={disabled} onClick={() => onCancel(sale)}><Trash2 size={14} />Отменить этот чек</button></div>
+      <div className="pending-detail-footer"><button type="button" disabled={disabled} onClick={() => onCancel(sale)}><Trash2 size={15} />Отменить этот чек</button></div>
     </div>
   );
 }
 
-export default function PendingPaymentsWorkspace({ embedded = false, onCloseBlockedChange }) {
+export default function PendingPaymentsWorkspace({ embedded = false, onCloseBlockedChange, onAddItems, initialSelectedId = null, initialMessage = "" }) {
+  const navigate = useNavigate();
   const [list, setList] = useState([]);
   const [cards, setCards] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -141,12 +149,12 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [sort, setSort] = useState("oldest");
-  const [selectedId, setSelectedId] = useState(null);
+  const [selectedId, setSelectedId] = useState(initialSelectedId);
   const [busyId, setBusyId] = useState(null);
   const [actionError, setActionError] = useState(null);
   const [cancelSale, setCancelSale] = useState(null);
   const [cancelError, setCancelError] = useState("");
-  const [success, setSuccess] = useState("");
+  const [success, setSuccess] = useState(initialMessage);
   const operationRef = useRef(false);
   const requestSeq = useRef(0);
   const detailRef = useRef(null);
@@ -254,15 +262,31 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
   };
   const confirmPayment = async (sale, payment) => {
     if (!beginOperation(sale.id)) return;
+    let refresh = false;
     try {
-      await post(`/pending-sales/${sale.id}/confirm`, payment);
+      const paid = await post(`/pending-sales/${sale.id}/confirm`, { ...payment, revision: sale.revision ?? 0 });
       removeFromQueue(sale.id);
-      setSuccess(`Чек №${sale.id} оплачен · ${formatMoney(sale.total)} ₽ · ${payment.paymentType === "cash" ? "наличные" : "перевод"}`);
+      setSuccess(`Чек №${sale.id} оплачен · ${formatMoney(paid?.total ?? sale.total)} ₽ · ${payment.paymentType === "cash" ? "наличные" : "перевод"}`);
     } catch (error) {
       setActionError({ id: sale.id, message: error?.message || "Не удалось принять оплату. Обновите список и проверьте статус чека." });
+      refresh = error?.status === 409;
     } finally {
       finishOperation();
+      if (refresh) load();
     }
+  };
+  const addItems = (sale) => {
+    if (operationRef.current) return;
+    if (onAddItems) onAddItems(sale);
+    else navigate(`/pos?addTo=${sale.id}`);
+  };
+  const backToQueue = () => {
+    setSelectedId(null);
+    setActionError(null);
+    requestAnimationFrame(() => {
+      queueRef.current?.focus({ preventScroll: true });
+      queueRef.current?.scrollIntoView({ block: "start", behavior: "auto" });
+    });
   };
   const cancel = async () => {
     if (!cancelSale || !beginOperation(cancelSale.id)) return;
@@ -279,41 +303,49 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
     }
   };
   const resetFilters = () => { setQuery(""); setFilter("all"); };
+  const refreshButton = (
+    <button type="button" onClick={load} className={embedded ? "pending-icon-button" : "pending-button"}
+      disabled={loading || busy || !!cancelSale} aria-label="Обновить список" title="Обновить список">
+      <RefreshCw size={17} className={loading ? "animate-spin" : ""} />
+      {!embedded && <span>Обновить</span>}
+    </button>
+  );
 
   return (
     <div className={`pending-workspace ${embedded ? "is-embedded" : "pb-nav sm:pb-10"}`}>
-      <header className="pending-page-heading">
-        <div>
-          <p className="pending-eyebrow">{embedded ? "Отложенные заказы" : "Касса / отложенные заказы"}</p>
-          {embedded ? <h2>К оплате</h2> : <h1>К оплате</h1>}
-          <p className="pending-subtitle">Собранные заказы, по которым ещё нужно принять оплату.</p>
-        </div>
-        <div className="pending-page-actions">
-          <button type="button" onClick={load} className="pending-button" disabled={loading || busy || !!cancelSale} aria-label="Обновить список"><RefreshCw size={17} className={loading ? "animate-spin" : ""} /><span>Обновить</span></button>
-          {!embedded && <NavLink to="/pos" className="pending-button pending-new-sale" onClick={(event) => { if (operationRef.current) event.preventDefault(); }} aria-disabled={busy}><Plus size={17} />Новый заказ</NavLink>}
-        </div>
-      </header>
-      <section className="pending-metrics" aria-label="Сводка ожидания">
-        <div className="bg-white/[0.02]"><span><Receipt size={16} />Ожидают оплаты</span><strong>{!hasLoaded ? "—" : queue.length}<small>шт.</small></strong><p>Все отложенные заказы</p></div>
-        <div className="bg-white/[0.02]"><span><Banknote size={16} />К получению</span><strong>{!hasLoaded ? "—" : formatMoney(totalWaiting)}<small>₽</small></strong><p>Сумма с учётом скидок</p></div>
-        <div className="bg-white/[0.02]"><span><Clock size={16} />Самое долгое ожидание</span><strong className="pending-waiting-value">{oldest ? waitingLabel(waitingMs(oldest, now)) : "—"}</strong><p>{oldest ? `Чек №${oldest.id} · ${dateLabel(oldest)}` : hasLoaded ? "Очередь свободна" : "Данные ещё не загружены"}</p></div>
-      </section>
+      {!embedded && <WorkspaceHeading icon={Receipt} title="К оплате"
+        actions={<>
+          {refreshButton}
+          <NavLink to="/pos" className="pending-button pending-new-sale" onClick={(event) => { if (operationRef.current) event.preventDefault(); }} aria-disabled={busy}><Plus size={17} />Новый заказ</NavLink>
+        </>}
+      />}
+      <div className="pending-overview">
+        <dl className="pending-metrics" aria-label="Сводка ожидания">
+          <div><dt>В ожидании</dt><dd>{!hasLoaded ? "—" : queue.length}<small>чеков</small></dd></div>
+          <div><dt>К получению</dt><dd>{!hasLoaded ? "—" : formatMoney(totalWaiting)}<small>₽</small></dd></div>
+          <div><dt>Дольше всех</dt><dd>{oldest ? waitingLabel(waitingMs(oldest, now)) : "—"}</dd></div>
+        </dl>
+        {embedded && refreshButton}
+      </div>
       {error && <div className="pending-error" role="alert"><AlertTriangle size={18} /><span>{error}{hasLoaded ? " На экране последние загруженные данные." : ""}</span></div>}
+      {actionError && !activeSale && <div className="pending-error" role="alert"><AlertTriangle size={18} /><span>{actionError.message}</span></div>}
       {success && <div className="pending-success" role="status"><CheckCircle2 size={19} /><span>{success}</span><button type="button" onClick={() => setSuccess("")} aria-label="Скрыть сообщение"><X size={16} /></button></div>}
-      <div className="pending-body">
-        <section className="pending-queue" ref={queueRef} aria-label="Очередь чеков">
-          <div className="pending-queue-toolbar">
-            <label className="pending-search bg-white/[0.02]"><Search size={17} /><input aria-label="Поиск отложенного чека" placeholder="Номер чека, товар или продавец…" value={query} onChange={(event) => setQuery(event.target.value)} disabled={busy} />{query && <button type="button" onClick={() => setQuery("")} disabled={busy} aria-label="Очистить поиск"><X size={16} /></button>}</label>
-            <select aria-label="Сортировка чеков" value={sort} onChange={(event) => setSort(event.target.value)} disabled={busy}><option value="oldest">Сначала старые</option><option value="newest">Сначала новые</option><option value="amount">По сумме</option></select>
+      <div className={`pending-body${activeSale ? " has-selection" : ""}`}>
+        <section className="pending-queue" ref={queueRef} tabIndex={-1} aria-label="Очередь чеков">
+          <div className="pending-queue-header">
+            <h2>Очередь <small>{visible.length}</small></h2>
+            <div className="pending-queue-toolbar">
+              <label className="pending-search"><Search size={17} /><input aria-label="Поиск отложенного чека" placeholder="Номер, товар или продавец…" value={query} onChange={(event) => setQuery(event.target.value)} disabled={busy} />{query && <button type="button" onClick={() => setQuery("")} disabled={busy} aria-label="Очистить поиск"><X size={16} /></button>}</label>
+              <select aria-label="Сортировка чеков" value={sort} onChange={(event) => setSort(event.target.value)} disabled={busy}><option value="oldest">Сначала старые</option><option value="newest">Сначала новые</option><option value="amount">По сумме</option></select>
+            </div>
           </div>
           <div className="pending-queue-filters" role="group" aria-label="Фильтр ожидания">
-            <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")} disabled={busy}>Все<span>{queue.length}</span></button>
-            <button type="button" aria-pressed={filter === "today"} onClick={() => setFilter("today")} disabled={busy}>За сегодня<span>{todayCount}</span></button>
-            <button type="button" aria-pressed={filter === "long"} onClick={() => setFilter("long")} disabled={busy}><Clock size={13} />30 мин и дольше<span>{olderCount}</span></button>
+            <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")} disabled={busy}>Все <span>{queue.length}</span></button>
+            <button type="button" aria-pressed={filter === "today"} onClick={() => setFilter("today")} disabled={busy}>За сегодня <span>{todayCount}</span></button>
+            <button type="button" aria-pressed={filter === "long"} onClick={() => setFilter("long")} disabled={busy}>30 мин и дольше <span>{olderCount}</span></button>
           </div>
-          <div className="pending-queue-heading"><h2>Очередь<span>{visible.length}</span></h2><span>Выберите чек для оплаты</span></div>
           {loading && !hasLoaded ? (
-            <div className="pending-queue-list" role="status" aria-label="Загрузка чеков">{Array.from({ length: 3 }, (_, index) => <div key={index} className="pending-skeleton bg-white/[0.02] animate-pulse" />)}</div>
+            <div className="pending-queue-list" role="status" aria-label="Загрузка чеков">{Array.from({ length: 3 }, (_, index) => <div key={index} className="pending-skeleton animate-pulse" />)}</div>
           ) : visible.length ? (
             <div className="pending-queue-list">
               {visible.map((sale) => {
@@ -321,30 +353,26 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
                 const items = itemsOf(sale);
                 const selected = activeSale?.id === sale.id;
                 return (
-                  <button type="button" key={sale.id} onClick={() => selectSale(sale)} aria-pressed={selected} aria-label={`Открыть чек №${sale.id}`} disabled={busy} className="pending-queue-card bg-white/[0.02] shadow-sm">
-                    <div className="pending-queue-card-top">
-                      <span className="pending-ticket-number"><Receipt size={16} />Чек №{sale.id}</span>
-                      <span className={`pending-age ${age >= 30 * 60000 ? "is-long" : ""}`}><Clock size={12} />{waitingLabel(age)}</span>
+                  <button type="button" key={sale.id} onClick={() => selectSale(sale)} aria-pressed={selected} aria-label={`Открыть чек №${sale.id}`} disabled={busy} className="pending-queue-card">
+                    <div className="pending-ticket-copy">
+                      <strong>Чек №{sale.id}</strong>
+                      <p>
+                        {items.length ? items.slice(0, 2).map((item) => `${prettyName(item.name || item.productName)} × ${quantityOf(item)}`).join(" · ") : "Состав не сохранён"}
+                        {items.length > 2 ? ` · ещё ${items.length - 2}` : ""}
+                      </p>
+                      <span className="pending-ticket-seller"><UserRound size={13} />{sellerOf(sale)}</span>
                     </div>
-                    <div className="pending-queue-card-middle">
-                      <div>
-                        <strong>{formatMoney(sale.total)}<small>₽</small></strong>
-                        <p>
-                          {items.length ? items.slice(0, 2).map((item) => `${prettyName(item.name || item.productName)} × ${quantityOf(item)}`).join(" · ") : "Состав не сохранён"}
-                          {items.length > 2 ? ` · ещё ${items.length - 2}` : ""}
-                        </p>
-                      </div>
-                      <span className="pending-select-indicator">{selected ? <Check size={17} /> : <ChevronRight size={18} />}</span>
+                    <div className="pending-ticket-money">
+                      <strong>{formatMoney(sale.total)}<small>₽</small></strong>
+                      <span className={`pending-age${age >= 30 * 60000 ? " is-long" : ""}`} title={dateLabel(sale)}>{waitingLabel(age)}</span>
                     </div>
-                    <div className="pending-queue-card-bottom">
-                      <span><UserRound size={12} />{sellerOf(sale)}</span><span>{dateLabel(sale)}</span>
-                    </div>
+                    <span className="pending-select-indicator" aria-hidden="true">{selected ? <Check size={17} /> : <ChevronRight size={17} />}</span>
                   </button>
                 );
               })}
             </div>
           ) : (
-            <div className="pending-empty bg-white/[0.02]">
+            <div className="pending-empty">
               {error && !hasLoaded ? (
                 <>
                   <AlertTriangle size={32} />
@@ -369,12 +397,11 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
               )}
             </div>
           )}
-          {visible.length > 0 && <p className="pending-queue-note">Счётчик ожидания обновляется автоматически. Список можно обновить кнопкой вверху.</p>}
         </section>
         <section className="pending-details" ref={detailRef} tabIndex={-1} aria-label="Выбранный чек">
           {activeSale ? (
             <PaymentDetails
-              key={activeSale.id}
+              key={`${activeSale.id}-${activeSale.revision ?? 0}`}
               sale={activeSale}
               cards={cards}
               cardsError={cardsError}
@@ -383,11 +410,12 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
               blocked={stale || loading}
               error={actionError?.id === activeSale.id ? actionError.message : ""}
               onConfirm={confirmPayment}
+              onAddItems={addItems}
               onClearError={() => setActionError(null)}
               onCancel={(sale) => { setCancelError(""); setCancelSale(sale); }}
-              onBack={() => queueRef.current?.scrollIntoView({ block: "start", behavior: "auto" })}
+              onBack={backToQueue}
             />
-          ) : <div className="pending-detail-placeholder bg-white/[0.02]"><Receipt size={36} strokeWidth={1.3} /><h3>Заказ под рукой</h3><p>Выберите чек в очереди, чтобы увидеть состав и принять оплату.</p></div>}
+          ) : <div className="pending-detail-placeholder"><Receipt size={28} /><h3>Выберите чек</h3><p>Здесь откроется его состав и оплата.</p></div>}
         </section>
       </div>
       {cancelSale && (

@@ -174,6 +174,7 @@ func main() {
 	auth.GET("/cash/shifts", listCashShifts)
 	auth.GET("/pending-sales", getPendingSales)
 	auth.POST("/pending-sales", createPendingSale)
+	auth.POST("/pending-sales/:id/items", appendPendingSaleItems)
 	auth.POST("/pending-sales/:id/confirm", confirmPendingSale)
 	auth.DELETE("/pending-sales/:id", deletePendingSale)
 

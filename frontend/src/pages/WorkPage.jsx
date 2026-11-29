@@ -1,7 +1,8 @@
+import WorkspaceHeading from "../components/WorkspaceHeading";
 import "./WorkPage.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, ArrowDown, ArrowUp, ChevronRight, LayoutGrid, List, Plus, RotateCcw, Boxes, Check, Copy, EyeOff, FileUp, Lightbulb, MoreHorizontal, Package, PackageX, Pencil, Search, Settings, SlidersHorizontal, Sparkles, Trash2, TrendingDown, TrendingUp, Wallet, X, Zap } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, ChevronRight, LayoutGrid, List, Plus, RotateCcw, Boxes, Check, Copy, EyeOff, FileUp, Lightbulb, MoreHorizontal, Package, PackageX, Pencil, Search, Settings, SlidersHorizontal, Trash2, TrendingDown, TrendingUp, Wallet, X, Zap } from "lucide-react";
 import { del, get, post, put, getSession } from "../api";
 import Modal from "../components/Modal";
 import MenuTransferModal from "../components/MenuTransferModal";
@@ -116,26 +117,25 @@ function SmartIngredientInput({ value, onChange, warehouseItems = [], onSelectIt
         type="text" value={value}
         onChange={(e) => { onChange(e.target.value); setOpen(true); }}
         onFocus={() => setOpen(true)}
-        placeholder="Введите название — AI исправит и привяжет к складу..."
-        className="w-full rounded-2xl border border-violet-400/30 bg-violet-500/8 py-2.5 px-4 text-sm font-bold text-white outline-none placeholder:text-slate-500 focus:border-violet-400/60 focus:ring-2 focus:ring-violet-500/20"
+        placeholder="Найти ингредиент или ввести название"
+        aria-label="Название ингредиента"
+        className="w-full rounded-[var(--ui-radius)] border border-(--border) bg-(--ui-field) py-2.5 px-4 text-sm font-medium text-(color:--text) placeholder:text-(color:--text-muted) focus:border-(--ui-accent)"
       />
-      {aiLoading && <span className="absolute right-3 top-3"><span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-violet-400/30 border-t-violet-400" /></span>}
+      {aiLoading && <span className="absolute right-3 top-3"><span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-(--border) border-t-(--ui-accent)" /></span>}
       {open && merged.length > 0 && rect && createPortal(
         <div
           data-ingredient-dropdown
           style={{ position: "fixed", left: rect.left, width: rect.width, zIndex: 80, maxHeight: rect.maxHeight, overflowY: "auto", ...(rect.dropUp ? { bottom: rect.bottom } : { top: rect.top }) }}
-          className="overflow-hidden rounded-2xl border border-white/[0.08] bg-slate-900 shadow-lg shadow-black/50"
+          className="overflow-hidden rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface-opaque)"
         >
           {merged.map((s) => (
             <button key={s.key} type="button"
               onMouseDown={(e) => { e.preventDefault(); pick(s); }}
-              className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-white/8">
-              <span className={`shrink-0 rounded-lg px-2 py-0.5 text-[10px] font-semibold ${s.source === "warehouse" ? "bg-emerald-500/20 text-emerald-300" : "bg-violet-500/20 text-violet-300"}`}>
-                {s.source === "warehouse" ? "склад" : "AI"}
-              </span>
+              className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-(--surface-hover)">
+              {s.source === "warehouse" ? <Package size={16} className="text-(color:--text-muted)" /> : <Search size={16} className="text-(color:--text-muted)" />}
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-white">{s.name}</p>
-                <p className="truncate text-xs text-slate-400">{s.sub}</p>
+                <p className="truncate text-sm font-semibold text-(color:--text)">{s.name}</p>
+                <p className="truncate text-xs text-(color:--text-muted)">{s.sub}</p>
               </div>
             </button>
           ))}
@@ -205,17 +205,7 @@ const MARGIN_GOOD = 55;
 const MARGIN_LOW = 30;
 
 const marginToneCls = (m) =>
-  m < 0 ? "text-rose-300" : m >= MARGIN_GOOD ? "text-emerald-300" : m >= MARGIN_LOW ? "text-amber-300" : "text-orange-300";
-
-const initialsOf = (name) => {
-  const w = String(name || "?").trim().split(/\s+/).filter(Boolean);
-  const s = w.length >= 2 ? w[0][0] + w[1][0] : String(name || "?").slice(0, 2);
-  return s.toUpperCase();
-};
-
-function CategoryAvatar({ name }) {
-  return <span className="catalog-avatar" aria-hidden="true">{initialsOf(name)}</span>;
-}
+  m < 0 ? "text-[color-mix(in_oklab,var(--color-rose-400)_70%,var(--text))]" : m >= MARGIN_GOOD ? "text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))]" : m >= MARGIN_LOW ? "text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))]" : "text-(color:--text)";
 
 // Current cost can be incomplete even when historical sales have recorded costs.
 function ProductCard({ p, onEdit, onDuplicate, onDelete }) {
@@ -231,9 +221,8 @@ function ProductCard({ p, onEdit, onDuplicate, onDelete }) {
     : "Готов к продаже";
 
   return (
-    <article className={`catalog-product catalog-product-${status} bg-white/[0.02] shadow-sm backdrop-blur-xl`}>
+    <article className="catalog-product">
       <div className="catalog-product-heading">
-        <CategoryAvatar name={p.name} />
         <div className="catalog-product-title">
           <button type="button" onClick={() => onEdit(p)}>{p.name}</button>
           <p>
@@ -242,14 +231,13 @@ function ProductCard({ p, onEdit, onDuplicate, onDelete }) {
             {prettyName(p.category) || "Без категории"}
           </p>
         </div>
-        {p.hidden && <EyeOff size={16} aria-label="Скрыт в кассе" />}
       </div>
       <div className={`catalog-product-status catalog-status-${status}`}>
-        {uncertainCost ? <AlertTriangle size={13} />
-          : p.hidden ? <EyeOff size={13} />
+        {p.hidden ? <EyeOff size={13} />
+          : uncertainCost ? <AlertTriangle size={13} />
           : p.lossmaking ? <TrendingDown size={13} />
-          : <Check size={13} />}
-        {statusLabel}
+          : null}
+        {status !== "ready" && statusLabel}
         {p.isExtra && <span className="catalog-extra">Дополнение</span>}
       </div>
       <div className="catalog-product-pricing">
@@ -336,7 +324,7 @@ export default function WorkPage() {
   const [sortKey, setSortKey] = useState("profit"); // profit | margin | qty | revenue | name
   const [sortDir, setSortDir] = useState("desc");    // desc | asc
   const [problemFilter, setProblemFilter] = useState("all"); // all|top|noRecipe|incomplete|notSelling|loss|hidden
-  const [catalogView, setCatalogView] = useState("cards");
+  const [catalogView, setCatalogView] = useState("list");
   const [initialLoading, setInitialLoading] = useState(true);
   const [moreOpen, setMoreOpen] = useState(false);   // меню «Ещё» (вторичные действия)
 
@@ -598,7 +586,7 @@ export default function WorkPage() {
   }, [monthSales]);
 
   const heroLoss = monthTotals.cleanProfit < 0;
-  const heroTrendColor = heroLoss ? "var(--color-rose-400)" : "var(--color-emerald-400)";
+  const heroTrendColor = heroLoss ? "var(--color-rose-400)" : "var(--ui-accent)";
   const monthMargin = monthTotals.revenue > 0 ? (monthTotals.cleanProfit / monthTotals.revenue) * 100 : null;
 
   const visibleProducts = useMemo(() => {
@@ -1302,13 +1290,8 @@ export default function WorkPage() {
   return (
     <div className="work-page pb-nav sm:pb-10">
       <div className="catalog-page-inner">
-        <header className="catalog-header">
-          <div>
-            <p className="catalog-eyebrow">Управление ассортиментом</p>
-            <h1>Товары и меню</h1>
-            <p className="catalog-subtitle">Цены, состав и результаты продаж — в одном месте.</p>
-          </div>
-          <div className="catalog-header-actions">
+        <WorkspaceHeading icon={Boxes} title="Товары и меню"
+        actions={<>
             <div className="relative">
               <button type="button" className="catalog-button" aria-expanded={moreOpen} aria-label="Действия с меню" onClick={() => setMoreOpen((v) => !v)}>
                 <MoreHorizontal size={18} /><span>Действия</span>
@@ -1316,7 +1299,7 @@ export default function WorkPage() {
               {moreOpen && (
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setMoreOpen(false)} />
-                  <div className="catalog-more-menu bg-white/[0.02] shadow-lg" onKeyDown={(e) => { if (e.key === "Escape") setMoreOpen(false); }}>
+                  <div className="catalog-more-menu" onKeyDown={(e) => { if (e.key === "Escape") setMoreOpen(false); }}>
                     {[
                       { icon: Settings, label: "Разделы и категории", action: () => setStructureModal(true) },
                       isOwner && { icon: Copy, label: "Перенос в другую точку", action: () => setTransferModal(true) },
@@ -1330,41 +1313,41 @@ export default function WorkPage() {
                 </>
               )}
             </div>
-            <button type="button" onClick={openProductModal} className="catalog-button catalog-button-primary"><Plus size={18} />Добавить товар</button>
-          </div>
-        </header>
+            <button type="button" onClick={openProductModal} className="catalog-button workspace-primary"><Plus size={18} />Добавить товар</button>
+        </>}
+      />
 
         <section className="catalog-overview" aria-label="Продажи за текущий месяц" aria-busy={initialLoading}>
           <div className="catalog-period"><span className="catalog-eyebrow">Результаты меню</span><span>{new Date(`${currentSalesMonth}-01T12:00:00`).toLocaleDateString("ru-RU", { month: "long", year: "numeric" })}</span></div>
-          <div className="catalog-metrics">
-            <div className="catalog-metric bg-white/[0.02] shadow-sm backdrop-blur-xl">
+          <div className="catalog-metrics workspace-metrics">
+            <div className="catalog-metric">
               <div className="catalog-metric-label"><Wallet size={16} />Выручка</div>
               <strong>{initialLoading ? "—" : formatMoney(monthTotals.revenue)}</strong>
               <span>По продажам за месяц</span>
             </div>
-            <div className="catalog-metric bg-white/[0.02] shadow-sm backdrop-blur-xl">
+            <div className="catalog-metric">
               <div className="catalog-metric-label"><PackageX size={16} />Себестоимость</div>
               <strong>{initialLoading ? "—" : formatMoney(monthTotals.cost)}</strong>
               <span>Зафиксирована в чеках</span>
             </div>
-            <div className={`catalog-metric catalog-metric-profit bg-white/[0.02] shadow-sm backdrop-blur-xl ${heroLoss ? "is-loss" : ""}`}>
+            <div data-emphasis className={`catalog-metric catalog-metric-profit ${heroLoss ? "is-loss" : ""}`}>
               <div className="catalog-metric-label">{heroLoss ? <TrendingDown size={16} /> : <TrendingUp size={16} />}Валовая прибыль</div>
               <strong>{initialLoading ? "—" : formatMoney(monthTotals.cleanProfit)}</strong>
               <div className="catalog-profit-caption"><span>{monthMargin === null ? "Нет продаж за месяц" : `Маржа ${Math.round(monthMargin)}%`}</span><TrendSparkline values={dailyProfit.map((d) => d.profit)} color={heroTrendColor} className="h-6 w-24" /></div>
             </div>
-            <div className="catalog-metric bg-white/[0.02] shadow-sm backdrop-blur-xl">
+            <div className="catalog-metric">
               <div className="catalog-metric-label"><Boxes size={16} />Продано товаров</div>
               <strong>{initialLoading ? "—" : num(monthTotals.quantity).toLocaleString("ru-RU")}<small>шт.</small></strong>
               <span>Позиций в меню · {products.length}</span>
             </div>
           </div>
-          <p className="catalog-metrics-note">Прибыль рассчитана как выручка минус себестоимость по чекам, без расходов точки. Сводка включает все продажи месяца.</p>
+          <p className="catalog-metrics-note">Валовая прибыль за месяц равна выручке за вычетом себестоимости. Расходы точки не включены.</p>
         </section>
 
         {error && <div className="catalog-error" role="alert"><AlertTriangle size={18} /><p>{error}</p><button type="button" onClick={() => load().catch((e) => setError(e.message))}>Повторить</button></div>}
 
         <div className="catalog-workspace">
-          <aside className="catalog-sidebar bg-white/[0.02] shadow-sm backdrop-blur-xl" aria-label="Разделы меню">
+          <aside className="catalog-sidebar" aria-label="Разделы меню">
             <div className="catalog-sidebar-heading"><span>Каталог</span><button type="button" onClick={() => setStructureModal(true)} aria-label="Управление разделами и категориями" title="Разделы и категории"><Settings size={16} /></button></div>
             <nav className="catalog-category-nav" aria-label="Категории товаров">
               <button type="button" className={!selectedTypeId ? "is-selected" : ""} aria-pressed={!selectedTypeId} onClick={() => { setSelectedTypeId(""); setSelectedFolderId(""); }}><LayoutGrid size={16} /><span>Все товары</span><b>{products.length}</b></button>
@@ -1380,7 +1363,6 @@ export default function WorkPage() {
               ))}
             </nav>
             <button type="button" className="catalog-manage-link" onClick={() => setStructureModal(true)}><Plus size={15} />Разделы и категории</button>
-            <div className="catalog-sidebar-note"><Package size={22} /><p>Меню связано с кассой</p><span>Цена и состав товара используются при оформлении новых продаж.</span></div>
           </aside>
 
           <section className="catalog-content" aria-label="Список товаров">
@@ -1457,7 +1439,7 @@ export default function WorkPage() {
             <div className="catalog-results-heading">
               <div>
                 <h2>{selectedFolder?.name || selectedType?.name || "Все товары"}<span>{displayRows.length}</span></h2>
-                <p>{search ? `Результаты поиска «${search}»` : "Показатели продаж за текущий месяц"}</p>
+                {search && <p>Поиск по запросу «{search}»</p>}
               </div>
               <div className="catalog-sort">
                 <label className="sr-only" htmlFor="catalog-sort">Сортировка товаров</label>
@@ -1481,7 +1463,7 @@ export default function WorkPage() {
             )}
             {initialLoading ? (
               <div className="catalog-products" role="status" aria-label="Загрузка товаров">
-                {Array.from({ length: 6 }, (_, index) => <div key={index} className="catalog-skeleton animate-pulse bg-white/[0.02]" />)}
+                {Array.from({ length: 6 }, (_, index) => <div key={index} className="catalog-skeleton animate-pulse bg-(--surface)" />)}
               </div>
             ) : displayRows.length ? (
               <div className={`catalog-products catalog-view-${catalogView}`}>
@@ -1490,7 +1472,7 @@ export default function WorkPage() {
                 ))}
               </div>
             ) : (
-              <div className="catalog-empty bg-white/[0.02]">
+              <div className="catalog-empty bg-(--surface)">
                 <EmptyState
                   title={hasFilters ? "Товары не найдены" : "Создайте ваше меню"}
                   text={hasFilters ? "Измените запрос или сбросьте фильтры, чтобы увидеть остальные товары." : "Добавьте первый товар, укажите цену и состав. Он появится в кассе."}
@@ -1500,7 +1482,7 @@ export default function WorkPage() {
               </div>
             )}
             {!initialLoading && displayRows.length > 0 && (
-              <footer className="catalog-totals bg-white/[0.02]">
+              <footer className="catalog-totals bg-(--surface)">
                 <p>Итоги выборки<span>Всего {displayRows.length}</span></p>
                 <div>
                   <span>Продано</span>
@@ -1527,13 +1509,13 @@ export default function WorkPage() {
         <Modal title="Фильтр товаров" onClose={() => setFilterModal(false)}>
           <div className="space-y-3">
             <label className="block">
-              <span className="mb-2 block text-sm font-semibold text-slate-400">
+              <span className="mb-2 block text-sm font-semibold text-(color:--text-muted)">
                 Тип
               </span>
               <select
                 value={selectedTypeId}
                 onChange={(e) => setSelectedTypeId(e.target.value)}
-                className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 shadow-inner shadow-black/10 focus:border-blue-400/60 focus:ring-4 focus:ring-blue-500/10 w-full"
+                className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) w-full"
               >
                 <option value="">Все типы</option>
                 {safeTypes.map((t) => (
@@ -1545,13 +1527,13 @@ export default function WorkPage() {
             </label>
 
             <label className="block">
-              <span className="mb-2 block text-sm font-semibold text-slate-400">
+              <span className="mb-2 block text-sm font-semibold text-(color:--text-muted)">
                 Папка / раздел
               </span>
               <select
                 value={selectedFolderId}
                 onChange={(e) => setSelectedFolderId(e.target.value)}
-                className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 shadow-inner shadow-black/10 focus:border-blue-400/60 focus:ring-4 focus:ring-blue-500/10 w-full"
+                className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) w-full"
               >
                 <option value="">Все папки</option>
                 {typeFolders.map((f) => (
@@ -1571,14 +1553,14 @@ export default function WorkPage() {
                 setSearch("");
                 setProblemFilter("all");
               }}
-              className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-semibold text-slate-100 shadow-lg shadow-black/10 transition hover:bg-white/10 flex-1"
+              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) flex-1"
             >
               Сбросить
             </button>
 
             <button
               onClick={() => setFilterModal(false)}
-              className="rounded-2xl bg-indigo-600 px-4 py-3 font-semibold text-white  transition hover:scale-[1.01] flex-1"
+              className="rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 py-3 font-semibold text-(color:--ui-primary-ink) transition flex-1"
             >
               Показать
             </button>
@@ -1589,7 +1571,7 @@ export default function WorkPage() {
       {structureModal && (
         <Modal title="Разделы и категории" wide onClose={() => setStructureModal(false)}>
           <div className="grid gap-4 md:grid-cols-2">
-            <div className="rounded-3xl border border-white/[0.08] p-4">
+            <div className="rounded-[var(--ui-radius-lg)] border border-(--border) p-4">
               <div className="mb-3 flex items-center justify-between gap-3">
                 <h3 className="text-xl font-semibold">Разделы</h3>
                 <button
@@ -1597,7 +1579,7 @@ export default function WorkPage() {
                     setStructureModal(false);
                     setTypeModal(true);
                   }}
-                  className="font-semibold text-blue-400"
+                  className="font-semibold text-(color:--ui-accent)"
                 >
                   + раздел
                 </button>
@@ -1608,20 +1590,20 @@ export default function WorkPage() {
                   const isEditing = renaming?.kind === "type" && renaming.id === t.id;
                   const active = String(selectedTypeId) === String(t.id);
                   return (
-                    <div key={t.id} className={`flex items-center gap-1.5 rounded-2xl px-2 ${active ? "bg-[#070b1a]" : "bg-white/5"}`}>
+                    <div key={t.id} className={`flex items-center gap-1.5 rounded-[var(--ui-radius-lg)] px-2 ${active ? "bg-(--ui-field)" : "bg-(--ui-field)"}`}>
                       {isEditing ? (
                         <>
                           <input autoFocus value={renaming.name}
                             onChange={(e) => setRenaming((p) => ({ ...p, name: e.target.value }))}
                             onKeyDown={(e) => { if (e.key === "Enter") saveRename(); if (e.key === "Escape") setRenaming(null); }}
-                            className="min-w-0 flex-1 rounded-xl border border-blue-400/50 bg-slate-950/60 px-3 py-3 font-semibold text-white outline-none" />
-                          <button onClick={saveRename} disabled={renameBusy} aria-label="Сохранить" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white disabled:opacity-50"><Check size={18} strokeWidth={2.6} /></button>
-                          <button onClick={() => setRenaming(null)} aria-label="Отмена" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/5 text-slate-300"><X size={18} strokeWidth={2.6} /></button>
+                            className="min-w-0 flex-1 rounded-[var(--ui-radius)] border border-(--border) bg-(--ui-field) px-3 py-3 font-semibold text-(color:--text) outline-none" />
+                          <button onClick={saveRename} disabled={renameBusy} aria-label="Сохранить" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-primary-bg) text-(color:--ui-primary-ink) disabled:opacity-50"><Check size={18} strokeWidth={2.6} /></button>
+                          <button onClick={() => setRenaming(null)} aria-label="Отмена" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-field) text-(color:--text-muted)"><X size={18} strokeWidth={2.6} /></button>
                         </>
                       ) : (
                         <>
-                          <button onClick={() => setSelectedTypeId(String(t.id))} className={`min-w-0 flex-1 truncate rounded-xl px-2 py-3 text-left font-semibold ${active ? "text-white" : "text-slate-100"}`}>{t.name}</button>
-                          <button onClick={() => startRename("type", t)} aria-label="Переименовать раздел" title="Переименовать" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-white/10 hover:text-blue-300"><Pencil size={16} strokeWidth={2.4} /></button>
+                          <button onClick={() => setSelectedTypeId(String(t.id))} className={`min-w-0 flex-1 truncate rounded-[var(--ui-radius)] px-2 py-3 text-left font-semibold ${active ? "text-(color:--text)" : "text-(color:--text)"}`}>{t.name}</button>
+                          <button onClick={() => startRename("type", t)} aria-label="Переименовать раздел" title="Переименовать" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--ui-radius)] text-(color:--text-muted) transition hover:bg-(--surface-hover) hover:text-(color:--ui-accent)"><Pencil size={16} strokeWidth={2.4} /></button>
                         </>
                       )}
                     </div>
@@ -1629,18 +1611,18 @@ export default function WorkPage() {
                 })}
 
                 {!safeTypes.length && (
-                  <p className="text-slate-400">
+                  <p className="text-(color:--text-muted)">
                     Пока нет разделов. Создайте «Бар» или «Кухня».
                   </p>
                 )}
               </div>
             </div>
 
-            <div className="rounded-3xl border border-white/[0.08] p-4">
+            <div className="rounded-[var(--ui-radius-lg)] border border-(--border) p-4">
               <div className="mb-3 flex items-center justify-between gap-3">
                 <div>
                   <h3 className="text-xl font-semibold">Категории</h3>
-                  <p className="text-sm text-slate-400">
+                  <p className="text-sm text-(color:--text-muted)">
                     для раздела: {selectedType?.name || "не выбран"}
                   </p>
                 </div>
@@ -1650,7 +1632,7 @@ export default function WorkPage() {
                     setStructureModal(false);
                     setFolderModal(true);
                   }}
-                  className="font-semibold text-blue-400"
+                  className="font-semibold text-(color:--ui-accent)"
                 >
                   + категория
                 </button>
@@ -1661,20 +1643,20 @@ export default function WorkPage() {
                   const isEditing = renaming?.kind === "folder" && renaming.id === f.id;
                   const active = String(selectedFolderId) === String(f.id);
                   return (
-                    <div key={f.id} className={`flex items-center gap-1.5 rounded-2xl px-2 ${active ? "bg-[#070b1a]" : "bg-white/5"}`}>
+                    <div key={f.id} className={`flex items-center gap-1.5 rounded-[var(--ui-radius-lg)] px-2 ${active ? "bg-(--ui-field)" : "bg-(--ui-field)"}`}>
                       {isEditing ? (
                         <>
                           <input autoFocus value={renaming.name}
                             onChange={(e) => setRenaming((p) => ({ ...p, name: e.target.value }))}
                             onKeyDown={(e) => { if (e.key === "Enter") saveRename(); if (e.key === "Escape") setRenaming(null); }}
-                            className="min-w-0 flex-1 rounded-xl border border-blue-400/50 bg-slate-950/60 px-3 py-3 font-semibold text-white outline-none" />
-                          <button onClick={saveRename} disabled={renameBusy} aria-label="Сохранить" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white disabled:opacity-50"><Check size={18} strokeWidth={2.6} /></button>
-                          <button onClick={() => setRenaming(null)} aria-label="Отмена" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/5 text-slate-300"><X size={18} strokeWidth={2.6} /></button>
+                            className="min-w-0 flex-1 rounded-[var(--ui-radius)] border border-(--border) bg-(--ui-field) px-3 py-3 font-semibold text-(color:--text) outline-none" />
+                          <button onClick={saveRename} disabled={renameBusy} aria-label="Сохранить" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-primary-bg) text-(color:--ui-primary-ink) disabled:opacity-50"><Check size={18} strokeWidth={2.6} /></button>
+                          <button onClick={() => setRenaming(null)} aria-label="Отмена" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-field) text-(color:--text-muted)"><X size={18} strokeWidth={2.6} /></button>
                         </>
                       ) : (
                         <>
-                          <button onClick={() => setSelectedFolderId(String(f.id))} className={`min-w-0 flex-1 truncate rounded-xl px-2 py-3 text-left font-semibold ${active ? "text-white" : "text-slate-100"}`}>{f.name}</button>
-                          <button onClick={() => startRename("folder", f)} aria-label="Переименовать категорию" title="Переименовать" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-white/10 hover:text-blue-300"><Pencil size={16} strokeWidth={2.4} /></button>
+                          <button onClick={() => setSelectedFolderId(String(f.id))} className={`min-w-0 flex-1 truncate rounded-[var(--ui-radius)] px-2 py-3 text-left font-semibold ${active ? "text-(color:--text)" : "text-(color:--text)"}`}>{f.name}</button>
+                          <button onClick={() => startRename("folder", f)} aria-label="Переименовать категорию" title="Переименовать" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--ui-radius)] text-(color:--text-muted) transition hover:bg-(--surface-hover) hover:text-(color:--ui-accent)"><Pencil size={16} strokeWidth={2.4} /></button>
                         </>
                       )}
                     </div>
@@ -1682,11 +1664,11 @@ export default function WorkPage() {
                 })}
 
                 {selectedTypeId && !typeFolders.length && (
-                  <p className="text-slate-400">В этом разделе ещё нет категорий.</p>
+                  <p className="text-(color:--text-muted)">В этом разделе ещё нет категорий.</p>
                 )}
 
                 {!selectedTypeId && (
-                  <p className="text-slate-400">Сначала выберите раздел слева.</p>
+                  <p className="text-(color:--text-muted)">Сначала выберите раздел слева.</p>
                 )}
               </div>
             </div>
@@ -1695,7 +1677,7 @@ export default function WorkPage() {
           <div className="mt-6 flex gap-3">
             <button
               onClick={() => setStructureModal(false)}
-              className="rounded-2xl bg-indigo-600 px-4 py-3 font-semibold text-white  transition hover:scale-[1.01] flex-1"
+              className="rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 py-3 font-semibold text-(color:--ui-primary-ink) transition flex-1"
             >
               Готово
             </button>
@@ -1705,7 +1687,7 @@ export default function WorkPage() {
                 setStructureModal(false);
                 openProductModal();
               }}
-              className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-semibold text-slate-100 shadow-lg shadow-black/10 transition hover:bg-white/10 flex-1"
+              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) flex-1"
             >
               + Товар
             </button>
@@ -1716,18 +1698,18 @@ export default function WorkPage() {
       {importModal && (
         <Modal title="Импорт Excel" onClose={() => setImportModal(false)}>
           <div className="space-y-4">
-            <p className="text-sm text-slate-400">
+            <p className="text-sm text-(color:--text-muted)">
               Загрузите CSV-файл, который открывается в Excel. Колонки:
               Название, Тип, Папка, Себестоимость, Цена продажи, Состав.
             </p>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-(color:--text-muted)">
               Колонка «Состав» необязательна — ингредиенты через «|», у каждого
-              количество в конце, напр.: <span className="text-slate-300">Куриное филе 90 г | Булочка 80 г | Соус 20 г</span>.
+              количество в конце, напр.: <span className="text-(color:--text-muted)">Куриное филе 90 г | Булочка 80 г | Соус 20 г</span>.
               Ингредиенты, совпавшие по названию со складом, свяжутся и посчитают
               себестоимость; остальные останутся «без привязки».
             </p>
 
-            <button onClick={exportExcel} className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-semibold text-slate-100 shadow-lg shadow-black/10 transition hover:bg-white/10 w-full">
+            <button onClick={exportExcel} className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) w-full">
               Выгрузить текущие товары в файл
             </button>
 
@@ -1736,14 +1718,14 @@ export default function WorkPage() {
               type="file"
               accept=".csv,.txt"
               onChange={importExcel}
-              className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 shadow-inner shadow-black/10 focus:border-blue-400/60 focus:ring-4 focus:ring-blue-500/10 w-full"
+              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) w-full"
             />
           </div>
 
           {/* Обслуживание меню — необратимое действие, отделено от загрузки файла */}
-          <div className="mt-6 border-t border-white/[0.08] pt-4">
-            <p className="mb-3 text-sm font-semibold text-slate-300">Обслуживание меню</p>
-            <button onClick={removeMenuDuplicates} className="rounded-2xl border border-amber-400/30 bg-amber-500/10 px-4 py-3 font-semibold text-amber-200 transition hover:bg-amber-500/20 w-full">
+          <div className="mt-6 border-t border-(--border) pt-4">
+            <p className="mb-3 text-sm font-semibold text-(color:--text-muted)">Обслуживание меню</p>
+            <button onClick={removeMenuDuplicates} className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))] transition hover:bg-(--surface-hover) w-full">
               Убрать дубли (если импорт запускали несколько раз)
             </button>
           </div>
@@ -1751,7 +1733,7 @@ export default function WorkPage() {
           <div className="mt-6 flex gap-3">
             <button
               onClick={() => setImportModal(false)}
-              className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-semibold text-slate-100 shadow-lg shadow-black/10 transition hover:bg-white/10 flex-1"
+              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) flex-1"
             >
               Закрыть
             </button>
@@ -1765,7 +1747,7 @@ export default function WorkPage() {
             value={newTypeName}
             onChange={(e) => setNewTypeName(e.target.value)}
             placeholder="Например: Бар, Кухня"
-            className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 shadow-inner shadow-black/10 focus:border-blue-400/60 focus:ring-4 focus:ring-blue-500/10 w-full"
+            className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) w-full"
           />
 
           <div className="mt-6 flex gap-3">
@@ -1774,12 +1756,12 @@ export default function WorkPage() {
                 setTypeModal(false);
                 setStructureModal(true);
               }}
-              className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-semibold text-slate-100 shadow-lg shadow-black/10 transition hover:bg-white/10 flex-1"
+              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) flex-1"
             >
               Отмена
             </button>
 
-            <button onClick={createType} className="rounded-2xl bg-indigo-600 px-4 py-3 font-semibold text-white  transition hover:scale-[1.01] flex-1">
+            <button onClick={createType} className="rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 py-3 font-semibold text-(color:--ui-primary-ink) transition flex-1">
               Создать
             </button>
           </div>
@@ -1791,7 +1773,7 @@ export default function WorkPage() {
           <select
             value={selectedTypeId}
             onChange={(e) => setSelectedTypeId(e.target.value)}
-            className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 shadow-inner shadow-black/10 focus:border-blue-400/60 focus:ring-4 focus:ring-blue-500/10 mb-3 w-full"
+            className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) mb-3 w-full"
           >
             <option value="">Выберите раздел</option>
             {safeTypes.map((t) => (
@@ -1805,7 +1787,7 @@ export default function WorkPage() {
             value={newFolderName}
             onChange={(e) => setNewFolderName(e.target.value)}
             placeholder="Например: Коктейли, Чаи"
-            className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 shadow-inner shadow-black/10 focus:border-blue-400/60 focus:ring-4 focus:ring-blue-500/10 w-full"
+            className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) w-full"
           />
 
           <div className="mt-6 flex gap-3">
@@ -1814,12 +1796,12 @@ export default function WorkPage() {
                 setFolderModal(false);
                 setStructureModal(true);
               }}
-              className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-semibold text-slate-100 shadow-lg shadow-black/10 transition hover:bg-white/10 flex-1"
+              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) flex-1"
             >
               Отмена
             </button>
 
-            <button onClick={createFolder} className="rounded-2xl bg-indigo-600 px-4 py-3 font-semibold text-white  transition hover:scale-[1.01] flex-1">
+            <button onClick={createFolder} className="rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 py-3 font-semibold text-(color:--ui-primary-ink) transition flex-1">
               Создать
             </button>
           </div>
@@ -1834,14 +1816,14 @@ export default function WorkPage() {
                 <select
                   value={selectedTypeId}
                   onChange={(e) => { setSelectedTypeId(e.target.value); setSelectedFolderId(""); setShowNewType(false); }}
-                  className="min-w-0 flex-1 rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none shadow-inner shadow-black/10 focus:border-blue-400/60 focus:ring-4 focus:ring-blue-500/10"
+                  className="min-w-0 flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none focus:border-(--ui-accent)"
                 >
                   <option value="">Выберите раздел</option>
                   {safeTypes.map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
                 </select>
                 <button type="button"
                   onClick={() => { setShowNewType((v) => !v); setShowNewFolder(false); setQuickName(""); }}
-                  className="shrink-0 whitespace-nowrap rounded-2xl border border-white/[0.08] bg-white/[0.06] px-3.5 py-3 text-sm font-semibold text-blue-300 transition hover:bg-white/10 sm:py-0">
+                  className="shrink-0 whitespace-nowrap rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) px-3.5 py-3 text-sm font-semibold text-(color:--ui-accent) transition hover:bg-(--surface-hover) sm:py-0">
                   {showNewType ? "Отмена" : "+ Новый раздел"}
                 </button>
               </div>
@@ -1850,9 +1832,9 @@ export default function WorkPage() {
                   <input autoFocus value={quickName} onChange={(e) => setQuickName(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); quickCreateType(); } }}
                     placeholder="Название раздела (напр. Бар)"
-                    className="min-w-0 flex-1 rounded-2xl border border-blue-400/40 bg-slate-950/60 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500" />
+                    className="min-w-0 flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted)" />
                   <button type="button" onClick={quickCreateType}
-                    className="shrink-0 rounded-2xl bg-indigo-600 px-4 font-semibold text-white transition hover:brightness-110">Создать</button>
+                    className="shrink-0 rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 font-semibold text-(color:--ui-primary-ink) transition">Создать</button>
                 </div>
               )}
             </div>
@@ -1862,14 +1844,14 @@ export default function WorkPage() {
                 <select
                   value={selectedFolderId}
                   onChange={(e) => { setSelectedFolderId(e.target.value); setShowNewFolder(false); }}
-                  className="min-w-0 flex-1 rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none shadow-inner shadow-black/10 focus:border-blue-400/60 focus:ring-4 focus:ring-blue-500/10"
+                  className="min-w-0 flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none focus:border-(--ui-accent)"
                 >
                   <option value="">Выберите категорию</option>
                   {typeFolders.map((f) => (<option key={f.id} value={f.id}>{f.name}</option>))}
                 </select>
                 <button type="button"
                   onClick={() => { if (!selectedTypeId) { setError("Сначала выберите раздел"); return; } setShowNewFolder((v) => !v); setShowNewType(false); setQuickName(""); }}
-                  className="shrink-0 whitespace-nowrap rounded-2xl border border-white/[0.08] bg-white/[0.06] px-3.5 py-3 text-sm font-semibold text-blue-300 transition hover:bg-white/10 sm:py-0">
+                  className="shrink-0 whitespace-nowrap rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) px-3.5 py-3 text-sm font-semibold text-(color:--ui-accent) transition hover:bg-(--surface-hover) sm:py-0">
                   {showNewFolder ? "Отмена" : "+ Новая категория"}
                 </button>
               </div>
@@ -1878,9 +1860,9 @@ export default function WorkPage() {
                   <input autoFocus value={quickName} onChange={(e) => setQuickName(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); quickCreateFolder(); } }}
                     placeholder="Название категории (напр. Кофе)"
-                    className="min-w-0 flex-1 rounded-2xl border border-blue-400/40 bg-slate-950/60 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500" />
+                    className="min-w-0 flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted)" />
                   <button type="button" onClick={quickCreateFolder}
-                    className="shrink-0 rounded-2xl bg-indigo-600 px-4 font-semibold text-white transition hover:brightness-110">Создать</button>
+                    className="shrink-0 rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 font-semibold text-(color:--ui-primary-ink) transition">Создать</button>
                 </div>
               )}
             </div>
@@ -1896,42 +1878,43 @@ export default function WorkPage() {
                   }
                 }}
                 placeholder="Эспрессо, Капучино, Боул с курицей..."
-                className="w-full rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 pr-32 font-bold text-white outline-none placeholder:text-slate-500 shadow-inner focus:border-blue-400/60"
+                className="w-full rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 pr-32 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent)"
               />
               <button type="button"
+                aria-pressed={aiAdvisorEnabled}
                 onClick={() => {
                   const next = !aiAdvisorEnabled;
                   setAiAdvisorEnabled(next);
                   if (!next) setAiSuggestion(null);
                   else if (productForm.name?.trim().length >= 3) analyzeProductNameWork(productForm.name);
                 }}
-                className={`absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
-                  aiAdvisorEnabled ? "bg-violet-500/20 text-violet-300 border border-violet-400/30" : "bg-white/5 text-slate-500 border border-white/[0.08]"
+                className={`absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1 rounded-[var(--ui-radius)] px-2.5 py-1.5 text-xs font-semibold transition ${
+                  aiAdvisorEnabled ? "bg-(--brand-soft) text-(color:--ui-accent) border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border)"
                 }`}>
                 {aiSuggestionLoading
-                  ? <><span className="inline-block h-2.5 w-2.5 animate-spin rounded-full border-2 border-violet-400/30 border-t-violet-400"/>Думаю...</>
-                  : <><Sparkles size={14}/>{aiAdvisorEnabled ? "AI вкл" : "AI выкл"}</>}
+                  ? <><span className="inline-block h-2.5 w-2.5 animate-spin rounded-full border-2 border-(--border) border-t-(--ui-accent)"/>Думаю...</>
+                  : <><Lightbulb size={14}/>{aiAdvisorEnabled ? "Подсказки вкл" : "Подсказки выкл"}</>}
               </button>
             </div>
 
             {aiSuggestion && (
-              <div className="sm:col-span-2 rounded-2xl border border-violet-400/20 bg-violet-500/[0.06] p-4">
+              <div className="sm:col-span-2 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) p-4">
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div>
-                    <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-violet-300"><Sparkles size={14}/> AI предлагает</p>
-                    <p className="mt-1 font-semibold text-white">{aiSuggestion.displayName}</p>
-                    <p className="text-xs text-slate-400">{aiSuggestion.description}</p>
+                    <p className="text-xs text-(color:--text-muted)">Предлагаемый состав</p>
+                    <p className="mt-1 font-semibold text-(color:--text)">{aiSuggestion.displayName}</p>
+                    <p className="text-xs text-(color:--text-muted)">{aiSuggestion.description}</p>
                   </div>
-                  <button type="button" onClick={() => setAiSuggestion(null)} aria-label="Закрыть" title="Закрыть" className="text-slate-500 hover:text-white"><X size={16} /></button>
+                  <button type="button" onClick={() => setAiSuggestion(null)} aria-label="Закрыть" title="Закрыть" className="text-(color:--text-muted) hover:text-(color:--text)"><X size={16} /></button>
                 </div>
                 <div className="flex gap-3 mb-3 text-sm">
-                  <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/20 px-3 py-2">
-                    <p className="text-[10px] text-slate-400">Цена</p>
-                    <p className="font-semibold text-emerald-300">{aiSuggestion.typicalPrice} ₽</p>
+                  <div className="rounded-[var(--ui-radius)] bg-(--ui-field) border border-(--border) px-3 py-2">
+                    <p className="text-[10px] text-(color:--text-muted)">Цена</p>
+                    <p className="font-semibold text-(color:--text)">{aiSuggestion.typicalPrice} ₽</p>
                   </div>
-                  <div className="rounded-xl bg-orange-500/10 border border-orange-400/20 px-3 py-2">
-                    <p className="text-[10px] text-slate-400">Себест.</p>
-                    <p className="font-semibold text-orange-300">{aiSuggestion.estimatedCost} ₽</p>
+                  <div className="rounded-[var(--ui-radius)] bg-(--ui-field) border border-(--border) px-3 py-2">
+                    <p className="text-[10px] text-(color:--text-muted)">Себест.</p>
+                    <p className="font-semibold text-(color:--text)">{aiSuggestion.estimatedCost} ₽</p>
                   </div>
                 </div>
                 <div className="mb-3 space-y-1">
@@ -1939,18 +1922,18 @@ export default function WorkPage() {
                     const found = safeWarehouseItems.find(w => String(w.name || "").toLowerCase().includes(String(ing.name || "").toLowerCase()));
                     return (
                       <div key={i} className="flex items-center gap-2 text-xs">
-                        <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${found ? "bg-emerald-400" : "bg-yellow-400"}`}/>
-                        <span className="font-bold text-white">{ing.name}</span>
-                        <span className="text-slate-400">{ing.quantity} {ing.unit}</span>
-                        <span className="ml-auto text-[10px]">{found ? <span className="text-emerald-400">есть на складе</span> : <span className="text-yellow-500">нет на складе</span>}</span>
+                        <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${found ? "bg-(--ui-accent)" : "bg-(--color-amber-400)"}`}/>
+                        <span className="font-bold text-(color:--text)">{ing.name}</span>
+                        <span className="text-(color:--text-muted)">{ing.quantity} {ing.unit}</span>
+                        <span className="ml-auto text-[10px]">{found ? <span className="text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))]">есть на складе</span> : <span className="text-(color:--text-muted)">нет на складе</span>}</span>
                       </div>
                     );
                   })}
                 </div>
-                {aiSuggestion.tip && <p className="flex items-start gap-1.5 text-xs text-slate-400 italic mb-3"><Lightbulb size={14} className="mt-0.5 shrink-0" /> {aiSuggestion.tip}</p>}
+                {aiSuggestion.tip && <p className="flex items-start gap-1.5 text-xs text-(color:--text-muted) italic mb-3"><Lightbulb size={14} className="mt-0.5 shrink-0" /> {aiSuggestion.tip}</p>}
                 <button type="button" onClick={applyAiSuggestionWork}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 py-2 font-semibold text-white text-xs hover:opacity-90">
-                  <Sparkles size={14}/> Применить — заполнить состав и цены
+                  className="flex w-full items-center justify-center gap-1.5 rounded-[var(--ui-radius)] bg-(--ui-primary-bg) py-2 font-semibold text-(color:--ui-primary-ink) text-xs hover:opacity-90">
+                  <Check size={14}/> Заполнить состав и цены
                 </button>
               </div>
             )}
@@ -1964,11 +1947,11 @@ export default function WorkPage() {
                   setProductForm((p) => ({ ...p, cost: e.target.value }))
                 }
                 placeholder="Себестоимость"
-                className={`w-full rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 shadow-inner shadow-black/10 focus:border-blue-400/60 focus:ring-4 focus:ring-blue-500/10 ${safe_recipe.length > 0 ? "opacity-60 cursor-not-allowed" : ""}`}
+                className={`w-full rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted)   focus:border-(--ui-accent)   ${safe_recipe.length > 0 ? "opacity-60 cursor-not-allowed" : ""}`}
                 readOnly={safe_recipe.length > 0}
               />
               {safe_recipe.length > 0 && (
-                <p className="mt-1.5 px-1 text-xs text-slate-400">
+                <p className="mt-1.5 px-1 text-xs text-(color:--text-muted)">
                   {recipeCost > 0
                     ? "Считается из состава автоматически"
                     : "Появится, когда ингредиенты из состава будут на складе"}
@@ -1984,61 +1967,61 @@ export default function WorkPage() {
                 setProductForm((p) => ({ ...p, price: e.target.value }))
               }
               placeholder="Цена продажи"
-              className="w-full self-start rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 shadow-inner shadow-black/10 focus:border-blue-400/60 focus:ring-4 focus:ring-blue-500/10"
+              className="w-full self-start rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent)"
             />
 
             <button
               type="button"
               onClick={() => setProductForm((p) => ({ ...p, isExtra: !p.isExtra }))}
-              className={`sm:col-span-2 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition ${
+              className={`sm:col-span-2 flex items-center justify-between gap-3 rounded-[var(--ui-radius-lg)] border px-4 py-3 text-left transition ${
                 productForm.isExtra
-                  ? "border-amber-400/40 bg-amber-500/10"
-                  : "border-white/[0.08] bg-white/5 hover:bg-white/10"
+                  ? "border-(--border) bg-(--ui-field)"
+                  : "border-(--border) bg-(--ui-field) hover:bg-(--surface-hover)"
               }`}
             >
               <span className="min-w-0">
-                <span className="block text-sm font-semibold text-white">Доп. товар</span>
-                <span className="block text-xs text-slate-400">Стаканчик, лёд и т.п. — в доходах считается отдельно</span>
+                <span className="block text-sm font-semibold text-(color:--text)">Доп. товар</span>
+                <span className="block text-xs text-(color:--text-muted)">Стаканчик, лёд и т.п. — в доходах считается отдельно</span>
               </span>
-              <span className={`relative h-6 w-11 shrink-0 rounded-full transition ${productForm.isExtra ? "bg-amber-500" : "bg-white/15"}`}>
-                <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${productForm.isExtra ? "left-[22px]" : "left-0.5"}`} />
+              <span className={`relative h-6 w-11 shrink-0 rounded-full transition ${productForm.isExtra ? "bg-(--ui-primary-bg)" : "bg-(--ui-field)"}`}>
+                <span className={`absolute top-0.5 h-5 w-5 rounded-full transition-all ${productForm.isExtra ? "left-[22px] bg-(--ui-primary-ink)" : "left-0.5 bg-(--text-muted)"}`} />
               </span>
             </button>
 
             <button
               type="button"
               onClick={() => setProductForm((p) => ({ ...p, hidden: !p.hidden }))}
-              className={`sm:col-span-2 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition ${
+              className={`sm:col-span-2 flex items-center justify-between gap-3 rounded-[var(--ui-radius-lg)] border px-4 py-3 text-left transition ${
                 productForm.hidden
-                  ? "border-white/[0.08] bg-white/5 hover:bg-white/10"
-                  : "border-emerald-400/40 bg-emerald-500/10"
+                  ? "border-(--border) bg-(--ui-field) hover:bg-(--surface-hover)"
+                  : "border-(--border) bg-(--ui-field)"
               }`}
             >
               <span className="min-w-0">
-                <span className="block text-sm font-semibold text-white">Доступен в кассе</span>
-                <span className="block text-xs text-slate-400">{productForm.hidden ? "Скрыт из витрины кассы (стоп-лист) — остаётся в меню" : "Показывается в кассе для продажи"}</span>
+                <span className="block text-sm font-semibold text-(color:--text)">Доступен в кассе</span>
+                <span className="block text-xs text-(color:--text-muted)">{productForm.hidden ? "Скрыт из витрины кассы (стоп-лист) — остаётся в меню" : "Показывается в кассе для продажи"}</span>
               </span>
-              <span className={`relative h-6 w-11 shrink-0 rounded-full transition ${productForm.hidden ? "bg-white/15" : "bg-emerald-500"}`}>
-                <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${productForm.hidden ? "left-0.5" : "left-[22px]"}`} />
+              <span className={`relative h-6 w-11 shrink-0 rounded-full transition ${productForm.hidden ? "bg-(--ui-field)" : "bg-(--ui-primary-bg)"}`}>
+                <span className={`absolute top-0.5 h-5 w-5 rounded-full transition-all ${productForm.hidden ? "left-0.5 bg-(--text-muted)" : "left-[22px] bg-(--ui-primary-ink)"}`} />
               </span>
             </button>
           </div>
 
-          <div className="mt-6 rounded-[1.5rem] border border-white/[0.08] bg-[#0f172a]/90 p-4">
+          <div className="mt-6 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) p-4">
             <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
                 <h3 className="text-xl font-semibold">Состав / рецепт</h3>
-                <p className="text-sm text-slate-400">
+                <p className="text-sm text-(color:--text-muted)">
                   Укажите, сколько сырья уходит на 1 товар. Например: эспрессо —
                   зерно 20 г, капучино — зерно 18 г и молоко 180 мл.
                 </p>
               </div>
 
-              <div className="rounded-2xl bg-[#0f172a]/90 px-4 py-3 text-right shadow-sm">
-                <p className="text-xs font-bold text-slate-400">
+              <div className="rounded-[var(--ui-radius-lg)] bg-(--ui-field) px-4 py-3 text-right">
+                <p className="text-xs font-bold text-(color:--text-muted)">
                   Авто себестоимость
                 </p>
-                <p className="font-semibold text-blue-400">
+                <p className="font-semibold text-(color:--ui-accent)">
                   {formatMoney(recipeCost)}
                 </p>
               </div>
@@ -2053,21 +2036,21 @@ export default function WorkPage() {
                 const isUnlinked = isManual && row.ingredientName && !row.warehouseItemId;
 
                 return (
-                  <div key={index} className="flex flex-col gap-1.5 rounded-2xl border border-white/8 bg-white/[0.02] p-3">
+                  <div key={index} className="flex flex-col gap-1.5 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) p-3">
                     {/* Переключатель режима */}
                     <div className="flex flex-wrap items-center gap-2 mb-1">
                       <button type="button"
                         onClick={() => updateRecipeRow(index, "mode", "warehouse")}
-                        className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold transition ${!isManual ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30" : "bg-white/5 text-slate-400 border border-white/[0.08] hover:bg-white/10"}`}>
+                        className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${!isManual ? "bg-(--ui-field) text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))] border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border) hover:bg-(--surface-hover)"}`}>
                         <Package size={14} /> Со склада
                       </button>
                       <button type="button"
                         onClick={() => { updateRecipeRow(index, "mode", "manual"); updateRecipeRow(index, "warehouseItemId", ""); }}
-                        className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold transition ${isManual ? "bg-violet-500/20 text-violet-300 border border-violet-400/30" : "bg-white/5 text-slate-400 border border-white/[0.08] hover:bg-white/10"}`}>
+                        className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${isManual ? "bg-(--brand-soft) text-(color:--ui-accent) border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border) hover:bg-(--surface-hover)"}`}>
                         <PackageX size={14} /> Нет на складе
                       </button>
                       <button type="button" onClick={() => removeRecipeRow(index)}
-                        className="ml-auto inline-flex min-h-[44px] items-center justify-center rounded-xl bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-400 hover:bg-red-500/20">
+                        className="ml-auto inline-flex min-h-[44px] items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-field) px-3 py-2 text-xs font-semibold text-[color-mix(in_oklab,var(--color-rose-400)_70%,var(--text))] hover:bg-(--surface-hover)">
                         удалить
                       </button>
                     </div>
@@ -2093,7 +2076,7 @@ export default function WorkPage() {
                             updateRecipeRow(index, "warehouseItemId", e.target.value);
                             if (item) updateRecipeRow(index, "quantityUnit", item.unit);
                           }}
-                          className="w-full rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none focus:border-blue-400/60 focus:ring-4 focus:ring-blue-500/10"
+                          className="w-full rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none focus:border-(--ui-accent)"
                         >
                           <option value="">Выберите сырьё со склада</option>
                           {safeWarehouseItems.map((item) => (
@@ -2107,30 +2090,30 @@ export default function WorkPage() {
                       <input type="number" inputMode="decimal" min="0" step="any" value={row.quantity}
                         onChange={(e) => updateRecipeRow(index, "quantity", e.target.value)}
                         placeholder="Кол-во"
-                        className={`rounded-2xl border bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 focus:border-blue-400/60 ${num(row.quantity) <= 0 && (row.warehouseItemId || row.ingredientName) ? "border-red-500/60" : "border-white/[0.08]"}`}
+                        className={`rounded-[var(--ui-radius-lg)] border bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) ${num(row.quantity) <= 0 && (row.warehouseItemId || row.ingredientName) ? "border-(--border)" : "border-(--border)"}`}
                       />
 
                       <select
                         value={row.quantityUnit || selected?.unit || "g"}
                         onChange={(e) => updateRecipeRow(index, "quantityUnit", e.target.value)}
-                        className="rounded-2xl border border-white/[0.08] bg-white/5 px-3 py-3 font-bold text-white outline-none focus:border-blue-400/60"
+                        className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-3 py-3 font-bold text-(color:--text) outline-none focus:border-(--ui-accent)"
                       >
                         {UNIT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                       </select>
                     </div>
 
                     {isUnlinked && (
-                      <p className="flex items-start gap-1 text-xs font-bold text-yellow-500">
+                      <p className="flex items-start gap-1 text-xs font-bold text-(color:--text-muted)">
                         <AlertTriangle size={12} className="mt-0.5 shrink-0" /> «{row.ingredientName}» — добавь на склад, тогда привяжется и себестоимость посчитается
                       </p>
                     )}
                     {!isUnlinked && selected && (
                       needsBackendGuess(row.quantityUnit || selected.unit, selected.unit, num(selected.packagingQuantity)) ? (
-                        <p className="flex items-start gap-1 text-xs text-slate-400">
+                        <p className="flex items-start gap-1 text-xs text-(color:--text-muted)">
                           <Check size={12} className="mt-0.5 shrink-0" /> {selected.name} · себестоимость посчитается после сохранения
                         </p>
                       ) : (
-                        <p className="flex items-start gap-1 text-xs text-emerald-400">
+                        <p className="flex items-start gap-1 text-xs text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))]">
                           <Check size={12} className="mt-0.5 shrink-0" /> {selected.name} · себест. {formatMoney(toStorageQty(num(row.quantity), row.quantityUnit || selected.unit, selected.unit, num(selected.packagingQuantity), num(selected.lossPercent)) * getWarehouseUnitCost(selected))}
                         </p>
                       )
@@ -2140,14 +2123,14 @@ export default function WorkPage() {
               })}
 
               {!safe_recipe.length && (
-                <p className="rounded-2xl bg-[#0f172a]/90 px-4 py-3 text-sm text-slate-400">
+                <p className="rounded-[var(--ui-radius-lg)] bg-(--ui-field) px-4 py-3 text-sm text-(color:--text-muted)">
                   Состав пока не добавлен. Без состава товар будет продаваться
                   без списания со склада.
                 </p>
               )}
 
               {!safeWarehouseItems.length && (
-                <p className="rounded-2xl bg-amber-500/10 px-4 py-3 text-sm font-bold text-amber-300">
+                <p className="rounded-[var(--ui-radius-lg)] bg-(--ui-field) px-4 py-3 text-sm font-bold text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))]">
                   На складе пока нет сырья. Сначала добавь зерно, молоко,
                   курицу, рис и т.д. на странице “Склад”.
                 </p>
@@ -2156,11 +2139,11 @@ export default function WorkPage() {
 
             <div className="mt-3 flex gap-2">
               <button type="button" onClick={() => addRecipeRow("warehouse")}
-                className="flex-1 rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-semibold text-slate-100 transition hover:bg-white/10">
+                className="flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover)">
                 + Со склада
               </button>
               <button type="button" onClick={() => addRecipeRow("manual")}
-                className="flex-1 rounded-2xl border border-violet-400/20 bg-violet-500/8 px-4 py-3 font-semibold text-violet-200 transition hover:bg-violet-500/15">
+                className="flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--brand-soft) px-4 py-3 font-semibold text-(color:--ui-accent) transition hover:bg-(--surface-hover)">
                 + Нет на складе
               </button>
             </div>
@@ -2173,12 +2156,12 @@ export default function WorkPage() {
                 setRecipe([]);
                 setProductForm({ name: "", cost: "", price: "", isExtra: false, hidden: false });
               }}
-              className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-semibold text-slate-100 shadow-lg shadow-black/10 transition hover:bg-white/10 flex-1"
+              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) flex-1"
             >
               Отмена
             </button>
 
-            <button onClick={createProduct} disabled={saving} className="rounded-2xl bg-indigo-600 px-4 py-3 font-semibold text-white  transition hover:scale-[1.01] flex-1 disabled:cursor-not-allowed disabled:opacity-60">
+            <button onClick={createProduct} disabled={saving} className="rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 py-3 font-semibold text-(color:--ui-primary-ink) transition flex-1 disabled:cursor-not-allowed disabled:opacity-60">
               {saving ? "Сохраняю…" : "Создать"}
             </button>
           </div>
@@ -2190,13 +2173,13 @@ export default function WorkPage() {
           <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 [&>*]:min-w-0">
             <input value={editProduct.name}
               onChange={e => setEditProduct(p => ({...p, name: e.target.value}))}
-              placeholder="Название" className="w-full rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 shadow-inner focus:border-blue-400/60 sm:col-span-2"/>
+              placeholder="Название" className="w-full rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) sm:col-span-2"/>
 
             <select
               value={String(editProduct.typeId || "")}
               onChange={e => setEditProduct(p => ({...p, typeId: Number(e.target.value) || 0, categoryId: 0}))}
               aria-label="Тип"
-              className="w-full min-w-0 rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 shadow-inner focus:border-blue-400/60"
+              className="w-full min-w-0 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent)"
             >
               <option value="">Выберите раздел</option>
               {safeTypes.map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
@@ -2207,29 +2190,29 @@ export default function WorkPage() {
                 value={String(editProduct.categoryId || "")}
                 onChange={e => setEditProduct(p => ({...p, categoryId: Number(e.target.value) || 0}))}
                 aria-label="Папка"
-                className="w-full min-w-0 rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 shadow-inner focus:border-blue-400/60"
+                className="w-full min-w-0 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent)"
               >
                 <option value="">Выберите категорию</option>
                 {editTypeFolders.map((f) => (<option key={f.id} value={f.id}>{f.name}</option>))}
               </select>
               {editFolderRequired && !Number(editProduct.categoryId) && (
-                <p className="mt-1.5 px-1 text-xs font-bold text-amber-300">Выберите категорию, иначе товар нельзя сохранить</p>
+                <p className="mt-1.5 px-1 text-xs font-bold text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))]">Выберите категорию, иначе товар нельзя сохранить</p>
               )}
             </div>
 
             <input value={editProduct.price}
               onChange={e => setEditProduct(p => ({...p, price: e.target.value}))}
-              placeholder="Цена продажи" type="number" inputMode="decimal" className="w-full self-start rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 shadow-inner focus:border-blue-400/60"/>
+              placeholder="Цена продажи" type="number" inputMode="decimal" className="w-full self-start rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent)"/>
 
             {/* Переключатель себестоимости */}
-            <div className="flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3">
-              <span className="text-sm font-semibold text-slate-300">Себестоимость:</span>
+            <div className="flex items-center gap-3 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3">
+              <span className="text-sm font-semibold text-(color:--text-muted)">Себестоимость:</span>
               <button type="button" onClick={() => setEditCostMode("auto")}
-                className={`inline-flex min-h-[40px] items-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold transition ${editCostMode === "auto" ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30" : "bg-white/5 text-slate-400 border border-white/[0.08]"}`}>
+                className={`inline-flex min-h-[40px] items-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${editCostMode === "auto" ? "bg-(--ui-field) text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))] border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border)"}`}>
                 <Zap size={14} /> Авто
               </button>
               <button type="button" onClick={() => setEditCostMode("manual")}
-                className={`inline-flex min-h-[40px] items-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold transition ${editCostMode === "manual" ? "bg-orange-500/20 text-orange-300 border border-orange-400/30" : "bg-white/5 text-slate-400 border border-white/[0.08]"}`}>
+                className={`inline-flex min-h-[40px] items-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${editCostMode === "manual" ? "bg-(--brand-soft) text-(color:--text) border border-(--ui-accent)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border)"}`}>
                 <Pencil size={14} /> Вручную
               </button>
             </div>
@@ -2237,11 +2220,11 @@ export default function WorkPage() {
             {editCostMode === "manual" && (
               <input value={editProduct.cost}
                 onChange={e => setEditProduct(p => ({...p, cost: e.target.value}))}
-                placeholder="Себестоимость (вручную)" type="number" inputMode="decimal" className="w-full rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none placeholder:text-slate-500 shadow-inner focus:border-blue-400/60 sm:col-span-2"/>
+                placeholder="Себестоимость (вручную)" type="number" inputMode="decimal" className="w-full rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) sm:col-span-2"/>
             )}
 
             {editCostMode === "auto" && (
-              <div className="flex items-center gap-2 rounded-2xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-sm font-bold text-blue-300 sm:col-span-2">
+              <div className="flex items-center gap-2 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--brand-soft) px-4 py-3 text-sm font-bold text-(color:--ui-accent) sm:col-span-2">
                 <Zap size={14} className="shrink-0" /> Авто-себестоимость считается из состава ниже
               </div>
             )}
@@ -2249,42 +2232,42 @@ export default function WorkPage() {
             <button
               type="button"
               onClick={() => setEditProduct(p => ({ ...p, hidden: !p.hidden }))}
-              className={`sm:col-span-2 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition ${
+              className={`sm:col-span-2 flex items-center justify-between gap-3 rounded-[var(--ui-radius-lg)] border px-4 py-3 text-left transition ${
                 editProduct.hidden
-                  ? "border-white/[0.08] bg-white/5 hover:bg-white/10"
-                  : "border-emerald-400/40 bg-emerald-500/10"
+                  ? "border-(--border) bg-(--ui-field) hover:bg-(--surface-hover)"
+                  : "border-(--border) bg-(--ui-field)"
               }`}
             >
               <span className="min-w-0">
-                <span className="block text-sm font-semibold text-white">Доступен в кассе</span>
-                <span className="block text-xs text-slate-400">{editProduct.hidden ? "Скрыт из витрины кассы (стоп-лист) — остаётся в меню и истории" : "Показывается в кассе для продажи"}</span>
+                <span className="block text-sm font-semibold text-(color:--text)">Доступен в кассе</span>
+                <span className="block text-xs text-(color:--text-muted)">{editProduct.hidden ? "Скрыт из витрины кассы (стоп-лист) — остаётся в меню и истории" : "Показывается в кассе для продажи"}</span>
               </span>
-              <span className={`relative h-6 w-11 shrink-0 rounded-full transition ${editProduct.hidden ? "bg-white/15" : "bg-emerald-500"}`}>
-                <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${editProduct.hidden ? "left-0.5" : "left-[22px]"}`} />
+              <span className={`relative h-6 w-11 shrink-0 rounded-full transition ${editProduct.hidden ? "bg-(--ui-field)" : "bg-(--ui-primary-bg)"}`}>
+                <span className={`absolute top-0.5 h-5 w-5 rounded-full transition-all ${editProduct.hidden ? "left-0.5 bg-(--text-muted)" : "left-[22px] bg-(--ui-primary-ink)"}`} />
               </span>
             </button>
           </div>
 
           {/* Состав / рецепт */}
-          <div className="mt-4 rounded-[24px] border border-white/[0.08] bg-white/[0.02] p-4">
-            <h3 className="mb-3 text-lg font-semibold text-white">Состав / рецепт</h3>
+          <div className="mt-4 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) p-4">
+            <h3 className="mb-3 text-lg font-semibold text-(color:--text)">Состав / рецепт</h3>
             <div className="space-y-3">
               {editRecipe.map((row, index) => {
                 const selected = safeWarehouseItems.find(i => String(i.id) === String(row.warehouseItemId));
                 const isManual = row.mode === "manual";
                 return (
-                  <div key={index} className="flex flex-col gap-2 rounded-2xl border border-white/8 bg-white/[0.02] p-3">
+                  <div key={index} className="flex flex-col gap-2 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) p-3">
                     <div className="flex flex-wrap items-center gap-2">
                       <button type="button" onClick={() => updateEditRecipeRow(index, "mode", "warehouse")}
-                        className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold transition ${!isManual ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30" : "bg-white/5 text-slate-400 border border-white/[0.08]"}`}>
+                        className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${!isManual ? "bg-(--ui-field) text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))] border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border)"}`}>
                         <Package size={14} /> Со склада
                       </button>
                       <button type="button" onClick={() => { updateEditRecipeRow(index, "mode", "manual"); updateEditRecipeRow(index, "warehouseItemId", ""); }}
-                        className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold transition ${isManual ? "bg-violet-500/20 text-violet-300 border border-violet-400/30" : "bg-white/5 text-slate-400 border border-white/[0.08]"}`}>
+                        className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${isManual ? "bg-(--brand-soft) text-(color:--ui-accent) border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border)"}`}>
                         <PackageX size={14} /> Нет на складе
                       </button>
                       <button type="button" onClick={() => removeEditRecipeRow(index)}
-                        className="ml-auto inline-flex min-h-[44px] items-center justify-center rounded-xl bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-400">удалить</button>
+                        className="ml-auto inline-flex min-h-[44px] items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-field) px-3 py-2 text-xs font-semibold text-[color-mix(in_oklab,var(--color-rose-400)_70%,var(--text))]">удалить</button>
                     </div>
                     <div className="grid gap-2 sm:grid-cols-[1fr_90px_72px]">
                       {isManual ? (
@@ -2304,7 +2287,7 @@ export default function WorkPage() {
                           const item = safeWarehouseItems.find(w => String(w.id) === String(e.target.value));
                           updateEditRecipeRow(index, "warehouseItemId", e.target.value);
                           if (item) updateEditRecipeRow(index, "quantityUnit", item.unit);
-                        }} className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none">
+                        }} className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none">
                           <option value="">Выберите со склада</option>
                           {safeWarehouseItems.map(item => (
                             <option key={item.id} value={item.id}>{item.name} ({item.unit}) — {item.quantity}</option>
@@ -2313,23 +2296,23 @@ export default function WorkPage() {
                       )}
                       <input type="number" inputMode="decimal" min="0" step="any" value={row.quantity} onChange={e => updateEditRecipeRow(index, "quantity", e.target.value)}
                         placeholder="Кол-во"
-                        className={`rounded-2xl border bg-white/5 px-4 py-3 font-bold text-white outline-none ${num(row.quantity) <= 0 && (row.warehouseItemId || row.ingredientName) ? "border-red-500/60" : "border-white/[0.08]"}`}/>
+                        className={`rounded-[var(--ui-radius-lg)] border bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none ${num(row.quantity) <= 0 && (row.warehouseItemId || row.ingredientName) ? "border-(--border)" : "border-(--border)"}`}/>
                       <select value={row.quantityUnit || selected?.unit || "g"}
                         onChange={e => updateEditRecipeRow(index, "quantityUnit", e.target.value)}
-                        className="rounded-2xl border border-white/[0.08] bg-white/5 px-3 py-3 font-bold text-white outline-none">
+                        className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-3 py-3 font-bold text-(color:--text) outline-none">
                         {UNIT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                       </select>
                     </div>
                     {isManual && row.ingredientName && !row.warehouseItemId && (
-                      <p className="flex items-center gap-1 text-xs font-bold text-yellow-500"><AlertTriangle size={12} strokeWidth={2.4} /> Добавьте на склад — привяжется автоматически</p>
+                      <p className="flex items-center gap-1 text-xs font-bold text-(color:--text-muted)"><AlertTriangle size={12} strokeWidth={2.4} /> Добавьте на склад — привяжется автоматически</p>
                     )}
                     {selected && !isManual && (
                       needsBackendGuess(row.quantityUnit || selected.unit, selected.unit, num(selected.packagingQuantity)) ? (
-                        <p className="flex items-center gap-1 text-xs text-slate-400">
+                        <p className="flex items-center gap-1 text-xs text-(color:--text-muted)">
                           <Check size={12} strokeWidth={2.4} /> себестоимость посчитается после сохранения
                         </p>
                       ) : (
-                        <p className="flex items-center gap-1 text-xs text-emerald-400">
+                        <p className="flex items-center gap-1 text-xs text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))]">
                           <Check size={12} strokeWidth={2.4} /> себест. {formatMoney(toStorageQty(num(row.quantity), row.quantityUnit || selected.unit, selected.unit, num(selected.packagingQuantity), num(selected.lossPercent)) * getWarehouseUnitCost(selected))}
                         </p>
                       )
@@ -2341,11 +2324,11 @@ export default function WorkPage() {
 
             <div className="mt-3 flex gap-2">
               <button type="button" onClick={() => addEditRecipeRow("warehouse")}
-                className="flex-1 rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-white/10">
+                className="flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-2.5 text-sm font-semibold text-(color:--text) hover:bg-(--surface-hover)">
                 + Со склада
               </button>
               <button type="button" onClick={() => addEditRecipeRow("manual")}
-                className="flex-1 rounded-2xl border border-violet-400/20 bg-violet-500/8 px-4 py-2.5 text-sm font-semibold text-violet-200 hover:bg-violet-500/15">
+                className="flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--brand-soft) px-4 py-2.5 text-sm font-semibold text-(color:--ui-accent) hover:bg-(--surface-hover)">
                 + Нет на складе
               </button>
             </div>
@@ -2353,9 +2336,9 @@ export default function WorkPage() {
 
           <div className="mt-6 flex gap-3">
             <button type="button" onClick={() => setEditModal(false)}
-              className="rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-semibold text-slate-100 shadow-lg shadow-black/10 transition hover:bg-white/10 flex-1">Отмена</button>
+              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) flex-1">Отмена</button>
             <button type="button" onClick={saveEditProduct} disabled={saving}
-              className="rounded-2xl bg-indigo-600 px-4 py-3 font-semibold text-white  transition hover:scale-[1.01] flex-1 disabled:cursor-not-allowed disabled:opacity-60">{saving ? "Сохраняю…" : "Сохранить"}</button>
+              className="rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 py-3 font-semibold text-(color:--ui-primary-ink) transition flex-1 disabled:cursor-not-allowed disabled:opacity-60">{saving ? "Сохраняю…" : "Сохранить"}</button>
           </div>
         </Modal>
       )}

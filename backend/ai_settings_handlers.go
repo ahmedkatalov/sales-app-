@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,17 +20,23 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// The existing installation-wide connection is stored as one snapshot, so a
-// request never combines one provider's key with another provider's URL/model.
-type aiConfig struct{ APIKey, Model, BaseURL string }
+type aiConfig struct {
+	APIKey, Model, BaseURL string
+	VPNMode, VPNKey        string
+	OwnerID                int
+	OwnAPIKey              bool
+}
+
+const (
+	aiRouteDefault = "default"
+	aiRouteDirect  = "direct"
+	aiRouteVPN     = "vpn"
+)
 
 var aiConfigSnapshot atomic.Pointer[aiConfig]
 var aiConfigSaveMu sync.Mutex
-var aiSettingsClient = func() *http.Client {
-	client := directHTTPClient(25 * time.Second)
-	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
-	return client
-}()
+var aiSettingsClient = directHTTPClient(25 * time.Second)
+var buildAIVPNTransport = newAIVPNTransport
 
 var aiProviderURLs = map[string]string{
 	"openrouter": "https://openrouter.ai/api/v1",
@@ -46,7 +53,7 @@ func aiProvider(base string) string {
 	return "custom"
 }
 func defaultAIConfig() aiConfig {
-	cfg := aiConfig{APIKey: strings.TrimSpace(os.Getenv("OPENAI_API_KEY")), Model: strings.TrimSpace(os.Getenv("OPENAI_MODEL")), BaseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("OPENROUTER_BASE_URL")), "/")}
+	cfg := aiConfig{APIKey: strings.TrimSpace(os.Getenv("OPENAI_API_KEY")), Model: strings.TrimSpace(os.Getenv("OPENAI_MODEL")), BaseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("OPENROUTER_BASE_URL")), "/"), VPNMode: aiRouteDefault}
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = aiProviderURLs["openai"]
 		if strings.HasPrefix(cfg.APIKey, "sk-or-") {
@@ -89,6 +96,53 @@ func applyAISettingsFromDB() {
 	}
 	aiConfigSnapshot.Store(&cfg)
 }
+
+// A company can inherit the installation's provider, but its VPN/key settings
+// always belong to the owner found in the authenticated user record.
+func aiConfigForOwner(ownerID int) (aiConfig, error) {
+	inherited := currentAIConfig()
+	if inherited.VPNMode == "" {
+		inherited.VPNMode = aiRouteDefault
+	}
+	cfg := aiConfig{OwnerID: ownerID}
+	err := db.QueryRow(`SELECT api_key, model, base_url, vpn_mode, vpn_key
+		FROM ai_account_settings WHERE owner_account_id = ?`, ownerID).
+		Scan(&cfg.APIKey, &cfg.Model, &cfg.BaseURL, &cfg.VPNMode, &cfg.VPNKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return inherited, nil
+	}
+	if err != nil {
+		return aiConfig{}, err
+	}
+	cfg.OwnAPIKey = cfg.APIKey != ""
+	if !cfg.OwnAPIKey && cfg.BaseURL == inherited.BaseURL && cfg.VPNMode != aiRouteVPN {
+		cfg.APIKey = inherited.APIKey
+	}
+	return cfg, nil
+}
+
+func loadAIConfig(c *gin.Context, settings bool) (aiConfig, bool) {
+	u, ok := currentUser(c)
+	if !ok || u.OwnerAccountID <= 0 {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Недостаточно прав"})
+		return aiConfig{}, false
+	}
+	if settings {
+		switch strings.ToLower(strings.TrimSpace(u.Role)) {
+		case "owner", "admin", "branch_admin":
+		default:
+			c.JSON(http.StatusForbidden, gin.H{"error": "Недостаточно прав"})
+			return aiConfig{}, false
+		}
+	}
+	cfg, err := aiConfigForOwner(u.OwnerAccountID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось загрузить настройки ИИ."})
+		return aiConfig{}, false
+	}
+	cfg.OwnerID = u.OwnerAccountID
+	return cfg, true
+}
 func maskKey(k string) string {
 	k = strings.TrimSpace(k)
 	if k == "" {
@@ -112,12 +166,24 @@ func normalizeAIBase(base string) (string, error) {
 }
 
 type aiSettingsInput struct {
-	Provider string  `json:"provider"`
-	BaseURL  *string `json:"baseUrl"`
-	Model    *string `json:"model"`
-	APIKey   string  `json:"apiKey"`
-	Query    string  `json:"query"`
-	Page     int     `json:"page"`
+	Provider     string  `json:"provider"`
+	BaseURL      *string `json:"baseUrl"`
+	Model        *string `json:"model"`
+	APIKey       string  `json:"apiKey"`
+	VPNMode      *string `json:"vpnMode"`
+	VPNKey       string  `json:"vpnKey"`
+	RemoveVPNKey bool    `json:"removeVPNKey"`
+	Query        string  `json:"query"`
+	Page         int     `json:"page"`
+}
+
+func bindAISettings(c *gin.Context, input *aiSettingsInput) bool {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	if err := c.ShouldBindJSON(input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверные данные подключения ИИ."})
+		return false
+	}
+	return true
 }
 
 func resolveAISettings(cur aiConfig, in aiSettingsInput, needModel bool) (aiConfig, error) {
@@ -151,6 +217,7 @@ func resolveAISettings(cur aiConfig, in aiSettingsInput, needModel bool) (aiConf
 	key := strings.TrimSpace(in.APIKey)
 	if key != "" {
 		next.APIKey = key
+		next.OwnAPIKey = true
 	} else if next.BaseURL != cur.BaseURL {
 		return next, errors.New("Для другого провайдера или API-адреса введите его API-ключ.")
 	}
@@ -160,38 +227,141 @@ func resolveAISettings(cur aiConfig, in aiSettingsInput, needModel bool) (aiConf
 	if strings.ContainsAny(next.APIKey, "\r\n") || strings.Contains(next.APIKey, "…") || strings.Contains(next.APIKey, "••") {
 		return next, errors.New("Введите полный API-ключ, а не его маску.")
 	}
+	if in.VPNMode != nil {
+		next.VPNMode = strings.TrimSpace(*in.VPNMode)
+	}
+	if next.VPNMode == "" {
+		next.VPNMode = aiRouteDefault
+	}
+	if vpnKey := strings.TrimSpace(in.VPNKey); vpnKey != "" {
+		if in.RemoveVPNKey {
+			return next, errors.New("Выберите, сохранить новый VPN-ключ или удалить сохранённый.")
+		}
+		if err := validateAIVPNKey(vpnKey); err != nil {
+			return next, err
+		}
+		next.VPNKey = vpnKey
+		if in.VPNMode == nil {
+			next.VPNMode = aiRouteVPN
+		}
+	}
+	if in.RemoveVPNKey {
+		next.VPNKey = ""
+		if next.VPNMode == aiRouteVPN {
+			next.VPNMode = aiRouteDirect
+		}
+	}
+	switch next.VPNMode {
+	case aiRouteDefault, aiRouteDirect:
+	case aiRouteVPN:
+		if next.VPNKey == "" {
+			return next, errors.New("Вставьте полную ссылку VPN или прокси.")
+		}
+		if !strings.HasPrefix(next.BaseURL, "https://") {
+			return next, errors.New("Для соединения через VPN укажите API-адрес провайдера с HTTPS.")
+		}
+		if !next.OwnAPIKey {
+			return next, errors.New("Для своего VPN введите API-ключ провайдера этой компании.")
+		}
+	default:
+		return next, errors.New("Выберите способ подключения ИИ.")
+	}
 	return next, nil
 }
 func getAISettings(c *gin.Context) {
-	if !requireManager(c) {
+	cfg, ok := loadAIConfig(c, true)
+	if !ok {
 		return
 	}
-	cfg := currentAIConfig()
-	c.JSON(http.StatusOK, gin.H{"provider": aiProvider(cfg.BaseURL), "model": cfg.Model, "baseUrl": cfg.BaseURL, "hasKey": cfg.APIKey != "", "keyMasked": maskKey(cfg.APIKey), "scope": "server"})
+	maskedKey := ""
+	if cfg.OwnAPIKey {
+		maskedKey = maskKey(cfg.APIKey)
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"provider": aiProvider(cfg.BaseURL), "model": cfg.Model, "baseUrl": cfg.BaseURL,
+		"hasKey": cfg.APIKey != "", "keyMasked": maskedKey, "hasOwnAPIKey": cfg.OwnAPIKey,
+		"vpnMode": cfg.VPNMode, "hasVPNKey": cfg.VPNKey != "", "serverVPN": aiDirectTransport.Proxy != nil,
+		"scope": "account",
+	})
 }
 func setAISettings(c *gin.Context) {
-	if !requireManager(c) {
-		return
-	}
 	var input aiSettingsInput
-	if c.ShouldBindJSON(&input) != nil {
-		c.JSON(400, gin.H{"error": "Неверные данные"})
+	if !bindAISettings(c, &input) {
 		return
 	}
 	aiConfigSaveMu.Lock()
 	defer aiConfigSaveMu.Unlock()
-	cfg, err := resolveAISettings(currentAIConfig(), input, true)
+	current, ok := loadAIConfig(c, true)
+	if !ok {
+		return
+	}
+	cfg, err := resolveAISettings(current, input, true)
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	if _, err = db.Exec(`INSERT INTO ai_settings(id,api_key,model,base_url,updated_at) VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET api_key=excluded.api_key,model=excluded.model,base_url=excluded.base_url,updated_at=excluded.updated_at`, cfg.APIKey, cfg.Model, cfg.BaseURL, time.Now().Format(time.RFC3339)); err != nil {
+	apiKey := ""
+	if cfg.OwnAPIKey {
+		apiKey = cfg.APIKey
+	}
+	if _, err = db.Exec(`INSERT INTO ai_account_settings(owner_account_id,api_key,model,base_url,vpn_mode,vpn_key,updated_at)
+		VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner_account_id) DO UPDATE SET api_key=excluded.api_key,
+		model=excluded.model,base_url=excluded.base_url,vpn_mode=excluded.vpn_mode,vpn_key=excluded.vpn_key,
+		updated_at=excluded.updated_at`, cfg.OwnerID, apiKey, cfg.Model, cfg.BaseURL, cfg.VPNMode, cfg.VPNKey, time.Now().Format(time.RFC3339)); err != nil {
 		c.JSON(500, gin.H{"error": "Не удалось сохранить подключение ИИ."})
 		return
 	}
-	aiConfigSnapshot.Store(&cfg)
 	c.JSON(200, gin.H{"ok": true})
 }
+
+func doAIRequest(req *http.Request, cfg aiConfig, timeout time.Duration) (*http.Response, error) {
+	return doAIRequestWithClient(req, cfg, directHTTPClient(timeout))
+}
+
+func doAIRequestWithClient(req *http.Request, cfg aiConfig, base *http.Client) (*http.Response, error) {
+	client := *base
+	switch cfg.VPNMode {
+	case "", aiRouteDefault:
+	case aiRouteDirect:
+		client.Transport = aiNoProxyTransport
+	case aiRouteVPN:
+		if req.URL.Scheme != "https" || !cfg.OwnAPIKey {
+			return nil, errors.New("Для VPN нужны HTTPS-адрес и API-ключ провайдера этой компании.")
+		}
+		tr, err := buildAIVPNTransport(cfg.VPNKey, cfg.OwnerID)
+		if err != nil {
+			return nil, errors.New("Не удалось применить VPN. Проверьте сохранённую ссылку в настройках ИИ.")
+		}
+		client.Transport = tr
+	default:
+		return nil, errors.New("Проверьте способ подключения в настройках ИИ.")
+	}
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err == nil {
+		return resp, nil
+	}
+	if cfg.VPNMode == aiRouteVPN {
+		var vpnErr *aiVPNError
+		if errors.As(err, &vpnErr) {
+			return nil, vpnErr
+		}
+		return nil, errors.New("Не удалось связаться с провайдером через VPN. Проверьте подключение в настройках ИИ.")
+	}
+	return nil, errors.New("Не удалось связаться с провайдером. Проверьте адрес и доступ с сервера.")
+}
+
+func aiProviderErrorText(cfg aiConfig, status int, body []byte) string {
+	text := friendlyAIError(status, body)
+	for _, value := range []string{cfg.APIKey, cfg.VPNKey} {
+		if value != "" {
+			text = strings.ReplaceAll(text, value, "[скрыто]")
+		}
+	}
+	runes := []rune(text)
+	return strings.TrimSpace(string(runes[:min(len(runes), 480)]))
+}
+
 func aiSettingsRequest(ctx context.Context, cfg aiConfig, method, path string, body any) ([]byte, error) {
 	var reader io.Reader
 	if body != nil {
@@ -207,9 +377,9 @@ func aiSettingsRequest(ctx context.Context, cfg aiConfig, method, path string, b
 	}
 	req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := aiSettingsClient.Do(req)
+	resp, err := doAIRequestWithClient(req, cfg, aiSettingsClient)
 	if err != nil {
-		return nil, errors.New("Не удалось связаться с провайдером. Проверьте адрес и доступ с сервера.")
+		return nil, err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 12<<20))
@@ -217,20 +387,20 @@ func aiSettingsRequest(ctx context.Context, cfg aiConfig, method, path string, b
 		return nil, errors.New("Не удалось прочитать ответ провайдера.")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, errors.New(strings.ReplaceAll(friendlyAIError(resp.StatusCode, data), cfg.APIKey, "[ключ скрыт]"))
+		return nil, errors.New(aiProviderErrorText(cfg, resp.StatusCode, data))
 	}
 	return data, nil
 }
 func testAISettings(c *gin.Context) {
-	if !requireManager(c) {
+	current, ok := loadAIConfig(c, true)
+	if !ok {
 		return
 	}
 	var input aiSettingsInput
-	if c.ShouldBindJSON(&input) != nil {
-		c.JSON(400, gin.H{"error": "Неверные данные"})
+	if !bindAISettings(c, &input) {
 		return
 	}
-	cfg, err := resolveAISettings(currentAIConfig(), input, true)
+	cfg, err := resolveAISettings(current, input, true)
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
@@ -312,15 +482,15 @@ func parseAIModelCatalog(data []byte) ([]aiCatalogModel, int, error) {
 	return out, raw.Total, nil
 }
 func getAIModels(c *gin.Context) {
-	if !requireManager(c) {
+	current, ok := loadAIConfig(c, true)
+	if !ok {
 		return
 	}
 	var input aiSettingsInput
-	if c.ShouldBindJSON(&input) != nil {
-		c.JSON(400, gin.H{"error": "Неверные данные"})
+	if !bindAISettings(c, &input) {
 		return
 	}
-	cfg, err := resolveAISettings(currentAIConfig(), input, false)
+	cfg, err := resolveAISettings(current, input, false)
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return

@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useRef } from "react";
-import { ArrowRight, Banknote, Bot, Boxes, ChevronDown, Clock, FileText, MapPin, Plus, Sparkles, TrendingUp, Warehouse, X } from "lucide-react";
+import { ArrowRight, Banknote, Boxes, ChevronDown, Clock, FileText, MapPin, MessageSquare, Plus, TrendingUp, Warehouse, X } from "lucide-react";
 import { formatMoney, num } from "../utils/format";
 import { unitLabel } from "../utils/menu";
 import useDialogFocus from "../utils/useDialogFocus";
@@ -12,18 +12,17 @@ const ASSISTANT_STARTERS = [
   { title: "Записать расход", description: "За что заплатили и какую сумму", prompt: "Запиши расход: доставка продуктов, 650 ₽", icon: Banknote },
 ];
 
-export function AssistantWelcome({ targetName, onDraft }) {
+export function AssistantWelcome({ onDraft }) {
   return (
     <div className="assistant-welcome">
-      <span className="assistant-welcome-icon"><Bot size={30} strokeWidth={1.7} /></span>
-      <p className="assistant-eyebrow">Помощник вашей точки</p>
-      <h2>С чего начнём?</h2>
-      <p>Помогу разобраться с остатками, продажами и расходами{targetName ? ` в «${targetName}»` : ""}. Опишите задачу или выберите пример.</p>
+      <h2>Новый запрос</h2>
+      <p>Введите задачу или выберите пример.</p>
       <div className="assistant-starters">
         {ASSISTANT_STARTERS.map(({ title, description, prompt, icon: Icon }) => (
-          <button type="button" key={title} onClick={() => onDraft(prompt)} className="bg-white/[0.02] shadow-sm backdrop-blur-xl">
-            <span><Icon size={20} strokeWidth={1.7} /><ArrowRight size={15} /></span>
-            <strong>{title}</strong><small>{description}</small>
+          <button type="button" key={title} onClick={() => onDraft(prompt)}>
+            <Icon size={19} aria-hidden="true" />
+            <span><strong>{title}</strong><small>{description}</small></span>
+            <ArrowRight size={15} aria-hidden="true" />
           </button>
         ))}
       </div>
@@ -77,7 +76,7 @@ export function AssistantContext({ targetName, contextOpen, onClose, sidePanels,
           )}
         </div>
         <div className="assistant-context-section">
-          <PanelHeading name="Идеи для диалога" icon={Sparkles} open={sidePanels.suggestions} onToggle={() => onToggle("suggestions")} />
+          <PanelHeading name="Примеры запросов" icon={MessageSquare} open={sidePanels.suggestions} onToggle={() => onToggle("suggestions")} />
           {sidePanels.suggestions && (
             <div className="assistant-context-suggestions">
               {["Какие товары самые прибыльные?", "Кто должен деньги?", "Как снизить себестоимость меню?"].map((prompt) => <button type="button" key={prompt} onClick={() => { onDraft(prompt); onClose(); }}>{prompt}<ArrowRight size={13} /></button>)}

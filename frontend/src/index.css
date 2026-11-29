@@ -1,67 +1,44 @@
 @import "tailwindcss";
+@import "./components/WorkspaceUI.css";
 @source "!../Dockerfile";
 @source "!../ngix.conf";
 
-/* ═══════════════════════════════════════════════════════════════
-   ТЕМЫ ОФОРМЛЕНИЯ
-   Приложение построено на «оверлейном» паттерне: тёмная база
-   (slate-950) + полупрозрачные white/X поверхности + text-white.
-   Tailwind v4 компилирует цвета в CSS-переменные (var(--color-*)),
-   поэтому светлую тему делаем переопределением палитры под
-   html[data-theme="light"] — без переписывания JSX.
-   ═══════════════════════════════════════════════════════════════ */
-
 :root {
-  /* Семантические токены — тёмная тема (по умолчанию) */
   --brand: oklch(0.58 0.224 262);
   --brand-2: oklch(0.51 0.236 264);
-  --brand-soft: color-mix(in oklab, var(--brand) 18%, transparent);
-
-  --page-bg: radial-gradient(120% 120% at 0% 0%, #0a1530 0%, #060c1c 45%, #04060f 100%);
+  --ui-panel-base: #18191b;
+  --ui-canvas-base: #08090a;
+  --surface: color-mix(in srgb, var(--ui-panel-base) 58%, var(--appearance-surface, var(--ui-panel-base)));
+  --page-bg: color-mix(in srgb, var(--surface) 72%, var(--appearance-bg, var(--ui-canvas-base)));
   --text: #f1f5f9;
-  --text-muted: #94a3b8;
-  --border: rgba(255, 255, 255, 0.10);
-  --surface: rgba(255, 255, 255, 0.05);
-  --surface-2: rgba(255, 255, 255, 0.05);
-  --surface-hover: rgba(255, 255, 255, 0.10);
-  /* Fixed panels need an opaque base even when a theme uses translucent cards. */
-  --surface-opaque: linear-gradient(var(--surface), var(--surface)), var(--color-slate-950);
-  --overlay-backdrop: rgb(2 6 23 / .68);
-  --shadow-card: 0 24px 60px -28px rgba(0, 0, 0, 0.55);
+  --text-muted: #a4a9b2;
+  --surface-opaque: var(--surface);
+  --surface-2: color-mix(in srgb, var(--surface) 96%, var(--text));
+  --surface-hover: color-mix(in srgb, var(--surface) 92%, var(--text));
+  --ui-rule: color-mix(in srgb, var(--surface) 89%, var(--text));
+  --border: color-mix(in srgb, var(--surface) 83%, var(--text));
+  --brand-soft: color-mix(in oklab, var(--surface-2) 92%, var(--brand));
+  --overlay-backdrop: rgb(8 9 12 / .64);
+  --shadow-card: 0 2px 5px rgb(0 0 0 / .09);
+  --ui-shadow-float: 0 20px 56px -25px rgb(0 0 0 / .48);
 
-  /* Поля ввода — светлые в обеих темах (высокий контраст) */
-  --field: #ffffff;
-  --field-border: #cbd5e1;
-  --field-text: #0f172a;
-
-  /* Нейтральная кнопка (.btn-white) */
-  --btn-neutral: #ffffff;
-  --btn-neutral-hover: #f1f5f9;
-  --btn-neutral-text: #0f172a;
-  --btn-neutral-border: #e2e8f0;
+  --field: var(--surface-2);
+  --field-border: var(--border);
+  --field-text: var(--text);
+  --btn-neutral: var(--surface);
+  --btn-neutral-hover: var(--surface-hover);
+  --btn-neutral-text: var(--text);
+  --btn-neutral-border: var(--border);
 }
 
 html[data-theme="light"] {
-  /* ── Семантические токены — светлая тема ── */
   --text: #1e293b;
-  --overlay-backdrop: rgb(15 23 42 / .38);
-  --text-muted: #526176;
-  --border: rgba(15, 23, 42, 0.15);
-  --surface: #ffffff;
-  --surface-2: #f1f5f9;
-  --surface-hover: #e2e8f0;
-  --shadow-card: 0 18px 44px -26px rgba(30, 41, 59, 0.30);
-
-  --page-bg: #f3f5f9;
-  --accent-ink: var(--color-blue-400);
-
-  --field: #ffffff;
-  --field-border: #cbd5e1;
-
-  --btn-neutral: #ffffff;
-  --btn-neutral-hover: #f8fafc;
-  --btn-neutral-text: #0f172a;
-  --btn-neutral-border: #e2e8f0;
+  --text-muted: #586171;
+  --surface: #fcfbf8;
+  --page-bg: color-mix(in srgb, var(--surface) 94%, var(--text));
+  --overlay-backdrop: rgb(20 24 31 / .36);
+  --shadow-card: 0 2px 5px rgb(26 31 38 / .045);
+  --ui-shadow-float: 0 20px 56px -25px rgb(26 31 38 / .38);
 
   /* ── Инверсия шкалы slate (тёмное ↔ светлое) ──
      В тёмной теме малые номера = светлый текст, большие = тёмный фон.
@@ -179,72 +156,44 @@ html[data-theme="light"] :is(
   [class*="bg-[#070b1a]"], [class*="bg-[#0b1120]"], [class*="bg-[#050b1f]"],
   [class*="bg-[#050b1d]"], [class*="bg-[#030816]"], [class*="bg-[#0a0e17]"]
 ) {
-  background-color: #eef2fb;
+  background-color: var(--page-bg);
 }
 
-/* Произвольные hero-градиенты страниц (bg-[radial-gradient(...)]) с
-   зашитыми тёмными цветами — заменяем на светлый градиент с лёгким акцентом. */
-html[data-theme="light"] :is([class*="bg-[radial-gradient"], [class*="bg-[linear-gradient"]) {
-  background-image:
-    radial-gradient(circle at top right, rgba(124, 58, 237, 0.10), transparent 38%),
-    radial-gradient(circle at 18% 0%, rgba(37, 99, 235, 0.08), transparent 32%),
-    linear-gradient(135deg, #f5f8ff 0%, #eef2fb 45%, #e9edf7 100%);
-}
-
-/* ─── Общие компоненты (тематические) ──────────────────────────── */
 @layer components {
-  .card {
+  .card, .ui-panel {
     background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 1.5rem;
-    box-shadow: var(--shadow-card);
+    border: 1px solid var(--ui-rule);
+    border-radius: var(--ui-radius-lg);
   }
-  .input {
-    padding: 0.75rem 1rem;
-    border-radius: 1rem;
+  .input, .ui-control {
+    padding: .7rem .85rem;
+    border-radius: var(--ui-radius);
     border: 1px solid var(--field-border);
     background: var(--field);
     color: var(--field-text);
-    outline: none;
-    transition: box-shadow 0.18s, border-color 0.18s;
   }
-  .input:focus {
-    border-color: var(--brand);
-    box-shadow: 0 0 0 3px var(--brand-soft);
+  :is(.input, .ui-control):focus-visible {
+    outline: 2px solid var(--ui-focus);
+    outline-offset: 1px;
   }
-  .btn-blue {
-    background: linear-gradient(135deg, var(--brand), var(--brand-2));
-    color: #fff;
-    padding: 0.75rem 1.25rem;
-    border-radius: 1rem;
-    font-weight: 700;
-    box-shadow: 0 12px 26px -12px color-mix(in oklab, var(--brand) 85%, transparent);
-    transition: transform 0.12s, box-shadow 0.18s, filter 0.18s;
-  }
-  .btn-blue:hover {
-    filter: brightness(1.05);
-    box-shadow: 0 16px 32px -12px color-mix(in oklab, var(--brand) 90%, transparent);
-  }
-  .btn-blue:active { transform: translateY(1px); }
-  .btn-dark {
-    background: #0f172a;
-    color: #fff;
-    padding: 0.75rem 1.25rem;
-    border-radius: 1rem;
-    font-weight: 700;
-    box-shadow: 0 8px 20px -12px rgba(0, 0, 0, 0.5);
-  }
-  .btn-white {
+  :is(.input, .ui-control)::placeholder { color: var(--text-muted); }
+  .btn-blue, .btn-dark, .btn-white {
+    padding: .7rem 1.1rem;
+    border: 1px solid var(--btn-neutral-border);
+    border-radius: var(--ui-radius);
     background: var(--btn-neutral);
     color: var(--btn-neutral-text);
-    padding: 0.75rem 1.25rem;
-    border-radius: 1rem;
-    font-weight: 700;
-    border: 1px solid var(--btn-neutral-border);
-    box-shadow: 0 6px 16px -12px rgba(15, 23, 42, 0.4);
-    transition: background 0.16s;
+    font-weight: 580;
+    transition: background .16s;
   }
-  .btn-white:hover { background: var(--btn-neutral-hover); }
+  :is(.btn-white, .btn-dark):hover { background: var(--btn-neutral-hover); }
+  .btn-blue {
+    border-color: transparent;
+    background: var(--ui-primary-bg);
+    color: var(--ui-primary-ink);
+    font-weight: 620;
+  }
+  .btn-blue:hover { background: var(--ui-primary-hover); }
 }
 
 /* ─── Глобальные мобильные улучшения ──────────────────────────── */
@@ -284,6 +233,8 @@ body {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
+
+:where(svg.lucide) { stroke-width: 1.7; }
 
 /* Убираем задержку 300ms на тач */
 button, a, select, input, textarea, label, [role="button"] {
@@ -336,16 +287,6 @@ button, [role="button"], nav {
 
 /* ─── Анимации ────────────────────────────────────────────────── */
 
-@keyframes slide-up-sheet {
-  from { transform: translateY(24px); opacity: 0; }
-  to   { transform: translateY(0);    opacity: 1; }
-}
-
-@keyframes fade-in-overlay {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-
 @keyframes scale-in-menu {
   from { transform: scale(0.96) translateY(8px); opacity: 0; }
   to   { transform: scale(1)    translateY(0);   opacity: 1; }
@@ -356,8 +297,6 @@ button, [role="button"], nav {
   to   { transform: translateY(0)    scale(1);    opacity: 1; }
 }
 
-.animate-sheet    { animation: slide-up-sheet  0.28s cubic-bezier(0.32, 0.72, 0, 1); }
-.animate-overlay  { animation: fade-in-overlay 0.18s ease-out; }
 .animate-menu     { animation: scale-in-menu   0.22s cubic-bezier(0.32, 0.72, 0, 1); }
 .animate-toast    { animation: toast-slide-in  0.26s cubic-bezier(0.32, 0.72, 0, 1); }
 

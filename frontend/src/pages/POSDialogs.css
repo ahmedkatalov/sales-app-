@@ -1,0 +1,130 @@
+.pos-dialog-surface, .pos-dialog-inset {
+  border: 1px solid var(--pos-rule, var(--border));
+  border-radius: var(--pos-radius-lg, var(--radius-xl));
+  background: var(--pos-panel, var(--surface-opaque));
+}
+.pos-dialog-inset {
+  background: var(--pos-field, var(--ui-field));
+}
+.pos-dialog-rule { border-color: var(--pos-rule, var(--border)); }
+.pos-dialog-muted { color: var(--text-muted); }
+.pos-dialog-accent { color: var(--pos-accent, var(--ui-accent)); }
+.pos-dialog-loss { color: color-mix(in oklab, var(--color-rose-400) 65%, var(--text)); }
+.pos-dialog-review { color: color-mix(in oklab, var(--color-amber-400) 48%, var(--text)); }
+.pos-dialog-matched { color: color-mix(in oklab, var(--color-emerald-400) 55%, var(--text)); }
+.pos-dialog-dividers > * + * { border-inline-start: 1px solid var(--pos-rule, var(--border)); }
+.pos-dialog-metric {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(.9rem, 3.8vw, 1.15rem);
+  font-weight: 650;
+}
+.pos-shell .pos-dialog-input {
+  min-width: 0;
+  min-height: 2.7rem;
+  border: 1px solid var(--pos-line, var(--border));
+  border-radius: var(--pos-radius, var(--radius-lg));
+  background: var(--pos-field, var(--ui-field));
+  color: var(--text);
+  font-size: .9rem;
+  font-weight: 500;
+}
+.pos-shell .smart-modal-panel :is(input, select).pos-dialog-input {
+  background: var(--pos-field, var(--ui-field));
+  border-color: var(--pos-line, var(--border));
+}
+.pos-shell :is(input, select).pos-dialog-input:focus-visible {
+  outline: 2px solid var(--pos-accent, var(--ui-focus));
+  outline-offset: 1px;
+}
+.pos-dialog-input::placeholder { color: var(--text-muted); }
+.pos-shell :is(.pos-dialog-button, .pos-dialog-action, .pos-dialog-choice, .pos-dialog-danger, .pos-admin-button) {
+  min-height: max(42px, 2.65rem);
+  border: 1px solid var(--pos-line, var(--border));
+  border-radius: var(--pos-radius, var(--radius-lg));
+  background: var(--pos-panel, var(--surface-opaque));
+  color: var(--text);
+  font-size: .83rem;
+  font-weight: 580;
+}
+.pos-shell .pos-dialog-action {
+  background: var(--pos-action, var(--ui-primary-bg));
+  color: var(--pos-action-ink, var(--ui-primary-ink));
+  border-color: transparent;
+  font-weight: 620;
+}
+.pos-shell .pos-dialog-danger { color: color-mix(in oklab, var(--color-rose-400) 70%, var(--text)); }
+.pos-shell .pos-dialog-choice[aria-pressed="true"] {
+  border-color: var(--pos-accent, var(--ui-accent));
+  background: var(--pos-tint, var(--ui-field));
+}
+.pos-dialog-icon {
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--pos-radius, var(--radius-lg));
+  color: var(--text-muted);
+}
+.pos-shell :is(.pos-dialog-button, .pos-dialog-choice:not([aria-pressed="true"]), .pos-dialog-danger, .pos-dialog-icon, .pos-admin-button):hover:not(:disabled) {
+  background: var(--pos-hover, var(--surface-hover));
+}
+.pos-shell .pos-dialog-action:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--pos-action, var(--ui-primary-bg)) 92%, var(--pos-action-ink, var(--ui-primary-ink)));
+}
+.pos-dialog-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 2.9rem;
+  height: 2.9rem;
+  border: 1px solid var(--pos-line, var(--border));
+  border-radius: var(--pos-radius-lg, var(--radius-xl));
+  background: var(--pos-field, var(--ui-field));
+  color: var(--text-muted);
+}
+.pos-dialog-spinner {
+  display: inline-block;
+  width: .8rem;
+  height: .8rem;
+  border: 1.5px solid var(--pos-line, var(--border));
+  border-top-color: var(--pos-accent, var(--ui-focus));
+  border-radius: 50%;
+  animation: var(--animate-spin);
+}
+.pos-dialog-status {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  color: var(--text-muted);
+  font-size: .73rem;
+  font-weight: 600;
+}
+.pos-dialog-status.is-new { color: var(--pos-accent, var(--ui-accent)); }
+.pos-admin-form {
+  display: flex;
+  flex: 1 1 20rem;
+  align-items: center;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+.pos-admin-button {
+  display: inline-flex;
+  align-items: center;
+  gap: .625rem;
+  padding: .45rem .75rem;
+  text-align: left;
+}
+.pos-admin-icon { display: inline-flex; flex-shrink: 0; color: var(--text-muted); }
+.pos-ingredient-popup {
+  max-height: min(19rem, 40dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--pos-line, var(--border));
+  border-radius: var(--pos-radius, var(--radius-lg));
+  background: var(--pos-panel, var(--surface-opaque));
+  color: var(--text);
+}
+.pos-ingredient-popup button:hover { background: var(--pos-hover, var(--surface-hover)); }
+.pos-ingredient-popup button + button { border-top: 1px solid var(--pos-rule, var(--border)); }
+
+@media (max-width: 639px) {
+  .pos-shell .pos-dialog-input { font-size: max(16px, .9rem); }
+}

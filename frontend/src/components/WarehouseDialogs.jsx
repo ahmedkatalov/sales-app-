@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowRight, Check, History, Loader2, MapPin, Package, Sparkles } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertTriangle, ArrowRight, Check, History, Loader2, MapPin, Package, Search } from "lucide-react";
 import { get } from "../api";
 import Modal from "./Modal";
 import { useIngredientSuggest } from "../hooks/useIngredientSuggest";
-import useDialogFocus from "../utils/useDialogFocus";
 import { formatMoney, num } from "../utils/format";
 import { CONTAINER_UNITS, unitLabel } from "../utils/menu";
 import { computeWarehousePurchase, STOCK_EPSILON, warehouseDate, warehouseNumber, warehouseQuantity as qty, warehouseUnitPrice } from "../utils/warehouse";
@@ -12,9 +11,7 @@ export function WarehouseError({ children }) {
   return children ? <div className="wh-error" role="alert"><AlertTriangle size={17} /><span>{children}</span></div> : null;
 }
 function WarehouseDialog({ title, section, wide, busy, error, onClose, children }) {
-  const ref = useRef(null);
-  useDialogFocus(ref, true, ".smart-modal-panel");
-  return <div ref={ref}><Modal title={title} section={section} wide={wide} legacyLight={false} onClose={() => { if (!busy) onClose(); }}><div className="wh-modal-message"><WarehouseError>{error}</WarehouseError></div><fieldset className="wh-dialog-fields" disabled={busy}>{children}</fieldset></Modal></div>;
+  return <Modal title={title} section={section} wide={wide} legacyLight={false} onClose={() => { if (!busy) onClose(); }}><div className="wh-modal-message"><WarehouseError>{error}</WarehouseError></div><fieldset className="wh-dialog-fields" disabled={busy}>{children}</fieldset></Modal>;
 }
 function Actions({ onClose, busy, invalid, label = "Сохранить", danger = false }) {
   return <div className="wh-form-actions"><button type="button" className="wh-button" disabled={busy} onClick={onClose}>Назад</button><button type="submit" className={danger ? "wh-button wh-danger" : "wh-primary"} disabled={busy || invalid}>{busy ? <><Loader2 size={16} className="animate-spin" />Сохраняем…</> : label}</button></div>;
@@ -65,7 +62,7 @@ export function WarehousePurchaseDialog({ item, items, workspaceName, busy, erro
           <div className="wh-purchase-layout">
             <div>
               <label className="wh-field">Название сырья<input value={form.name} onChange={(event) => change("name", event.target.value)} placeholder="Например, молоко 3,2%" disabled={!!item} autoFocus={!item} required /></label>
-              {!item && (suggesting || suggestions.length > 0) && <div className="wh-name-suggestions"><span><Sparkles size={13} />{suggesting ? "Подбираем название…" : "Возможно, вы имели в виду"}</span>{suggestions.filter((entry) => entry.name?.trim().toLowerCase() !== form.name.trim().toLowerCase()).slice(0, 3).map((entry) => <button key={entry.warehouseId || entry.name} type="button" onClick={() => change("name", entry.name)}>{entry.name}{entry.warehouseId ? " · есть на складе" : ""}</button>)}</div>}
+              {!item && (suggesting || suggestions.length > 0) && <div className="wh-name-suggestions"><span><Search size={13} />{suggesting ? "Ищем совпадения…" : "Похожие названия"}</span>{suggestions.filter((entry) => entry.name?.trim().toLowerCase() !== form.name.trim().toLowerCase()).slice(0, 3).map((entry) => <button key={entry.warehouseId || entry.name} type="button" onClick={() => change("name", entry.name)}>{entry.name}{entry.warehouseId ? " · есть на складе" : ""}</button>)}</div>}
               <div className="wh-field-grid">
                 <label className="wh-field">Сколько купили<input value={form.quantity} onChange={(event) => change("quantity", event.target.value)} inputMode="decimal" placeholder="0" autoFocus={!!item} required /></label>
                 <label className="wh-field">Единица закупки<select value={form.purchaseUnit} onChange={(event) => { const purchaseUnit = event.target.value; setForm((old) => ({ ...old, purchaseUnit, unit: item?.unit || (purchaseUnit === "kg" ? "g" : purchaseUnit === "l" ? "ml" : ["g", "ml", "pcs"].includes(purchaseUnit) ? purchaseUnit : old.unit) })); }}>{availableUnits.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
@@ -75,7 +72,7 @@ export function WarehousePurchaseDialog({ item, items, workspaceName, busy, erro
               {computed.price === 0 && <label className="wh-checkbox"><input type="checkbox" checked={allowZero} onChange={(event) => setAllowZero(event.target.checked)} /><span>Закупка без стоимости. Себестоимость этой партии будет 0 ₽.</span></label>}
             </div>
             <aside className="wh-purchase-preview">
-              <p className="wh-eyebrow">Перед сохранением</p><span>На склад поступит</span><strong>{Number.isFinite(computed.quantity) && computed.quantity > 0 ? qty(computed.quantity) : "—"}<small>{unitLabel(computed.unit)}</small></strong>
+              <span>На склад поступит</span><strong>{Number.isFinite(computed.quantity) && computed.quantity > 0 ? qty(computed.quantity) : "—"}<small>{unitLabel(computed.unit)}</small></strong>
               <p>{computed.packaged ? `${form.quantity || 0} × ${form.unitsPerPackage} × ${form.basePerUnit} ${unitLabel(computed.unit)}` : computed.multiplier === 1000 ? `${form.quantity || 0} ${unitLabel(form.purchaseUnit)} × 1000` : "Количество в единицах хранения"}</p>
               <div><span>Себестоимость 1 {unitLabel(computed.unit)}</span><b>{Number.isFinite(computed.unitCost) && computed.quantity > 0 ? warehouseUnitPrice(computed.unitCost) : "—"} ₽</b></div>
               {item && <div><span>Остаток после закупки</span><b>{Number.isFinite(computed.quantity) && computed.quantity > 0 ? qty(item.quantity + computed.quantity) : qty(item.quantity)} {unitLabel(item.unit)}</b></div>}
@@ -193,5 +190,5 @@ export function WarehouseDeleted({ refreshKey }) {
   const state = useWarehouseList("/warehouse/deleted-items", refreshKey);
   const [search, setSearch] = useState("");
   const rows = state.rows.filter((item) => [item.name, item.deleteReason, item.deleteNote].some((value) => String(value || "").toLowerCase().includes(search.trim().toLowerCase())));
-  return <section className="wh-panel wh-deleted bg-white/[0.02]" aria-label="История удалений"><div className="wh-section-heading"><div><h2>История удалений</h2><p>Последние 300 записей с остатком и причиной удаления.</p></div><input className="wh-search-input" aria-label="Найти удалённое сырьё" placeholder="Найти в истории…" value={search} onChange={(event) => setSearch(event.target.value)} /></div><WarehouseError>{state.error}</WarehouseError>{state.loading ? <div className="wh-empty" role="status"><Loader2 size={25} className="animate-spin" /><p>Загружаем историю…</p></div> : state.error ? <button className="wh-button" onClick={state.reload}>Попробовать снова</button> : rows.length ? <div className="wh-deleted-list">{rows.map((item) => <article key={item.id}><div><h3>{item.name}</h3><p>{warehouseDate(item.deletedAt, true)}</p></div><strong>{qty(item.quantity)} {unitLabel(item.unit)}<small>{formatMoney(item.totalValue ?? num(item.quantity) * num(item.unitCost))} ₽ по учёту</small></strong><div><span>{item.deleteReason || "Причина не указана"}</span><p>{item.deleteNote || item.note || "Без комментария"}</p></div></article>)}</div> : <div className="wh-empty"><Check size={28} /><h3>{search ? "Записи не найдены" : "Удалённых позиций пока нет"}</h3><p>{search ? "Попробуйте другое название или причину." : "При удалении сырья его данные сохранятся здесь."}</p></div>}</section>;
+  return <section className="wh-panel wh-deleted" aria-label="История удалений"><div className="wh-section-heading"><div><h2>История удалений</h2><p>Последние 300 записей с остатком и причиной удаления.</p></div><input className="wh-search-input" aria-label="Найти удалённое сырьё" placeholder="Найти в истории…" value={search} onChange={(event) => setSearch(event.target.value)} /></div><WarehouseError>{state.error}</WarehouseError>{state.loading ? <div className="wh-empty" role="status"><Loader2 size={25} className="animate-spin" /><p>Загружаем историю…</p></div> : state.error ? <button className="wh-button" onClick={state.reload}>Попробовать снова</button> : rows.length ? <div className="wh-deleted-list">{rows.map((item) => <article key={item.id}><div><h3>{item.name}</h3><p>{warehouseDate(item.deletedAt, true)}</p></div><strong>{qty(item.quantity)} {unitLabel(item.unit)}<small>{formatMoney(item.totalValue ?? num(item.quantity) * num(item.unitCost))} ₽ по учёту</small></strong><div><span>{item.deleteReason || "Причина не указана"}</span><p>{item.deleteNote || item.note || "Без комментария"}</p></div></article>)}</div> : <div className="wh-empty"><Check size={28} /><h3>{search ? "Записи не найдены" : "Удалённых позиций пока нет"}</h3><p>{search ? "Попробуйте другое название или причину." : "При удалении сырья его данные сохранятся здесь."}</p></div>}</section>;
 }

@@ -1,6 +1,7 @@
 // Cash-register transactions in the preview exist only in this module's memory.
 const receipts = [];
 const clientRefs = new Map();
+const pendingAdditions = new Set();
 const previewNow = Date.now();
 const pendingSeed = [
   { id: 401, employeeName: 'Анна', minutes: 72, subtotal: 790, discountPercent: 10, discountAmount: 79, total: 711, items: [{ name: 'Капучино', price: 250, qty: 2, total: 500 }, { name: 'Круассан с миндалём', price: 290, qty: 1, total: 290 }] },
@@ -9,13 +10,14 @@ const pendingSeed = [
   { id: 404, employeeName: 'Мария', minutes: 6, total: 510, items: [{ name: 'Флэт уайт', price: 260, qty: 1, total: 260 }, { name: 'Капучино', price: 250, qty: 1, total: 250 }] },
   { id: 405, employeeName: 'Михаил', minutes: 2, subtotal: 70, discountPercent: 100, discountAmount: 70, total: 0, items: [{ name: 'Дополнительный шот эспрессо', price: 70, qty: 1, total: 70 }] },
   { id: 406, employeeName: 'Мария', minutes: 1560, total: 450, items: [{ name: 'Круассан с лососем и сливочным сыром', price: 450, qty: 1, total: 450 }] },
-].map(({ minutes, ...sale }) => ({ ...sale, createdAt: new Date(previewNow - minutes * 60000).toISOString() }));
+].map(({ minutes, ...sale }) => ({ ...sale, revision: 0, createdAt: new Date(previewNow - minutes * 60000).toISOString() }));
 const pending = structuredClone(pendingSeed);
 let pendingScenario = 'normal';
 
 export function setPendingPreviewScenario(scenario) {
   pendingScenario = scenario;
   pending.splice(0, pending.length, ...structuredClone(pendingSeed));
+  pendingAdditions.clear();
 }
 let receiptId = 1000;
 
@@ -36,15 +38,32 @@ export function posPreviewResponse(url, options = {}) {
     if (path === '/pending-sales') return json(pendingScenario === 'empty' ? [] : pending);
     if (path === '/sales' && receipts.length) return json(receipts);
   }
-  const pendingMatch = path.match(/^\/pending-sales\/(\d+)(\/confirm)?$/);
+  const pendingMatch = path.match(/^\/pending-sales\/(\d+)(?:\/(confirm|items))?$/);
   if (pendingMatch && (method === 'POST' || method === 'DELETE')) {
     const index = pending.findIndex(sale => sale.id === Number(pendingMatch[1]));
-    if (index < 0) return json({ error: 'Этот чек уже обработан' }, 404);
-    if (method === 'POST') {
+    if (index < 0) return json({ error: 'Этот чек уже обработан' }, 409);
+    const sale = pending[index];
+    const action = pendingMatch[2];
+    if (method === 'POST' && action === 'items') {
+      const { clientRef, items } = JSON.parse(options.body || '{}');
+      const reference = `${sale.id}:${clientRef}`;
+      if (pendingAdditions.has(reference)) return json(sale);
+      const allItems = [...sale.items, ...items.map(item => ({ ...item, total: item.price * item.qty }))];
+      const subtotal = allItems.reduce((sum, item) => sum + item.total, 0);
+      const discountAmount = subtotal * (Number(sale.discountPercent) || 0) / 100;
+      const updated = { ...sale, items: allItems, subtotal, discountAmount, total: subtotal - discountAmount, revision: sale.revision + 1 };
+      pending[index] = updated;
+      pendingAdditions.add(reference);
+      return json(updated);
+    }
+    if (method === 'POST' && action === 'confirm') {
       if (pendingScenario === 'payment-error') return json({ error: 'Демонстрационный сбой оплаты. Чек остаётся в ожидании.' }, 503);
       const payment = JSON.parse(options.body || '{}');
-      const sale = pending[index];
-      receipts.unshift({ ...sale, ...payment, changeAmount: payment.paymentType === 'cash' ? payment.cashGiven - sale.total : 0 });
+      if ((payment.revision ?? 0) !== sale.revision) return json({ error: 'Заказ изменился. Проверьте новый состав и сумму.' }, 409);
+      const receipt = { ...sale, ...payment, changeAmount: payment.paymentType === 'cash' ? payment.cashGiven - sale.total : 0 };
+      receipts.unshift(receipt);
+      pending.splice(index, 1);
+      return json(receipt);
     }
     pending.splice(index, 1);
     return json({ ok: true });
@@ -54,7 +73,8 @@ export function posPreviewResponse(url, options = {}) {
     if (path === '/sales' && clientRefs.has(body.clientRef)) return json(clientRefs.get(body.clientRef));
     const subtotal = (body.items || []).reduce((sum, item) => sum + item.price * item.qty, 0);
     const total = subtotal * (1 - Number(body.discountPercent || 0) / 100);
-    const receipt = { ...body, id: ++receiptId, subtotal, total, changeAmount: body.paymentType === 'cash' ? body.cashGiven - total : 0, createdAt: new Date().toISOString() };
+    const items = (body.items || []).map(item => ({ ...item, total: item.price * item.qty }));
+    const receipt = { ...body, items, id: ++receiptId, subtotal, discountAmount: subtotal - total, total, revision: 0, changeAmount: body.paymentType === 'cash' ? body.cashGiven - total : 0, createdAt: new Date().toISOString() };
     if (path === '/pending-sales') pending.unshift(receipt);
     else {
       receipts.unshift(receipt);

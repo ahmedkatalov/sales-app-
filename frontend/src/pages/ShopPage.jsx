@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Minus, Plus, RefreshCw, Search, ShoppingCart, X } from "lucide-react";
+import { Minus, Plus, RefreshCw, Search, ReceiptText, Trash2, X } from "lucide-react";
 import { apiGet, apiPost } from "../api";
 import { formatMoney } from "../utils/format";
+import ThemeToggle from "../components/ThemeToggle";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import useDialogFocus from "../utils/useDialogFocus";
+import "./ShopPage.css";
 
 export default function ShopPage() {
   const [products, setProducts] = useState([]);
@@ -20,6 +24,17 @@ export default function ShopPage() {
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const saleClientRef = useRef(""); // идемпотентность продажи: стабильный ключ попытки, сбрасывается после успеха
+  const pageRef = useRef(null);
+  const mobile = useMediaQuery("(max-width: 1000px)");
+  useDialogFocus(pageRef, mobile && cartOpen, ".shop-cart-sheet .shop-cart");
+  useEffect(() => {
+    if (!mobile || !cartOpen) return;
+    const closeOnEscape = event => {
+      if (event.key === "Escape") setCartOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [mobile, cartOpen]);
 
   // Safe array guards
   const safe_employees = Array.isArray(employees) ? employees : [];
@@ -198,22 +213,18 @@ export default function ShopPage() {
   };
 
 
-  const CartPanel = ({ mobile = false }) => (
+  const renderCart = (mobile = false) => (
     <aside
-      className={`flex h-full flex-col overflow-hidden border border-white/[0.08] bg-slate-950/90 ${
-        mobile ? "rounded-t-3xl" : "rounded-2xl"
-      }`}
+      className="shop-cart"
+      role={mobile ? "dialog" : undefined}
+      aria-modal={mobile || undefined}
+      aria-label="Корзина"
     >
-      {mobile && (
-        <div className="flex justify-center pb-1 pt-3">
-          <div className="h-1 w-10 rounded-full bg-white/20" />
-        </div>
-      )}
-      <div className="border-b border-white/[0.08] px-5 py-4">
+      <div className="shop-cart-heading">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 className="text-xl font-semibold text-white">Заказ</h2>
-            <p className="mt-0.5 text-xs font-semibold text-slate-400">
+            <h2 className="text-lg font-semibold">Заказ</h2>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
               {currentEmployee ? currentEmployee.name : "Сотрудник не выбран"}
             </p>
           </div>
@@ -224,25 +235,25 @@ export default function ShopPage() {
               onClick={() => setCartOpen(false)}
               aria-label="Закрыть корзину"
               title="Закрыть корзину"
-              className="flex h-10 w-10 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/5 font-semibold text-white"
+              className="shop-icon-button"
             >
-              <X size={18} strokeWidth={2.4} />
+              <X size={18} />
             </button>
           )}
         </div>
       </div>
 
-      <div className="flex-1 space-y-3 overflow-y-auto p-4">
+      <div className="shop-cart-lines">
         {safe_cart.map((item) => (
           <div
             key={item.productId}
-            className="rounded-3xl border border-white/[0.08] bg-white/[0.02] p-4"
+            className="shop-cart-line"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="truncate text-base font-semibold text-white">{item.name}</p>
-                <p className="mt-1 text-xs font-bold text-slate-500">
-                  {formatMoney(item.price)} за шт
+                <p className="text-sm font-semibold">{item.name}</p>
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                  {formatMoney(item.price)} ₽ / шт.
                 </p>
               </div>
 
@@ -251,61 +262,61 @@ export default function ShopPage() {
                 onClick={() => removeFromCart(item.productId)}
                 aria-label="Удалить товар"
                 title="Удалить товар"
-                className="flex items-center justify-center rounded-xl bg-red-500/10 px-3 py-2.5 font-semibold text-red-300"
+                className="shop-remove"
               >
-                <X size={18} strokeWidth={2.4} />
+                <Trash2 size={17} />
               </button>
             </div>
 
-            <div className="mt-4 flex items-center justify-between gap-3">
-              <div className="flex items-center rounded-2xl border border-white/[0.08] bg-black/20 p-1">
+            <div className="mt-2 flex items-center justify-between gap-3">
+              <div className="shop-quantity">
                 <button
                   type="button"
                   onClick={() => decreaseQty(item.productId)}
                   aria-label="Уменьшить количество"
                   title="Уменьшить количество"
-                  className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/5 font-semibold text-white"
+                  className="shop-quantity-button"
                 >
-                  <Minus size={18} strokeWidth={2.4} />
+                  <Minus size={18} />
                 </button>
-                <span className="w-12 text-center font-semibold text-white">{item.qty}</span>
+                <span className="min-w-7 text-center text-sm tabular-nums">{item.qty}</span>
                 <button
                   type="button"
                   onClick={() => increaseQty(item.productId)}
                   aria-label="Увеличить количество"
                   title="Увеличить количество"
-                  className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500 font-semibold text-slate-950"
+                  className="shop-quantity-button"
                 >
-                  <Plus size={18} strokeWidth={2.4} />
+                  <Plus size={18} />
                 </button>
               </div>
 
-              <p className="text-lg font-semibold text-cyan-200">
-                {formatMoney(item.qty * item.price)}
+              <p className="text-sm font-semibold tabular-nums">
+                {formatMoney(item.qty * item.price)} ₽
               </p>
             </div>
           </div>
         ))}
 
         {!safe_cart.length && (
-          <div className="flex h-full min-h-[220px] flex-col items-center justify-center rounded-3xl border border-dashed border-white/[0.08] bg-white/[0.02] p-8 text-center">
-            <div className="mb-4 grid h-16 w-16 place-items-center rounded-3xl bg-cyan-500/10 text-cyan-300">
-              <ShoppingCart size={30} strokeWidth={2} />
+          <div className="shop-empty">
+            <div className="mb-3 text-[var(--text-muted)]">
+              <ReceiptText size={30} />
             </div>
-            <p className="text-lg font-semibold text-white">Корзина пустая</p>
-            <p className="mt-2 text-sm font-semibold leading-6 text-slate-500">
-              Нажмите на товар слева, чтобы добавить его в заказ.
+            <p className="font-semibold">Корзина пустая</p>
+            <p className="mt-1 text-sm text-[var(--text-muted)]">
+              Выберите товар в каталоге.
             </p>
           </div>
         )}
       </div>
 
-      <div className="space-y-3 border-t border-white/[0.08] bg-black/20 p-4">
+      <div className="shop-checkout space-y-2 p-3.5">
         <select
           value={employeeId}
           onChange={(e) => setEmployeeId(e.target.value)}
           aria-label="Сотрудник"
-          className="min-h-[44px] w-full rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none focus:border-cyan-400"
+          className="ui-control min-h-11 w-full"
         >
           <option value="">Выберите сотрудника</option>
           {safe_employees.map((e) => (
@@ -317,8 +328,9 @@ export default function ShopPage() {
 
         <select
           value={paymentType}
+          aria-label="Способ оплаты"
           onChange={(e) => setPaymentType(e.target.value)}
-          className="w-full rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none focus:border-cyan-400"
+          className="ui-control w-full"
         >
           <option value="cash">Наличные</option>
           <option value="transfer">Перевод</option>
@@ -327,8 +339,9 @@ export default function ShopPage() {
         {paymentType === "transfer" && (
           <select
             value={cardId}
+            aria-label="Счёт для перевода"
             onChange={(e) => setCardId(e.target.value)}
-            className="w-full rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none focus:border-cyan-400"
+            className="ui-control w-full"
           >
             <option value="">Карта</option>
             {safe_cards.map((c) => (
@@ -342,18 +355,20 @@ export default function ShopPage() {
         {paymentType === "cash" && (
           <input
             value={cashGiven}
+            aria-label="Сумма от клиента"
             onChange={(e) => setCashGiven(e.target.value)}
             placeholder="Сумма от клиента"
             type="number"
             inputMode="decimal"
-            className="w-full rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white placeholder:text-slate-500 outline-none focus:border-cyan-400"
+            className="ui-control w-full"
           />
         )}
 
         <select
           value={discount}
+          aria-label="Скидка"
           onChange={(e) => setDiscount(Number(e.target.value))}
-          className="w-full rounded-2xl border border-white/[0.08] bg-white/5 px-4 py-3 font-bold text-white outline-none focus:border-cyan-400"
+          className="ui-control w-full"
         >
           <option value={0}>Без скидки</option>
           <option value={5}>Скидка 5%</option>
@@ -361,33 +376,35 @@ export default function ShopPage() {
           <option value={15}>Скидка 15%</option>
         </select>
 
-        <div className="rounded-3xl border border-white/[0.08] bg-white/[0.02] p-4">
-          <div className="flex justify-between text-sm font-bold text-slate-400">
+        <div className="shop-checkout-amounts">
+          <div className="flex justify-between text-sm text-[var(--text-muted)]">
             <span>Сумма</span>
             <span>{formatMoney(subtotal)}</span>
           </div>
 
-          <div className="mt-2 flex justify-between text-sm font-bold text-red-300">
-            <span>Скидка</span>
-            <span>-{formatMoney(discountAmount)}</span>
-          </div>
+          {discountAmount > 0 && (
+            <div className="mt-1 flex justify-between text-sm text-[var(--text-muted)]">
+              <span>Скидка</span>
+              <span>-{formatMoney(discountAmount)}</span>
+            </div>
+          )}
 
-          <div className="mt-4 flex items-end justify-between border-t border-white/[0.08] pt-4">
-            <span className="font-semibold text-white">Итого</span>
-            <span className="text-3xl font-semibold text-cyan-200">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="font-semibold">Итого</span>
+            <span className="text-3xl font-semibold tabular-nums tracking-tight">
               {formatMoney(total)}
             </span>
           </div>
 
           {paymentType === "cash" && hasCash && cashNum >= total && (
-            <div className="mt-3 flex justify-between rounded-2xl bg-emerald-500/10 px-3 py-2 font-semibold text-emerald-300">
+            <div className="shop-change">
               <span>Сдача</span>
               <span>{formatMoney(Math.max(0, changeAmount))}</span>
             </div>
           )}
 
           {paymentType === "cash" && hasCash && cashNum < total && (
-            <div className="mt-3 flex justify-between rounded-2xl bg-red-500/10 px-3 py-2 font-semibold text-red-300">
+            <div className="shop-change is-short">
               <span>Не хватает</span>
               <span>{formatMoney(total - cashNum)}</span>
             </div>
@@ -398,7 +415,7 @@ export default function ShopPage() {
           type="button"
           onClick={confirmSale}
           disabled={submitting || !safe_cart.length}
-          className="w-full rounded-2xl bg-blue-500 px-5 py-4 text-lg font-semibold text-slate-950 shadow-lg shadow-cyan-500/20 transition hover:scale-[1.01] disabled:cursor-not-allowed disabled:opacity-40"
+          className="w-full workspace-primary"
         >
           {submitting ? "Провожу…" : "Провести продажу"}
         </button>
@@ -407,30 +424,21 @@ export default function ShopPage() {
   );
 
   return (
-    <div className="min-h-screen bg-[#0a0e17] text-white">
-
-      <div className="relative flex min-h-screen flex-col gap-4 p-3 pb-nav sm:p-5 xl:grid xl:grid-cols-[1fr_430px]">
-        <main
-          className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.02]"
-          style={{ height: "calc(100dvh - env(safe-area-inset-bottom,0px) - 24px)" }}
-        >
-          <div className="shrink-0 border-b border-white/[0.08] p-4 sm:p-6">
+    <div className="shop-page" ref={pageRef}>
+      <div className="shop-layout">
+        <main className="shop-menu">
+          <div className="shop-menu-header shrink-0 p-3.5 sm:p-5">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-cyan-300">
-                  Быстрая продажа
-                </p>
-                <h1 className="mt-1 text-2xl font-semibold leading-none sm:text-3xl">
-                  Касса
-                </h1>
+                <h1 className="text-xl font-semibold leading-tight tracking-tight sm:text-3xl">Быстрая продажа</h1>
               </div>
 
-              <div className="flex min-w-0 shrink items-center gap-2">
+              <div className="shop-menu-actions">
                 <select
                   value={employeeId}
                   onChange={(e) => setEmployeeId(e.target.value)}
                   aria-label="Сотрудник"
-                  className="min-h-[40px] min-w-0 max-w-[45vw] shrink truncate rounded-2xl border border-white/[0.08] bg-white/5 px-3 py-2.5 text-sm font-bold text-white outline-none focus:border-cyan-400"
+                  className="ui-control min-h-10 min-w-0 max-w-[45vw] truncate text-sm"
                 >
                   <option value="">Сотрудник</option>
                   {safe_employees.map((e) => (
@@ -445,18 +453,20 @@ export default function ShopPage() {
                   onClick={load}
                   aria-label="Обновить"
                   title="Обновить"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/5 text-white transition hover:bg-white/10"
+                  className="shop-icon-button"
                 >
-                  <RefreshCw size={17} strokeWidth={2.4} className={loading ? "animate-spin" : ""} />
+                  <RefreshCw size={17} className={loading ? "animate-spin" : ""} />
                 </button>
+                <ThemeToggle compact />
               </div>
             </div>
 
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Поиск товара..."
-              className="mt-3 w-full rounded-2xl border border-white/[0.08] bg-black/20 px-4 py-2.5 text-sm font-bold text-white placeholder:text-slate-500 outline-none focus:border-cyan-400"
+              placeholder="Найти товар…"
+              aria-label="Поиск товаров"
+              className="ui-control mt-3 w-full text-sm"
             />
 
             <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
@@ -465,11 +475,8 @@ export default function ShopPage() {
                   key={category}
                   type="button"
                   onClick={() => setActiveCategory(category)}
-                  className={`min-h-[36px] shrink-0 rounded-xl px-3.5 py-2 text-sm font-semibold transition ${
-                    activeCategory === category
-                      ? "bg-cyan-400 text-slate-950 shadow-lg shadow-cyan-500/20"
-                      : "border border-white/[0.08] bg-white/5 text-slate-300 hover:bg-white/10"
-                  }`}
+                  aria-pressed={activeCategory === category}
+                  className="shop-category"
                 >
                   {category === "all" ? "Все" : category}
                 </button>
@@ -481,31 +488,22 @@ export default function ShopPage() {
             {Object.entries(grouped).map(([category, items]) => (
               <section key={category} className="mb-6 last:mb-0">
                 <div className="mb-3 flex items-center gap-2">
-                  <h2 className="text-base font-semibold text-white">{category}</h2>
-                  <span className="rounded-lg bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+                  <h2 className="text-base font-semibold">{category}</h2>
+                  <span className="text-xs text-[var(--text-muted)]">
                     {items.length}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+                <div className="shop-products">
                   {items.map((p) => (
                     <button
                       key={p.id}
                       type="button"
                       onClick={() => addToCart(p)}
-                      className="group flex flex-col rounded-3xl border border-white/[0.08] bg-white/5 p-3 text-left shadow-xl shadow-black/10 transition active:scale-95 hover:border-cyan-400/60 hover:bg-cyan-400/10 sm:p-4"
+                      className="shop-product"
                     >
-                      <div className="mb-3 grid h-9 w-9 place-items-center rounded-xl bg-cyan-400/10 text-base text-cyan-200 group-hover:bg-cyan-400 group-hover:text-slate-950">
-                        +
-                      </div>
-
-                      <p className="line-clamp-2 flex-1 text-sm font-semibold leading-tight text-white">
-                        {p.name}
-                      </p>
-
-                      <p className="mt-2 text-base font-semibold text-cyan-200">
-                        {formatMoney(p.price)}
-                      </p>
+                      <strong>{p.name}</strong>
+                      <span>{formatMoney(p.price)} ₽<Plus size={17} /></span>
                     </button>
                   ))}
                 </div>
@@ -513,53 +511,43 @@ export default function ShopPage() {
             ))}
 
             {!filteredProducts.length && (
-              <div className="grid min-h-65 place-items-center rounded-2xl border border-dashed border-white/[0.08] bg-white/3 p-8 text-center">
+              <div className="shop-empty">
                 <div>
-                  <div className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-3xl bg-white/5 text-slate-300">
-                    <Search size={26} strokeWidth={2.2} />
+                  <div className="mb-3 flex justify-center text-[var(--text-muted)]">
+                    <Search size={26} />
                   </div>
-                  <p className="text-lg font-semibold text-white">Товары не найдены</p>
-                  <p className="mt-1 text-xs font-semibold text-slate-500">
+                  <p className="font-semibold">Товары не найдены</p>
+                  <p className="mt-1 text-sm text-[var(--text-muted)]">
                     Попробуйте изменить поиск или категорию
                   </p>
                 </div>
               </div>
             )}
 
-            {/* Резерв под плавающую панель корзины, чтобы она не перекрывала последний товар */}
-            <div className="h-20 xl:hidden" aria-hidden="true" />
+
           </div>
         </main>
 
-        <div className="hidden xl:block">
-          <CartPanel />
-        </div>
+        <div className="shop-desktop-cart">{renderCart()}</div>
       </div>
 
-      <button
-        type="button"
-        onClick={() => setCartOpen(true)}
-        className="fixed left-4 right-4 z-40 flex items-center justify-between rounded-3xl bg-blue-500 px-5 py-3.5 font-semibold text-slate-950 shadow-lg shadow-cyan-500/30 xl:hidden"
-        style={{ bottom: "calc(env(safe-area-inset-bottom,0px) + 16px)" }}
-      >
-        <span className="flex items-center gap-2 text-sm"><ShoppingCart size={16} strokeWidth={2.4} /> Корзина · {safe_cart.reduce((s, i) => s + i.qty, 0)} шт</span>
-        <span className="text-base">{formatMoney(total)}</span>
-      </button>
+      {mobile && (
+        <button type="button" onClick={() => setCartOpen(true)} className="shop-mobile-cart workspace-primary">
+          <span className="flex items-center gap-2 text-sm"><ReceiptText size={16} /> Корзина · {safe_cart.reduce((s, i) => s + i.qty, 0)} шт</span>
+          <span className="text-base">{formatMoney(total)} ₽</span>
+        </button>
+      )}
 
-      {cartOpen && (
+      {mobile && cartOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm xl:hidden"
+          className="shop-cart-overlay"
           onClick={() => setCartOpen(false)}
         >
           <div
-            className="absolute inset-x-2 overflow-hidden rounded-t-3xl"
-            style={{
-              bottom: "calc(env(safe-area-inset-bottom,0px))",
-              height: "86dvh",
-            }}
+            className="shop-cart-sheet"
             onClick={(e) => e.stopPropagation()}
           >
-            <CartPanel mobile />
+            {renderCart(true)}
           </div>
         </div>
       )}

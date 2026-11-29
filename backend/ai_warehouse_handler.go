@@ -21,58 +21,36 @@ import (
 	"unicode"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/net/proxy"
 )
 
-// AI ходит НАПРЯМУЮ, минуя системный прокси: на сервере переменные
-// HTTP(S)_PROXY/ALL_PROXY заданы криво (socks5/1080 → connection refused),
-// из-за чего ВСЕ запросы к OpenRouter/OpenAI падали с
-// "proxyconnect tcp ... connection refused". Proxy:nil = прямое соединение.
-// Транспорт для ИИ. По умолчанию — НАПРЯМУЮ, минуя системный (часто сломанный)
-// прокси. Но если задан AI_PROXY_URL — весь трафик к OpenRouter/OpenAI идёт через
-// него. Это нужно там, где провайдеры ИИ заблокированы и до них можно достучаться
-// только через рабочий прокси/VPN (почта при этом остаётся напрямую и не ломается).
-// Поддержка: http://, https://, socks5:// (можно с логином:пароль@хост:порт).
+// The server proxy is used by the default connection mode only.
+var aiNoProxyTransport = newAIDirectTransport()
 var aiDirectTransport = buildAITransport()
 
-func buildAITransport() *http.Transport {
-	t := &http.Transport{
-		Proxy:                 nil,
+func newAIDirectTransport() *http.Transport {
+	return &http.Transport{
 		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ForceAttemptHTTP2:     true,
 		ResponseHeaderTimeout: 60 * time.Second,
 	}
+}
+
+func buildAITransport() *http.Transport {
+	t := newAIDirectTransport()
 	raw := strings.TrimSpace(os.Getenv("AI_PROXY_URL"))
 	if raw == "" {
-		return t // напрямую
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		log.Printf("AI_PROXY_URL некорректен (%q): %v — идём напрямую", raw, err)
 		return t
 	}
-	switch u.Scheme {
-	case "http", "https":
-		t.Proxy = http.ProxyURL(u)
-		log.Printf("AI: трафик через HTTP-прокси %s", u.Host)
-	case "socks5", "socks5h":
-		d, err := proxy.FromURL(u, proxy.Direct)
-		if err != nil {
-			log.Printf("AI_PROXY_URL socks5 ошибка: %v — идём напрямую", err)
+	u, err := url.Parse(raw)
+	if err == nil && u.Hostname() != "" {
+		switch u.Scheme {
+		case "http", "https", "socks5", "socks5h":
+			t.Proxy = http.ProxyURL(u)
 			return t
 		}
-		if cd, ok := d.(proxy.ContextDialer); ok {
-			t.DialContext = cd.DialContext
-		} else {
-			t.DialContext = func(_ context.Context, network, addr string) (net.Conn, error) {
-				return d.Dial(network, addr)
-			}
-		}
-		log.Printf("AI: трафик через SOCKS5-прокси %s", u.Host)
-	default:
-		log.Printf("AI_PROXY_URL: неизвестная схема %q — идём напрямую", u.Scheme)
 	}
+	log.Print("AI_PROXY_URL некорректен — используется прямое соединение")
 	return t
 }
 
@@ -92,9 +70,7 @@ func aiNetworkBlockMessage(status int, body []byte) string {
 	if !blocked {
 		return ""
 	}
-	return "ИИ пока не подключён к этому серверу: сеть режет доступ к OpenRouter/OpenAI. " +
-		"Нужен рабочий прокси/VPN (переменная AI_PROXY_URL) или достижимый релей (OPENROUTER_BASE_URL). " +
-		"Как настроить — deploy/AI-SETUP.md. На работу кассы, склада и остального это не влияет."
+	return "Сеть ограничила доступ к провайдеру. Проверьте VPN и провайдера в разделе «Настройки → ИИ и модели»."
 }
 
 type aiWarehouseItemRef struct {
@@ -163,7 +139,11 @@ func parseWarehousePurchaseAI(c *gin.Context) {
 		return
 	}
 
-	result, err := callOpenAIWarehouseParser(req)
+	aiCfg, ok := loadAIConfig(c, false)
+	if !ok {
+		return
+	}
+	result, err := callOpenAIWarehouseParser(c.Request.Context(), aiCfg, req)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -173,8 +153,7 @@ func parseWarehousePurchaseAI(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-func callOpenAIWarehouseParser(req aiWarehouseParseRequest) (aiWarehouseParseResult, error) {
-	aiCfg := currentAIConfig()
+func callOpenAIWarehouseParser(requestCtx context.Context, aiCfg aiConfig, req aiWarehouseParseRequest) (aiWarehouseParseResult, error) {
 	apiKey := aiCfg.APIKey
 	if apiKey == "" {
 		return aiWarehouseParseResult{}, errors.New("Подключение ИИ не настроено. Укажите ключ провайдера в настройках.")
@@ -271,7 +250,7 @@ func callOpenAIWarehouseParser(req aiWarehouseParseRequest) (aiWarehouseParseRes
 	}
 	bodyBytes, _ := json.Marshal(body)
 
-	httpReq, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+	httpReq, err := http.NewRequestWithContext(requestCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return aiWarehouseParseResult{}, err
 	}
@@ -282,24 +261,15 @@ func callOpenAIWarehouseParser(req aiWarehouseParseRequest) (aiWarehouseParseRes
 		httpReq.Header.Set("X-Title", "Sales App Warehouse AI")
 	}
 
-	client := directHTTPClient(45 * time.Second)
-	resp, err := client.Do(httpReq)
+	resp, err := doAIRequest(httpReq, aiCfg, 45*time.Second)
 	if err != nil {
-		return aiWarehouseParseResult{}, fmt.Errorf("нейронка не ответила: %w", err)
+		return aiWarehouseParseResult{}, err
 	}
 	defer resp.Body.Close()
 
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if msg := aiNetworkBlockMessage(resp.StatusCode, data); msg != "" {
-			return aiWarehouseParseResult{}, errors.New(msg)
-		}
-		var apiResp openAIResponse
-		_ = json.Unmarshal(data, &apiResp)
-		if apiResp.Error != nil && apiResp.Error.Message != "" {
-			return aiWarehouseParseResult{}, fmt.Errorf("Ошибка провайдера ИИ: %s", apiResp.Error.Message)
-		}
-		return aiWarehouseParseResult{}, fmt.Errorf("Провайдер ИИ вернул статус %d", resp.StatusCode)
+		return aiWarehouseParseResult{}, errors.New(aiProviderErrorText(aiCfg, resp.StatusCode, data))
 	}
 
 	var apiResp openAIResponse
@@ -817,7 +787,11 @@ func parseExpenseAI(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Напиши расход обычным языком"})
 		return
 	}
-	result, err := callOpenAIExpenseParser(req.Text)
+	aiCfg, ok := loadAIConfig(c, false)
+	if !ok {
+		return
+	}
+	result, err := callOpenAIExpenseParser(c.Request.Context(), aiCfg, req.Text)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -882,8 +856,7 @@ func normalizeAIExpenseResult(result aiExpenseParseResult, text string) aiExpens
 	return result
 }
 
-func callOpenAIExpenseParser(text string) (aiExpenseParseResult, error) {
-	aiCfg := currentAIConfig()
+func callOpenAIExpenseParser(requestCtx context.Context, aiCfg aiConfig, text string) (aiExpenseParseResult, error) {
 	apiKey := aiCfg.APIKey
 	if apiKey == "" {
 		return aiExpenseParseResult{}, errors.New("Подключение ИИ не настроено. Укажите ключ провайдера в настройках.")
@@ -904,10 +877,10 @@ func callOpenAIExpenseParser(text string) (aiExpenseParseResult, error) {
 - Не выдумывай сумму.
 
 Текст: %s`, text)
-	return callAIJSON[aiExpenseParseResult](prompt, aiCfg, "Sales App Expense AI")
+	return callAIJSON[aiExpenseParseResult](requestCtx, prompt, aiCfg, "Sales App Expense AI")
 }
 
-func callAIJSON[T any](prompt string, aiCfg aiConfig, title string) (T, error) {
+func callAIJSON[T any](requestCtx context.Context, prompt string, aiCfg aiConfig, title string) (T, error) {
 	model, apiKey := aiCfg.Model, aiCfg.APIKey
 	var zero T
 	baseURL := aiCfg.BaseURL
@@ -928,7 +901,7 @@ func callAIJSON[T any](prompt string, aiCfg aiConfig, title string) (T, error) {
 		body = map[string]any{"model": model, "input": prompt, "temperature": 0.1, "max_output_tokens": 1024}
 	}
 	bodyBytes, _ := json.Marshal(body)
-	httpReq, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+	httpReq, err := http.NewRequestWithContext(requestCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return zero, err
 	}
@@ -938,22 +911,14 @@ func callAIJSON[T any](prompt string, aiCfg aiConfig, title string) (T, error) {
 		httpReq.Header.Set("HTTP-Referer", "http://localhost:5173")
 		httpReq.Header.Set("X-Title", title)
 	}
-	resp, err := (directHTTPClient(45 * time.Second)).Do(httpReq)
+	resp, err := doAIRequest(httpReq, aiCfg, 45*time.Second)
 	if err != nil {
-		return zero, fmt.Errorf("нейронка не ответила: %w", err)
+		return zero, err
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if msg := aiNetworkBlockMessage(resp.StatusCode, data); msg != "" {
-			return zero, errors.New(msg)
-		}
-		var apiResp openAIResponse
-		_ = json.Unmarshal(data, &apiResp)
-		if apiResp.Error != nil && apiResp.Error.Message != "" {
-			return zero, fmt.Errorf("Ошибка провайдера ИИ: %s", apiResp.Error.Message)
-		}
-		return zero, fmt.Errorf("Провайдер ИИ вернул статус %d", resp.StatusCode)
+		return zero, errors.New(aiProviderErrorText(aiCfg, resp.StatusCode, data))
 	}
 	var apiResp openAIResponse
 	if err := json.Unmarshal(data, &apiResp); err != nil {
@@ -973,7 +938,7 @@ func callAIJSON[T any](prompt string, aiCfg aiConfig, title string) (T, error) {
 	out = extractJSONObject(out)
 	var result T
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
-		return zero, fmt.Errorf("нейронка ответила не JSON: %s", out)
+		return zero, errors.New("Модель вернула ответ в неожиданном формате.")
 	}
 	return result, nil
 }
@@ -991,7 +956,11 @@ func askWarehouseAI(c *gin.Context) {
 	}
 	accID := accountID(c)
 	ctx := buildSmartContext(accID, req.Text)
-	answer, err := callSmartAssistant(req.Text, ctx, req.History, req.Memory)
+	aiCfg, ok := loadAIConfig(c, false)
+	if !ok {
+		return
+	}
+	answer, err := callSmartAssistant(c.Request.Context(), aiCfg, req.Text, ctx, req.History, req.Memory)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -1323,8 +1292,7 @@ func queryCards(accID int) []map[string]any {
 	return out
 }
 
-func callSmartAssistant(question string, ctx map[string]any, history []aiWarehouseAskMessage, memory map[string]any) (string, error) {
-	aiCfg := currentAIConfig()
+func callSmartAssistant(requestCtx context.Context, aiCfg aiConfig, question string, ctx map[string]any, history []aiWarehouseAskMessage, memory map[string]any) (string, error) {
 	apiKey := aiCfg.APIKey
 	if apiKey == "" {
 		return "", errors.New("Подключение ИИ не настроено. Укажите ключ провайдера в настройках.")
@@ -1399,7 +1367,7 @@ func callSmartAssistant(question string, ctx map[string]any, history []aiWarehou
 	}
 	bodyBytes, _ := json.Marshal(body)
 
-	httpReq, err := http.NewRequest(http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(bodyBytes))
+	httpReq, err := http.NewRequestWithContext(requestCtx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(bodyBytes))
 	if err != nil {
 		return "", err
 	}
@@ -1408,27 +1376,15 @@ func callSmartAssistant(question string, ctx map[string]any, history []aiWarehou
 	httpReq.Header.Set("HTTP-Referer", "https://sales-app.local")
 	httpReq.Header.Set("X-Title", "Sales App AI Assistant")
 
-	resp, err := (directHTTPClient(60 * time.Second)).Do(httpReq)
+	resp, err := doAIRequest(httpReq, aiCfg, 60*time.Second)
 	if err != nil {
-		return "", fmt.Errorf("AI не ответил: %w", err)
+		return "", err
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
 
-	if resp.StatusCode >= 300 {
-		if msg := aiNetworkBlockMessage(resp.StatusCode, data); msg != "" {
-			return "", errors.New(msg)
-		}
-		lim := 300
-		if len(data) < lim {
-			lim = len(data)
-		}
-		var apiResp openAIResponse
-		_ = json.Unmarshal(data, &apiResp)
-		if apiResp.Error != nil && apiResp.Error.Message != "" {
-			return "", fmt.Errorf("AI error: %s", apiResp.Error.Message)
-		}
-		return "", fmt.Errorf("AI вернул статус %d: %s", resp.StatusCode, string(data[:lim]))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", errors.New(aiProviderErrorText(aiCfg, resp.StatusCode, data))
 	}
 
 	var apiResp openAIResponse
@@ -1459,7 +1415,7 @@ func buildWarehouseAIContext(accID int) (aiWarehouseContext, error) {
 
 // callOpenAIWarehouseAssistant — оставлена для совместимости
 func callOpenAIWarehouseAssistant(question string, ctx aiWarehouseContext, history []aiWarehouseAskMessage) (string, error) {
-	return callSmartAssistant(question, buildSmartContext(0, question), history, nil)
+	return callSmartAssistant(context.Background(), currentAIConfig(), question, buildSmartContext(0, question), history, nil)
 }
 
 type aiMenuRecipeIngredient struct {
@@ -1497,7 +1453,11 @@ func parseMenuProductAI(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Напиши какой товар меню добавить"})
 		return
 	}
-	result, err := callOpenAIMenuParser(req)
+	aiCfg, ok := loadAIConfig(c, false)
+	if !ok {
+		return
+	}
+	result, err := callOpenAIMenuParser(c.Request.Context(), aiCfg, req)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -1506,8 +1466,7 @@ func parseMenuProductAI(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-func callOpenAIMenuParser(req aiMenuParseRequest) (aiMenuParseResult, error) {
-	aiCfg := currentAIConfig()
+func callOpenAIMenuParser(requestCtx context.Context, aiCfg aiConfig, req aiMenuParseRequest) (aiMenuParseResult, error) {
 	apiKey := aiCfg.APIKey
 	if apiKey == "" {
 		return aiMenuParseResult{}, errors.New("Подключение ИИ не настроено. Укажите ключ провайдера в настройках.")
@@ -1543,7 +1502,7 @@ func callOpenAIMenuParser(req aiMenuParseRequest) (aiMenuParseResult, error) {
 
 Текст пользователя:
 %s`, string(itemsJSON), string(menuJSON), req.Text)
-	return callAIJSON[aiMenuParseResult](prompt, aiCfg, "Sales App Menu AI")
+	return callAIJSON[aiMenuParseResult](requestCtx, prompt, aiCfg, "Sales App Menu AI")
 }
 
 func cleanAIMenuName(name string, original string) string {
@@ -1682,7 +1641,10 @@ func detectIntent(c *gin.Context) {
 		return
 	}
 
-	aiCfg := currentAIConfig()
+	aiCfg, ok := loadAIConfig(c, false)
+	if !ok {
+		return
+	}
 	apiKey := aiCfg.APIKey
 	if apiKey == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Подключение ИИ не настроено. Укажите ключ провайдера в настройках."})
@@ -1753,7 +1715,7 @@ INTENT варианты:
 	}
 	bodyBytes, _ := json.Marshal(body)
 
-	httpReq, err := http.NewRequest(http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(bodyBytes))
+	httpReq, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(bodyBytes))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -1763,24 +1725,16 @@ INTENT варианты:
 	httpReq.Header.Set("HTTP-Referer", "https://sales-app.local")
 	httpReq.Header.Set("X-Title", "Sales App Intent Router")
 
-	resp, err := (directHTTPClient(20 * time.Second)).Do(httpReq)
+	resp, err := doAIRequest(httpReq, aiCfg, 30*time.Second)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "AI не ответил: " + err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
 
-	if resp.StatusCode >= 300 {
-		if msg := aiNetworkBlockMessage(resp.StatusCode, data); msg != "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": msg})
-			return
-		}
-		lim := 300
-		if len(data) < lim {
-			lim = len(data)
-		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("AI %d: %s", resp.StatusCode, string(data[:lim]))})
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": aiProviderErrorText(aiCfg, resp.StatusCode, data)})
 		return
 	}
 
@@ -1931,21 +1885,22 @@ func suggestIngredient(c *gin.Context) {
 Верни ТОЛЬКО валидный JSON без markdown:
 {"suggestions":[{"name":"Мороженое Maxibon","warehouseId":12,"hint":"есть на складе"},{"name":"Мороженое пломбир","warehouseId":null,"hint":"альтернатива"}]}`, text, warehouseList)
 
-	aiCfg := currentAIConfig()
+	aiCfg, ok := loadAIConfig(c, false)
+	if !ok {
+		return
+	}
 	apiKey := aiCfg.APIKey
 	if apiKey == "" {
 		// Без ключа — хотя бы локальные складские совпадения.
 		c.JSON(http.StatusOK, gin.H{"suggestions": local})
 		return
 	}
-	model := aiCfg.Model
-
 	type respShape struct {
 		Suggestions []ingredientSug `json:"suggestions"`
 	}
-	result, err := callAIJSON[respShape](prompt, aiCfg, "Ingredient Suggest")
+	result, err := callAIJSON[respShape](c.Request.Context(), prompt, aiCfg, "Ingredient Suggest")
 	if err != nil {
-		fmt.Printf("[ingredient/suggest] callAIJSON err (model=%s): %v\n", model, err)
+		log.Print("AI: подсказки ингредиентов недоступны, используются совпадения со склада")
 		// Грейсфул: при таймауте/ошибке ИИ отдаём локальные складские совпадения,
 		// а не пустоту — поле остаётся полезным.
 		c.JSON(http.StatusOK, gin.H{"suggestions": local})
@@ -2001,8 +1956,15 @@ func suggestMenuProduct(c *gin.Context) {
 - Если ингредиент есть на складе — укажи его warehouseId из списка выше
 - Количество в граммах (г) или миллилитрах (мл)`, req.Name, warehouseList)
 
-	aiCfg := currentAIConfig()
+	aiCfg, ok := loadAIConfig(c, false)
+	if !ok {
+		return
+	}
 	apiKey := aiCfg.APIKey
+	if apiKey == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Подключение ИИ не настроено. Укажите ключ провайдера в настройках."})
+		return
+	}
 	model := aiCfg.Model
 	baseURL := aiCfg.BaseURL
 
@@ -2022,7 +1984,7 @@ func suggestMenuProduct(c *gin.Context) {
 		Messages:  []Message{{Role: "user", Content: prompt}},
 	})
 
-	httpReq, err := http.NewRequest("POST", baseURL+"/chat/completions", bytes.NewBuffer(body))
+	httpReq, err := http.NewRequestWithContext(c.Request.Context(), "POST", baseURL+"/chat/completions", bytes.NewBuffer(body))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -2030,13 +1992,18 @@ func suggestMenuProduct(c *gin.Context) {
 	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	client := directHTTPClient(30 * time.Second)
-	resp, err := client.Do(httpReq)
+	resp, err := doAIRequest(httpReq, aiCfg, 30*time.Second)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		c.JSON(http.StatusBadGateway, gin.H{"error": aiProviderErrorText(aiCfg, resp.StatusCode, body)})
+		return
+	}
 
 	var result map[string]interface{}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {

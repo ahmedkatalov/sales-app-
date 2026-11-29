@@ -1,0 +1,62 @@
+.shop-page { display: flex; flex-direction: column; height: 100dvh; padding: var(--workspace-gutter); gap: .65rem; }
+.shop-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(20rem, 25rem); gap: var(--workspace-gap); flex: 1; min-height: 0; }
+.shop-menu, .shop-cart {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius-lg);
+  background: var(--surface-opaque);
+  color: var(--text);
+}
+.shop-menu-header { border-bottom: 1px solid var(--ui-rule); }
+.shop-menu-actions { display: flex; align-items: center; gap: .4rem; min-width: 0; }
+.shop-desktop-cart { display: flex; min-height: 0; }
+.shop-cart { flex: 1; }
+.shop-cart-heading { border-bottom: 1px solid var(--ui-rule); padding: .8rem 1rem; }
+.shop-cart-lines { flex: 1; min-height: 0; padding-inline: 1rem; overflow-y: auto; overscroll-behavior: contain; }
+.shop-cart-line { padding-block: .75rem; border-bottom: 1px solid var(--ui-rule); }
+.shop-cart-line:last-child { border-bottom: 0; }
+.shop-icon-button, .shop-remove, .shop-quantity-button {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  min-width: 2.5rem;
+  min-height: 2.5rem;
+  border-radius: var(--ui-radius);
+  color: var(--text-muted);
+}
+.shop-icon-button { border: 1px solid var(--border); }
+.shop-remove:hover { color: var(--color-rose-400); }
+.shop-icon-button:hover, .shop-quantity-button:hover { background: var(--surface-hover); color: var(--text); }
+.shop-quantity { display: flex; align-items: center; border: 1px solid var(--border); border-radius: var(--ui-radius); }
+.shop-empty { display: grid; align-content: center; justify-items: center; min-height: 11rem; padding: 1rem; text-align: center; }
+.shop-checkout { background: var(--ui-field); border-top: 1px solid var(--ui-rule); flex: 0 0 auto; max-height: min(60%, 25rem); overflow-y: auto; overscroll-behavior: contain; }
+.shop-checkout-amounts { padding-block: .6rem; border-top: 1px solid var(--ui-rule); color: var(--text); }
+.shop-change { display: flex; justify-content: space-between; gap: .5rem; margin-top: .4rem; font-size: .8rem; }
+.shop-change.is-short { color: var(--color-rose-400); }
+.shop-checkout select, .shop-menu-actions select { color: var(--text); }
+.shop-page option { background: var(--surface-2); color: var(--text); }
+.shop-category { min-height: 2.5rem; padding: .45rem .75rem; white-space: nowrap; border-bottom: 2px solid transparent; color: var(--text-muted); font-size: .8rem; }
+.shop-category[aria-pressed="true"] { border-bottom-color: var(--ui-accent); color: var(--text); }
+.shop-products { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); gap: .6rem; }
+.shop-product { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; min-height: 5.5rem; gap: .6rem; text-align: left; padding: .75rem; border: 1px solid var(--border); border-radius: var(--ui-radius); background: var(--surface); }
+.shop-product > strong { font-size: .85rem; line-height: 1.3; }
+.shop-product > span { display: flex; align-items: center; justify-content: space-between; font-size: .95rem; font-weight: 560; color: var(--text); font-variant-numeric: tabular-nums; }
+.shop-product:hover { background: var(--surface-hover); border-color: var(--ui-accent); }
+@media (max-width: 1000px) {
+  .shop-layout { grid-template-columns: minmax(0, 1fr); }
+  .shop-desktop-cart { display: none; }
+  .shop-page { padding-bottom: max(var(--workspace-gutter), env(safe-area-inset-bottom)); }
+  .shop-page .shop-mobile-cart { display: flex; justify-content: space-between; }
+  .shop-cart-overlay { display: grid; align-items: end; position: fixed; inset: 0; z-index: 50; background: var(--overlay-backdrop); }
+  .shop-cart-sheet { display: flex; min-height: 0; height: min(86dvh, 43rem); margin: .6rem .6rem max(.6rem, env(safe-area-inset-bottom)); }
+}
+@media (max-width: 560px) {
+  .shop-menu-header > div:first-child { align-items: stretch; flex-direction: column; gap: .45rem; }
+  .shop-menu-actions select { flex: 1; max-width: none; }
+  .shop-products { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; }
+  .shop-checkout :is(select, input), .shop-menu :is(select, input) { font-size: max(16px, .85rem); }
+}

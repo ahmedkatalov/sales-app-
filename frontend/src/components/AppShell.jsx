@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ChevronRight, LayoutPanelTop, LogOut, Menu, PanelLeft, PanelLeftClose, PanelLeftOpen, Search, Settings, UserRound } from 'lucide-react';
+import { ChevronRight, Layers3, LayoutPanelTop, LogOut, Menu, PanelLeft, PanelLeftClose, PanelLeftOpen, Search, Settings, UserRound } from 'lucide-react';
 import ThemeToggle from './ThemeToggle';
 import WorkspaceSwitcher from './WorkspaceSwitcher';
 import NavigationDialog from './NavigationDialog';
@@ -33,10 +33,49 @@ export default function AppShell({ children, links = [], session, workspace, pro
   }, [immersive]);
   const employeePicker = <label className="sh-profile-picker"><span><UserRound size={13} />Сейчас за кассой</span><select aria-label="Продавец за кассой" value={profile?.id || ''} onChange={e => { setDialog(null); onProfileChange?.(e.target.value); }} disabled={employeeLoading || !!employeeError || !employees.length}><option value="">{employeeLoading ? 'Загружаю продавцов…' : employeeError ? 'Продавцы недоступны' : employees.length ? 'Выберите продавца' : 'Нет доступных профилей'}</option>{employees.map(e => <option key={e.id} value={e.id}>{e.name}{e.hasPassword ? ' · с паролем' : ''}</option>)}</select>{employeeError && <small className="sh-profile-error" role="alert">{employeeError}<button type="button" onClick={onRetryEmployees}>Повторить</button></small>}</label>;
   const switcher = compact => <WorkspaceSwitcher key={workspace?.dataAccountId || 'current'} workspace={workspace} accountLabel={navigationRole(session?.role)} compact={compact} loadWorkspaces={loadWorkspaces} onSwitch={onSwitchWorkspace} />;
+  const accountName = profile?.name || session?.ownerName || session?.username || 'Аккаунт';
   return <div className={`app-shell sh-layout-${mode} ${sidebarOpen ? '' : 'sh-collapsed'} ${immersive ? 'sh-immersive' : ''}`}>
     {!immersive && <a className="sh-skip" href="#app-content" onClick={e => { e.preventDefault(); contentRef.current?.focus({ preventScroll: true }); }}>К содержимому</a>}
-    {!immersive && <aside className="sh-sidebar"><div className="sh-sidebar-head">{switcher(!sidebarOpen)}<button type="button" className="sh-icon-button sh-collapse-button" aria-label={sidebarOpen ? 'Свернуть боковое меню' : 'Развернуть боковое меню'} onClick={onToggleSidebar}>{sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</button></div>{sidebarOpen && worker && <div className="sh-sidebar-profile">{employeePicker}</div>}<button type="button" className="sh-menu-search" aria-label="Найти раздел" onClick={openMenu}><Search size={17} /><span>Найти раздел</span><kbd>⌘ K</kbd></button><nav className="sh-sidebar-links" aria-label="Главное меню">{accessLoading ? <p className="sh-note">Загружаю доступы…</p> : <NavigationGroups links={links} compact={!sidebarOpen} {...navProps} />}</nav><footer className="sh-sidebar-footer"><div>{theme}<button type="button" className="sh-icon-button" aria-label="Перенести меню наверх" title="Перенести меню наверх" onClick={onToggleMode}><LayoutPanelTop size={18} /></button><button type="button" className="sh-icon-button sh-logout" aria-label="Выйти из аккаунта" title="Выйти из аккаунта" onClick={() => setDialog('logout')}><LogOut size={18} /></button></div>{sidebarOpen && <p>{profile?.name || session?.ownerName || session?.username || 'Рабочее пространство'}</p>}</footer></aside>}
-    <div className="sh-stage">{!immersive && <header className="sh-header backdrop-blur-xl"><div className="sh-header-workspace">{switcher(false)}</div><div className="sh-page-context"><span>{workspace?.name || 'Рабочее пространство'}</span><ChevronRight size={13} /><strong>{active?.[1] || 'Раздел'}</strong></div><div className="sh-header-navigation"><DesktopNavigation links={links} {...navProps} worker={worker} onOpenMenu={openMenu} /></div><div className="sh-header-actions">{theme}<button type="button" className="sh-icon-button sh-layout-button" aria-label={mode === 'header' ? 'Перенести меню сбоку' : 'Перенести меню наверх'} title={mode === 'header' ? 'Меню сбоку' : 'Меню сверху'} onClick={onToggleMode}>{mode === 'header' ? <PanelLeft size={18} /> : <LayoutPanelTop size={18} />}</button>{links.some(([path]) => path === '/profile') && <Link className="sh-icon-button sh-settings-link" to={resolvePath('/profile')} aria-label="Настройки аккаунта"><Settings size={18} /></Link>}<button type="button" className="sh-icon-button sh-header-menu" onClick={openMenu} aria-label="Открыть все разделы" aria-haspopup="dialog"><Menu size={20} /></button></div></header>}
+    {!immersive && (
+      <aside className="sh-sidebar">
+        <div className="sh-sidebar-head">
+          <div className="sh-sidebar-brand">
+            <span className="sh-brand"><Layers3 size={20} strokeWidth={1.8} /><strong>okvion<span> sales</span></strong></span>
+            <button type="button" className="sh-icon-button sh-collapse-button" aria-label={sidebarOpen ? 'Свернуть боковое меню' : 'Развернуть боковое меню'} title={sidebarOpen ? 'Свернуть боковое меню' : 'Развернуть боковое меню'} onClick={onToggleSidebar}>
+              {sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
+            </button>
+          </div>
+          {switcher(!sidebarOpen)}
+        </div>
+        {sidebarOpen && worker && <div className="sh-sidebar-profile">{employeePicker}</div>}
+        <button type="button" className="sh-menu-search" aria-label="Найти раздел" onClick={openMenu}><Search size={17} /><span>Найти раздел</span><kbd>⌘ K</kbd></button>
+        <nav className="sh-sidebar-links" aria-label="Главное меню">
+          {accessLoading ? <p className="sh-note">Загружаю доступы…</p> : <NavigationGroups links={links} compact={!sidebarOpen} {...navProps} />}
+        </nav>
+        <footer className="sh-sidebar-footer">
+          {sidebarOpen && <span className="sh-account-name" title={accountName}>{accountName}</span>}
+          <div className="sh-account-actions">
+            <button type="button" className="sh-icon-button" aria-label="Перенести меню наверх" title="Перенести меню наверх" onClick={onToggleMode}><LayoutPanelTop size={17} /></button>
+            <button type="button" className="sh-icon-button sh-logout" aria-label="Выйти из аккаунта" title="Выйти из аккаунта" onClick={() => setDialog('logout')}><LogOut size={17} /></button>
+          </div>
+        </footer>
+      </aside>
+    )}
+    <div className="sh-stage">
+      {!immersive && (
+        <header className="sh-header">
+          <div className="sh-header-workspace">{switcher(false)}</div>
+          <div className="sh-page-context"><span>{workspace?.name || 'Рабочее пространство'}</span><ChevronRight size={13} /><strong>{active?.[1] || 'Раздел'}</strong></div>
+          <div className="sh-header-navigation"><DesktopNavigation links={links} {...navProps} worker={worker} onOpenMenu={openMenu} /></div>
+          <div className="sh-header-actions">
+            {theme}
+            {mode === 'header' && <>
+              <button type="button" className="sh-icon-button sh-layout-button" aria-label="Перенести меню сбоку" title="Меню сбоку" onClick={onToggleMode}><PanelLeft size={18} /></button>
+              {links.some(([path]) => path === '/profile') && <Link className="sh-icon-button sh-settings-link" to={resolvePath('/profile')} aria-label="Настройки аккаунта"><Settings size={18} /></Link>}
+            </>}
+          </div>
+        </header>
+      )}
       {!immersive && worker && <div className="sh-mobile-profile">{employeePicker}</div>}
       <main ref={contentRef} tabIndex={-1} className="sh-content" id="app-content" key={workspace?.dataAccountId || 'current'}>{children}</main>
     </div>

@@ -9,7 +9,7 @@ const MenuPage = lazy(() => import("../pages/MenuPage"));
 const SuperAdminPage = lazy(() => import("../pages/SuperAdminPage"));
 
 const Fallback = (
-  <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#060c1c", color: "#94a3b8", fontFamily: "system-ui, sans-serif" }}>
+  <div className="grid min-h-dvh place-items-center text-[var(--text-muted)]" role="status">
     Загрузка…
   </div>
 );

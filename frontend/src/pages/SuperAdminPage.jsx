@@ -1,5 +1,8 @@
 import { useState, useEffect, useCallback } from "react";
-import { Settings, Check } from "lucide-react";
+import { AlertCircle, Building2, Check, KeyRound, LoaderCircle, LogOut, Plus, Trash2 } from "lucide-react";
+import WorkspaceHeading from "../components/WorkspaceHeading";
+import ThemeToggle from "../components/ThemeToggle";
+import "./SuperAdminPage.css";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -49,7 +52,7 @@ export default function SuperAdminPage() {
   const [creating, setCreating] = useState(false);
   const [showForm, setShowForm] = useState(false);
   // Safe array guards
-  const safe_accounts = Array.isArray(accounts) ? accounts : [];
+  const accountList = Array.isArray(accounts) ? accounts : [];
 
   const api = useSuperApi(token);
 
@@ -88,9 +91,9 @@ export default function SuperAdminPage() {
     setError("");
     setSuccess("");
 
-    if (!form.companyName.trim()) return setError("Введи название компании");
-    if (!form.username.trim()) return setError("Введи логин");
-    if (!form.password.trim()) return setError("Введи пароль");
+    if (!form.companyName.trim()) return setError("Введите название компании");
+    if (!form.username.trim()) return setError("Введите логин владельца");
+    if (!form.password.trim()) return setError("Введите пароль владельца");
 
     setCreating(true);
     try {
@@ -123,200 +126,73 @@ export default function SuperAdminPage() {
     }
   };
 
-  const inputClass = "w-full rounded-2xl border-2 border-white/[0.08] bg-slate-950/60 px-4 py-3 text-sm font-bold text-white placeholder:text-slate-500 outline-none focus:border-blue-500/70 focus:ring-2 focus:ring-blue-500/20 transition";
-
-  // Экран авторизации
   if (!authed) {
     return (
-      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-slate-950 p-4">
-        <div className="pointer-events-none absolute inset-0">
-          <div className="absolute -left-40 -top-40 h-[500px] w-[500px] rounded-full bg-violet-600/10 blur-[120px]" />
-          <div className="absolute -bottom-40 -right-40 h-[500px] w-[500px] rounded-full bg-blue-600/10 blur-[120px]" />
-        </div>
-
-        <div className="relative z-10 w-full max-w-[400px]">
-          <div className="rounded-2xl border border-white/[0.08] bg-slate-900/80 p-7">
-            <div className="mb-6">
-              <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-600 ">
-                <Settings size={22} strokeWidth={2.4} className="text-white" />
-              </div>
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-400">Super Admin</p>
-              <h1 className="mt-1 text-2xl font-semibold text-white">Панель управления</h1>
-              <p className="mt-1 text-sm text-slate-400">Введи SUPER_ADMIN_TOKEN из .env</p>
-            </div>
-
-            {error && (
-              <div className="mb-4 rounded-2xl border border-red-500/20 bg-red-500/10 px-4 py-3">
-                <p className="text-sm font-bold text-red-300">{error}</p>
-              </div>
-            )}
-
-            <div className="space-y-3">
-              <input
-                type="password"
-                value={tokenInput}
-                onChange={(e) => setTokenInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleAuth(e)}
-                placeholder="Super Admin Token"
-                className={inputClass}
-                autoFocus
-              />
-              <button
-                onClick={handleAuth}
-                className="w-full rounded-2xl bg-violet-600 py-3.5 text-sm font-semibold text-white  transition hover:from-violet-500 hover:to-violet-400"
-              >
-                Войти
-              </button>
-            </div>
-          </div>
-        </div>
+      <div className="sa-page sa-access">
+        <section className="sa-panel">
+          <WorkspaceHeading icon={KeyRound} title="Управление компаниями" actions={<ThemeToggle compact />} />
+          {error && <p className="sa-feedback is-error" role="alert"><AlertCircle size={18} aria-hidden="true" />{error}</p>}
+          <form className="sa-form" onSubmit={handleAuth}>
+            <label htmlFor="super-admin-key">Ключ доступа</label>
+            <input id="super-admin-key" type="password" value={tokenInput} autoComplete="off" onChange={(event) => setTokenInput(event.target.value)} />
+            <button type="submit" className="workspace-primary" disabled={loading || !tokenInput.trim()}>{loading ? "Проверяем…" : "Войти"}</button>
+          </form>
+        </section>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 p-4 text-white sm:p-6">
-      <div className="mx-auto max-w-5xl">
+    <div className="sa-page">
+      <main className="sa-content">
+        <WorkspaceHeading icon={Building2} title="Компании"
+          actions={<>
+            <button type="button" className="workspace-primary" onClick={() => { setShowForm(true); setError(""); setSuccess(""); }} disabled={showForm}>
+              <Plus size={17} aria-hidden="true" />Создать компанию
+            </button>
+            <ThemeToggle compact />
+            <button type="button" className="sa-button" onClick={() => { sessionStorage.removeItem("super_token"); setAuthed(false); setToken(""); }}>
+              <LogOut size={17} aria-hidden="true" />Выйти
+            </button>
+          </>}
+        />
+        {error && <p className="sa-feedback is-error" role="alert"><AlertCircle size={18} aria-hidden="true" />{error}</p>}
+        {success && <p className="sa-feedback" role="status"><Check size={18} aria-hidden="true" />{success}</p>}
 
-        {/* Header */}
-        <header className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-400">Super Admin</p>
-            <h1 className="text-3xl font-semibold text-white">Компании</h1>
-            <p className="mt-1 text-sm text-slate-400">
-              Создавай аккаунты компаний и передавай им логин/пароль owner-аккаунта
-            </p>
-          </div>
-          <button
-            onClick={() => { sessionStorage.removeItem("super_token"); setAuthed(false); setToken(""); }}
-            className="shrink-0 self-start rounded-2xl border border-white/[0.08] bg-slate-900 px-4 py-2.5 text-sm font-semibold text-slate-300 transition hover:bg-red-600 hover:text-white sm:self-auto"
-          >
-            Выйти
-          </button>
-        </header>
-
-        {/* Alerts */}
-        {error && (
-          <div className="mb-4 flex items-start gap-3 rounded-2xl border border-red-500/20 bg-red-500/10 px-4 py-3.5">
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-red-500 text-[11px] font-semibold text-white">!</span>
-            <p className="text-sm font-bold text-red-300">{error}</p>
-          </div>
-        )}
-        {success && (
-          <div className="mb-4 flex items-start gap-3 rounded-2xl border border-green-500/20 bg-green-500/10 px-4 py-3.5">
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-green-500 text-white"><Check size={12} strokeWidth={3} /></span>
-            <p className="text-sm font-bold text-green-300">{success}</p>
-          </div>
-        )}
-
-        {/* Кнопка создания / форма */}
-        {!showForm ? (
-          <button
-            onClick={() => { setShowForm(true); setError(""); setSuccess(""); }}
-            className="mb-6 rounded-2xl bg-indigo-600 px-6 py-3.5 font-semibold text-white shadow-lg transition hover:opacity-90"
-          >
-            + Создать компанию
-          </button>
-        ) : (
-          <div className="mb-6 rounded-2xl border border-white/[0.08] bg-slate-900/80 p-6">
-            <h2 className="mb-4 text-xl font-semibold">Новая компания</h2>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-400">Название компании</label>
-                <input
-                  value={form.companyName}
-                  onChange={(e) => setForm((p) => ({ ...p, companyName: e.target.value }))}
-                  placeholder="Кофейня «Лира»"
-                  className={inputClass}
-                  autoFocus
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-400">Логин owner</label>
-                <input
-                  value={form.username}
-                  onChange={(e) => setForm((p) => ({ ...p, username: e.target.value }))}
-                  placeholder="lira@coffee.com"
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-400">Пароль owner</label>
-                <input
-                  value={form.password}
-                  onChange={(e) => setForm((p) => ({ ...p, password: e.target.value }))}
-                  placeholder="Надёжный пароль"
-                  type="text"
-                  className={inputClass}
-                />
-              </div>
-            </div>
-            <div className="mt-4 flex gap-3">
-              <button
-                onClick={() => { setShowForm(false); setForm({ companyName: "", username: "", password: "" }); }}
-                className="rounded-2xl border border-white/[0.08] bg-slate-950 px-5 py-3 font-semibold text-slate-300 transition hover:bg-slate-800"
-              >
+        {showForm && (
+          <form className="sa-panel sa-create" onSubmit={handleCreate}>
+            <h2>Новая компания</h2>
+            <fieldset className="sa-fields" disabled={creating}>
+              <label>Название компании<input value={form.companyName} onChange={event => setForm(p => ({ ...p, companyName: event.target.value }))} autoFocus /></label>
+              <label>Логин владельца<input value={form.username} onChange={event => setForm(p => ({ ...p, username: event.target.value }))} autoComplete="off" /></label>
+              <label>Пароль владельца<input value={form.password} onChange={event => setForm(p => ({ ...p, password: event.target.value }))} type="password" autoComplete="new-password" /></label>
+            </fieldset>
+            <div className="sa-actions">
+              <button type="button" className="sa-button" disabled={creating} onClick={() => { setShowForm(false); setForm({ companyName: "", username: "", password: "" }); }}>
                 Отмена
               </button>
-              <button
-                onClick={handleCreate}
-                disabled={creating}
-                className="rounded-2xl bg-indigo-600 px-6 py-3 font-semibold text-white shadow-lg transition disabled:opacity-60 hover:opacity-90"
-              >
-                {creating ? "Создаю..." : "Создать"}
-              </button>
+              <button type="submit" className="workspace-primary" disabled={creating}>{creating ? "Создаём…" : "Создать"}</button>
             </div>
-          </div>
+          </form>
         )}
 
-        {/* Список компаний */}
         {loading ? (
-          <div className="rounded-3xl border border-white/[0.08] bg-slate-900 p-8 text-center text-slate-400 font-semibold">
-            Загрузка...
-          </div>
-        ) : safe_accounts.length === 0 ? (
-          <div className="rounded-3xl border border-white/[0.08] bg-slate-900 p-10 text-center">
-            <p className="text-xl font-semibold text-white">Компаний пока нет</p>
-            <p className="mt-1 text-slate-400">Создай первую компанию выше</p>
-          </div>
+          <p className="sa-panel sa-state" role="status"><LoaderCircle size={19} className="animate-spin" aria-hidden="true" />Загружаем компании…</p>
+        ) : !accountList.length ? (
+          <section className="sa-panel sa-state"><Building2 size={22} aria-hidden="true" /><h2>Компаний пока нет</h2></section>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {safe_accounts.map((acc) => (
-              <article key={acc.id} className="rounded-2xl border border-white/[0.08] bg-slate-900 p-5">
-                <div className="mb-3 flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wide text-violet-400">#{acc.id}</p>
-                    <h3 className="mt-0.5 text-xl font-semibold text-white">{acc.name}</h3>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {acc.createdAt ? new Date(acc.createdAt).toLocaleDateString("ru-RU") : "—"}
-                    </p>
-                  </div>
-                  <span className="rounded-xl border border-white/[0.08] bg-slate-950 px-3 py-1.5 text-xs font-semibold text-slate-300">
-                    {acc.userCount} вл.
-                  </span>
-                </div>
-
-                <button
-                  onClick={() => handleDelete(acc)}
-                  className="mt-2 w-full rounded-2xl bg-red-500/10 px-4 py-2.5 text-sm font-semibold text-red-400 transition hover:bg-red-500/20 hover:text-red-300"
-                >
-                  Удалить компанию
-                </button>
+          <section className="sa-list" aria-label="Компании">
+            {accountList.map(acc => (
+              <article className="sa-record" key={acc.id}>
+                <span className="sa-record-icon"><Building2 size={21} aria-hidden="true" /></span>
+                <div className="sa-record-name"><h2>{acc.name}</h2><p>№{acc.id}{acc.createdAt && ` · ${new Date(acc.createdAt).toLocaleDateString("ru-RU")}`}</p></div>
+                <span className="sa-record-count">Владельцев: {acc.userCount}</span>
+                <button type="button" className="sa-button sa-delete" onClick={() => handleDelete(acc)} aria-label={`Удалить компанию «${acc.name}»`}><Trash2 size={16} aria-hidden="true" /><span>Удалить</span></button>
               </article>
             ))}
-          </div>
+          </section>
         )}
-
-        <div className="mt-8 rounded-2xl border border-white/5 bg-slate-900/40 p-5">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">Инструкция</p>
-          <ol className="space-y-1.5 text-sm text-slate-400 list-decimal list-inside">
-            <li>Создай компанию с логином и паролем — это будет owner-аккаунт клиента</li>
-            <li>Передай клиенту логин и пароль (безопасным способом)</li>
-            <li>Клиент входит на основном сайте и сам создаёт точки, аккаунты сотрудников</li>
-            <li>Ты никогда больше не касаешься их аккаунта, если они не просят</li>
-          </ol>
-        </div>
-      </div>
+      </main>
     </div>
   );
 }

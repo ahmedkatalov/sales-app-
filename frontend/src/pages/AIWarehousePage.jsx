@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { RefreshCw, X, Send, FileDown, Paperclip, ImagePlus, Trash2, Warehouse, Pencil, Check, Camera, Images, Bot, MapPin, ArrowLeft, PanelLeft, AlertTriangle, Loader2 } from "lucide-react";
+import { RefreshCw, X, Send, FileDown, Paperclip, ImagePlus, Trash2, Warehouse, Pencil, Check, Camera, Images, MessageSquare, MapPin, ArrowLeft, PanelLeft, AlertTriangle, Loader2 } from "lucide-react";
 import { del, get, getCurrentWorkspace, getSession, post } from "../api";
 import { formatMoney, num } from "../utils/format";
 import { CONTAINER_UNITS, unitLabel } from "../utils/menu";
@@ -755,11 +755,11 @@ function renderInline(text, kp) {
     if (m.index > last) nodes.push(text.slice(last, m.index));
     const t = m[0];
     if (t.startsWith("**") || t.startsWith("__"))
-      nodes.push(<strong key={`${kp}-${i}`} className="font-semibold text-white">{t.slice(2, -2)}</strong>);
+      nodes.push(<strong key={`${kp}-${i}`} className="font-semibold text-(color:--text)">{t.slice(2, -2)}</strong>);
     else if (t.startsWith("`"))
-      nodes.push(<code key={`${kp}-${i}`} className="rounded-md bg-white/10 px-1.5 py-0.5 text-[12px] font-bold text-blue-200">{t.slice(1, -1)}</code>);
+      nodes.push(<code key={`${kp}-${i}`} className="rounded-md bg-(--ui-field) px-1.5 py-0.5 text-[12px] font-bold text-(color:--ui-accent)">{t.slice(1, -1)}</code>);
     else
-      nodes.push(<em key={`${kp}-${i}`} className="text-white/90">{t.slice(1, -1)}</em>);
+      nodes.push(<em key={`${kp}-${i}`} className="text-(color:--text)">{t.slice(1, -1)}</em>);
     last = m.index + t.length;
     i++;
   }
@@ -790,7 +790,7 @@ const RichText = memo(function RichText({ text }) {
       {blocks.map((blk, bi) => {
         if (blk.type === "h") {
           const cls = blk.level === 1 ? "text-[15px]" : blk.level === 2 ? "text-sm" : "text-[13px]";
-          return <p key={bi} className={`${cls} font-semibold text-white ${bi ? "mt-2.5" : ""}`}>{renderInline(blk.text, `h${bi}`)}</p>;
+          return <p key={bi} className={`${cls} font-semibold text-(color:--text) ${bi ? "mt-2.5" : ""}`}>{renderInline(blk.text, `h${bi}`)}</p>;
         }
         if (blk.type === "ul" || blk.type === "ol") {
           return (
@@ -798,8 +798,8 @@ const RichText = memo(function RichText({ text }) {
               {blk.items.map((it, ii) => (
                 <li key={ii} className="flex gap-2">
                   {blk.type === "ol"
-                    ? <span className="shrink-0 font-semibold text-blue-300">{ii + 1}.</span>
-                    : <span className="mt-[8px] h-1.5 w-1.5 shrink-0 rounded-full bg-blue-400" />}
+                    ? <span className="shrink-0 font-semibold text-(color:--ui-accent)">{ii + 1}.</span>
+                    : <span className="mt-[9px] h-1 w-1 shrink-0 rounded-full bg-(--text-muted)" />}
                   <span className="min-w-0 leading-6">{renderInline(it, `li${bi}-${ii}`)}</span>
                 </li>
               ))}
@@ -844,16 +844,14 @@ function exportTextToPdf(text) {
   const dateStr = now.toLocaleDateString("ru-RU", { day: "2-digit", month: "long", year: "numeric" }) +
     ", " + now.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
   const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${esc(title)}</title><style>
-    :root{--ink:#0f172a;--muted:#64748b;--line:#e6e8ef;--accent:#4f46e5;--accent2:#7c3aed}
+    :root{--ink:#202326;--muted:#575b60;--line:#dedfe0;--accent:#4a5159}
     *{box-sizing:border-box}
     html,body{background:#ffffff}
     body{font-family:'Segoe UI',system-ui,-apple-system,Arial,sans-serif;color:var(--ink);max-width:780px;margin:0 auto;padding:30px 32px;line-height:1.62;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     .head{padding-bottom:16px;margin-bottom:22px;border-bottom:1px solid var(--line)}
     .head .row{display:flex;align-items:center;justify-content:space-between;gap:16px}
-    .brand{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:800;letter-spacing:-.01em}
-    .brand .mark{width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,var(--accent),var(--accent2))}
+    .brand{font-size:17px;font-weight:650;letter-spacing:-.01em}
     .meta{color:var(--muted);font-size:11.5px;text-align:right;white-space:nowrap;line-height:1.5}
-    .accent{height:3px;width:72px;border-radius:3px;background:linear-gradient(90deg,var(--accent),var(--accent2));margin-top:14px}
     h1{font-size:25px;font-weight:800;letter-spacing:-.02em;margin:2px 0 18px}
     h2{font-size:15.5px;font-weight:800;margin:24px 0 8px;padding-left:11px;border-left:3px solid var(--accent)}
     h3{font-size:14px;font-weight:800;color:#1e293b;margin:18px 0 5px}
@@ -870,12 +868,12 @@ function exportTextToPdf(text) {
     @media print{body{padding:0}h2,h3{break-after:avoid}li,p{break-inside:avoid}}
     </style></head><body>
     <div class="head"><div class="row">
-      <div class="brand"><span class="mark"></span>${esc(business)}</div>
-      <div class="meta">Отчёт AI-ассистента<br>${esc(dateStr)}</div>
-    </div><div class="accent"></div></div>
+      <div class="brand">${esc(business)}</div>
+      <div class="meta">${esc(dateStr)}</div>
+    </div></div>
     <h1>${esc(title)}</h1>
     <div class="content">${body}</div>
-    <div class="foot"><span>Сформировано в Okvion Sales · AI-ассистент</span><span>okvionsales.ru</span></div>
+    <div class="foot"><span>Okvion Sales</span><span>okvionsales.ru</span></div>
     </body></html>`;
   printHtmlDocument(html);
 }
@@ -887,7 +885,7 @@ const Message = memo(function Message({ msg, idx, onCancelCard, onAttachPhoto, o
   const userText = isUser ? String(msg.text || "").replace(/^📷\s*/, "") : "";
   return (
     <article className={`assistant-message ${isUser ? "is-user" : "is-bot"} ${msg.error ? "is-error" : ""}`} aria-label={isUser ? "Ваше сообщение" : "Ответ помощника"}>
-      {!isUser && <span className="assistant-message-avatar" aria-hidden="true">{msg.error ? <AlertTriangle size={17} /> : <Bot size={18} />}</span>}
+      {!isUser && <span className="assistant-message-avatar" aria-hidden="true">{msg.error ? <AlertTriangle size={17} /> : <MessageSquare size={18} />}</span>}
       <div className="assistant-message-body">
         {!isUser && <p className="assistant-message-author">{msg.error ? "Не удалось получить ответ" : "Помощник"}</p>}
         {msg.image && <button type="button" className="assistant-message-image" onClick={() => onOpenImage?.(msg.image)} aria-label="Открыть отправленное фото"><img src={msg.image} alt="Отправленное фото" /></button>}
@@ -2021,8 +2019,7 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
       <header className="assistant-header">
         <div className="assistant-brand">
           <button type="button" className="assistant-icon-button" onClick={goBack} aria-label="Назад"><ArrowLeft size={19} /></button>
-          <span className="assistant-brand-icon"><Bot size={23} strokeWidth={1.8} /></span>
-          <div><h1>Помощник</h1><p>Склад · меню · финансы</p></div>
+          <h1>Помощник</h1>
         </div>
         <div className="assistant-header-actions">
           {hasMultiPoints ? (
@@ -2040,10 +2037,10 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
       <div className="assistant-layout">
         <AssistantContext targetName={targetName} contextOpen={contextOpen} onClose={() => setContextOpen(false)} sidePanels={sidePanels} onToggle={togglePanel} items={topItems} recent={recentAdded} loading={contextLoading} error={contextError} ready={contextReady} onDraft={draftMessage} />
         <main className="assistant-conversation" aria-label="Диалог с помощником">
-          <div className="assistant-conversation-heading"><span><span className={`assistant-status-dot ${contextError ? "is-error" : ""}`} />{contextLoading ? "Обновляем данные точки" : contextError ? "Данные требуют обновления" : "Готов к работе"}</span><span>{persistHistory ? "История на этом устройстве" : "Демонстрационный диалог"}</span></div>
+          {contextLoading && <div className="assistant-conversation-heading" role="status"><Loader2 size={14} className="animate-spin" />Загружаем данные точки…</div>}
           <div className={`assistant-thread ${conversation.length ? "has-messages" : ""}`} ref={messagesRef} role="log" aria-label="Переписка" aria-relevant="additions text" aria-busy={loading}>
             <div className="assistant-thread-content">
-              {conversation.length ? conversation.map(({ message, index }) => <Message key={index} idx={index} msg={message} onCancelCard={cancelPurchaseCard} onAttachPhoto={onAttachPhoto} onDismissPhoto={onDismissPhoto} onOpenImage={setZoomImage} />) : <AssistantWelcome targetName={targetName} onDraft={draftMessage} />}
+              {conversation.length ? conversation.map(({ message, index }) => <Message key={index} idx={index} msg={message} onCancelCard={cancelPurchaseCard} onAttachPhoto={onAttachPhoto} onDismissPhoto={onDismissPhoto} onOpenImage={setZoomImage} />) : <AssistantWelcome onDraft={draftMessage} />}
               {loading && <div className="assistant-thinking" role="status"><Loader2 size={17} className="animate-spin" /><span>Проверяю данные и готовлю ответ…</span></div>}
               <div ref={bottomRef} />
             </div>
@@ -2054,12 +2051,12 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
               {pendingPurchaseConfirmation?.items?.length > 0 && (
                 <div className="assistant-purchase-review">
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <p className="min-w-0 text-xs font-semibold text-blue-200">
+                    <p className="min-w-0 text-xs font-semibold text-(color:--ui-accent)">
                       Проверьте закупку{pendingPurchaseConfirmation.wsName || wsName ? ` — запишу на точку «${pendingPurchaseConfirmation.wsName || wsName}»` : ""}
                     </p>
                     {pendingPhoto && (
                       <button type="button" onClick={() => setZoomImage(pendingPhoto)}
-                        className="flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-blue-200 transition hover:bg-white/15 active:scale-95">
+                        className="flex shrink-0 items-center gap-1 rounded-full bg-(--ui-field) px-2.5 py-1 text-[11px] font-semibold text-(color:--ui-accent) transition hover:bg-(--surface-hover)">
                         <ImagePlus size={12} strokeWidth={2.6} /> Фото
                       </button>
                     )}
@@ -2069,14 +2066,14 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
                       const nm = normalizeProductEntityName(x.form?.name || x.payload?.name || x.result?.name || "товар");
                       const tgt = x.matched ? `прибавить к «${normalizeProductEntityName(x.matched.name)}»` : "создать новый";
                       return (
-                        <div key={i} className="rounded-xl bg-white/5 px-3 py-2">
-                          <p className="text-[13px] font-semibold text-white">{nm} — {formatMoney(x.computed.quantity)} {unitLabel(x.computed.unit)}</p>
-                          <p className="text-[11px] font-bold text-slate-400">{num(x.payload?.price) > 0 ? `${formatMoney(x.payload.price)} ₽ · ` : ""}{tgt}</p>
+                        <div key={i} className="rounded-[var(--ui-radius)] bg-(--ui-field) px-3 py-2">
+                          <p className="text-[13px] font-semibold text-(color:--text)">{nm} — {formatMoney(x.computed.quantity)} {unitLabel(x.computed.unit)}</p>
+                          <p className="text-[11px] font-bold text-(color:--text-muted)">{num(x.payload?.price) > 0 ? `${formatMoney(x.payload.price)} ₽ · ` : ""}{tgt}</p>
                           {x.result?.assumedWeight && (
-                            <p className="mt-1 inline-flex items-center rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300/90">≈ вес по среднему{x.result?.assumedNote && x.result.assumedNote !== "уточнено" ? ` · ${x.result.assumedNote}` : ""}</p>
+                            <p className="mt-1 inline-flex items-center rounded-md bg-(--ui-field) px-1.5 py-0.5 text-[10px] font-semibold text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))]">≈ вес по среднему{x.result?.assumedNote && x.result.assumedNote !== "уточнено" ? ` · ${x.result.assumedNote}` : ""}</p>
                           )}
                           {x.result?.assumedNote === "уточнено" && (
-                            <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300"><Check size={11} strokeWidth={3} /> вес уточнён</p>
+                            <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-(--ui-field) px-1.5 py-0.5 text-[10px] font-semibold text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))]"><Check size={11} strokeWidth={3} /> вес уточнён</p>
                           )}
                           {canClarifyWeight(x) && (
                             weightOpen[i] ? (
@@ -2088,15 +2085,15 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
                                     if (e.key === "Escape") { setWeightOpen((p) => { const n = { ...p }; delete n[i]; return n; }); }
                                   }}
                                   placeholder={`${unitLabel(x.computed.unit)} в 1 шт`}
-                                  className="w-28 rounded-lg border border-white/[0.08] bg-slate-950/60 px-2 py-1 text-[11px] font-bold text-white outline-none focus:border-blue-400/60 focus:outline-none focus-visible:outline-none" />
+                                  className="w-28 rounded-lg border border-(--border) bg-(--ui-field) px-2 py-1 text-[11px] font-bold text-(color:--text) outline-none focus:border-(--ui-accent)" />
                                 <button type="button" onClick={() => applyItemWeight(i)}
-                                  className="rounded-lg bg-blue-500/20 px-2.5 py-1 text-[11px] font-semibold text-blue-100 outline-none transition hover:bg-blue-500/30 active:scale-95 focus:outline-none focus-visible:outline-none">Сохранить</button>
+                                  className="rounded-lg bg-(--brand-soft) px-2.5 py-1 text-[11px] font-semibold text-(color:--ui-accent) outline-none transition hover:bg-(--surface-hover)">Сохранить</button>
                                 <button type="button" onClick={() => setWeightOpen((p) => { const n = { ...p }; delete n[i]; return n; })} aria-label="Отмена"
-                                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-white/5 text-slate-400 transition hover:bg-white/10 hover:text-slate-200 active:scale-95"><X size={12} strokeWidth={2.6} /></button>
+                                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-(--ui-field) text-(color:--text-muted) transition hover:bg-(--surface-hover) hover:text-(color:--text)"><X size={12} strokeWidth={2.6} /></button>
                               </div>
                             ) : (
                               <button type="button" onClick={() => setWeightOpen((p) => ({ ...p, [i]: true }))}
-                                className={`mt-1.5 inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition active:scale-95 ${x.result?.assumedWeight ? "bg-amber-500/15 text-amber-200 hover:bg-amber-500/25" : "bg-white/5 text-slate-300 hover:bg-white/10"}`}>
+                                className={`mt-1.5 inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition  ${x.result?.assumedWeight ? "bg-(--ui-field) text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))] hover:bg-(--surface-hover)" : "bg-(--ui-field) text-(color:--text-muted) hover:bg-(--surface-hover)"}`}>
                                 <Pencil size={11} strokeWidth={2.6} /> Уточнить вес
                               </button>
                             )
@@ -2109,14 +2106,14 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
                     <button
                       onClick={confirmPendingPurchase}
                       disabled={interactionBlocked}
-                      className="flex-1 min-h-[44px] rounded-xl bg-indigo-600 px-3 py-3 text-sm font-semibold text-white shadow-lg transition active:scale-95 disabled:opacity-50"
+                      className="flex-1 min-h-[44px] rounded-[var(--ui-radius)] bg-(--ui-primary-bg) px-3 py-3 text-sm font-semibold text-(color:--ui-primary-ink) transition disabled:opacity-50"
                     >
                       Да, записать
                     </button>
                     <button
                       onClick={cancelPendingPurchase}
                       disabled={loading}
-                      className="flex-1 min-h-[44px] rounded-xl border border-white/[0.08] bg-white/5 px-3 py-3 text-sm font-semibold text-slate-200 transition active:scale-95 hover:bg-white/10 disabled:opacity-50"
+                      className="flex-1 min-h-[44px] rounded-[var(--ui-radius)] border border-(--border) bg-(--ui-field) px-3 py-3 text-sm font-semibold text-(color:--text) transition hover:bg-(--surface-hover) disabled:opacity-50"
                     >
                       Отмена
                     </button>
@@ -2125,18 +2122,18 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
               )}
               {pendingItems.length > 0 && (
                 <div className="assistant-clarification-banner">
-                  <span className="min-w-0 flex-1 text-xs font-semibold leading-snug text-amber-200">
+                  <span className="min-w-0 flex-1 text-xs font-semibold leading-snug text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))]">
                     Нужно уточнить {pendingItems.filter((x) => !x.resolved).length} {pluralPositions(pendingItems.filter((x) => !x.resolved).length, ["позицию", "позиции", "позиций"])}
                   </span>
                   <button
                     onClick={() => setClarifyModalOpen(true)}
-                    className="min-h-[40px] shrink-0 rounded-full bg-amber-500/25 px-3 py-2 text-xs font-semibold text-amber-100 transition active:scale-95 hover:bg-amber-500/35"
+                    className="min-h-[40px] shrink-0 rounded-full bg-(--ui-field) px-3 py-2 text-xs font-semibold text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))] transition hover:bg-(--surface-hover)"
                   >
                     Заполнить
                   </button>
                   <button
                     onClick={() => { clearPendingAssistantState({ setPendingItems, setPendingVisibility, setPendingMenuTypeCreation, setPendingPurchaseConfirmation }); setClarifyDraft({}); setClarifyOpen({}); setPendingPhoto(null); setMessages((p) => [...p, { role: "bot", text: "Ок, закрыла уточнения. Что дальше?" }]); }}
-                    className="min-h-[40px] shrink-0 rounded-full border border-white/[0.08] bg-white/5 px-3 py-2 text-xs font-bold text-slate-200 transition active:scale-95 hover:bg-white/10"
+                    className="min-h-[40px] shrink-0 rounded-full border border-(--border) bg-(--ui-field) px-3 py-2 text-xs font-bold text-(color:--text) transition hover:bg-(--surface-hover)"
                   >
                     Отменить
                   </button>
@@ -2146,14 +2143,14 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
               </div>
               {conversation.length > 0 && !pendingPurchaseConfirmation && !pendingItems.length && <div className="assistant-quick-prompts" aria-label="Примеры запросов">{["Что заканчивается?", "Продажи сегодня", "Помоги с меню"].map((prompt) => <button type="button" key={prompt} onClick={() => draftMessage(prompt)}>{prompt}</button>)}</div>}
               {attachedPhoto && <div className="assistant-attachment"><button type="button" onClick={() => setZoomImage(attachedPhoto)} aria-label="Посмотреть прикреплённую накладную"><img src={attachedPhoto} alt="Прикреплённая накладная" /></button><span><strong>Накладная прикреплена</strong><small>Добавьте комментарий или отправьте фото для распознавания</small></span><button type="button" className="assistant-icon-button" disabled={loading || photoParsing} onClick={() => setAttachedPhoto(null)} aria-label="Убрать фото"><X size={16} /></button></div>}
-              <div className="assistant-composer bg-white/[0.02] shadow-sm">
+              <div className="assistant-composer">
                 <textarea ref={inputRef} aria-label="Сообщение помощнику" value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} placeholder={attachedPhoto ? "Комментарий к накладной…" : "Опишите задачу или задайте вопрос…"} rows={2} disabled={loading || photoParsing} />
                 <div className="assistant-composer-toolbar">
                   <div className="assistant-photo-control">
                     <button type="button" className="assistant-attach-button" aria-label="Прикрепить фото" aria-expanded={photoMenuOpen} aria-controls="assistant-photo-menu" disabled={interactionBlocked} onClick={() => setPhotoMenuOpen((previous) => !previous)}>{photoParsing ? <Loader2 size={18} className="animate-spin" /> : <ImagePlus size={18} />}<span>Фото накладной</span></button>
                     {photoMenuOpen && <><button type="button" className="assistant-photo-menu-backdrop" aria-label="Закрыть меню фото" onClick={() => setPhotoMenuOpen(false)} /><div className="assistant-photo-menu" id="assistant-photo-menu" role="group" aria-label="Выбор фото"><label className="assistant-file-option"><Camera size={17} />Сфотографировать<input type="file" accept="image/*" capture="environment" aria-label="Сфотографировать накладную" onChange={(event) => handlePhotoFile(event.target.files?.[0], event)} /></label><label className="assistant-file-option"><Images size={17} />Выбрать из галереи<input type="file" accept="image/*" aria-label="Выбрать фото накладной" onChange={(event) => handlePhotoFile(event.target.files?.[0], event)} /></label></div></>}
                   </div>
-                  <button type="button" className="assistant-send" onClick={() => send()} disabled={interactionBlocked || (!input.trim() && !attachedPhoto)} aria-label="Отправить сообщение">{loading ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}<span>Отправить</span></button>
+                  <button type="button" className="assistant-send workspace-primary" onClick={() => send()} disabled={interactionBlocked || (!input.trim() && !attachedPhoto)} aria-label="Отправить сообщение">{loading ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}<span>Отправить</span></button>
                 </div>
               </div>
               <div className="assistant-compose-note"><span><MapPin size={11} />{targetName || "Текущая точка"}</span><span>Enter — отправить · Shift + Enter — новая строка</span></div>
@@ -2164,31 +2161,31 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
       </div>
       {clarifyModalOpen && pendingItems.length > 0 && (
         <div
-          className="assistant-dialog-overlay backdrop-blur-sm"
+          className="assistant-dialog-overlay"
           onClick={() => setClarifyModalOpen(false)}
           role="dialog"
           aria-label="Уточнения по закупке"
         >
           <div
-            className="assistant-dialog-panel shadow-lg"
+            className="assistant-dialog-panel"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-(--border) px-4 py-3">
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-white">Нужно уточнить</p>
-                <p className="truncate text-[11px] font-bold text-amber-300">
+                <p className="text-sm font-semibold text-(color:--text)">Нужно уточнить</p>
+                <p className="truncate text-[11px] font-bold text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))]">
                   {pendingItems.filter((x) => !x.resolved).length} {pluralPositions(pendingItems.filter((x) => !x.resolved).length, ["позиция", "позиции", "позиций"])} · остальное запишу сразу
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 {pendingPhoto && (
                   <button type="button" onClick={() => setZoomImage(pendingPhoto)}
-                    className="flex items-center gap-1 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-blue-200 transition hover:bg-white/15 active:scale-95">
+                    className="flex items-center gap-1 rounded-full bg-(--ui-field) px-3 py-1.5 text-[11px] font-semibold text-(color:--ui-accent) transition hover:bg-(--surface-hover)">
                     <ImagePlus size={13} strokeWidth={2.6} /> Фото
                   </button>
                 )}
                 <button type="button" onClick={() => setClarifyModalOpen(false)} aria-label="Свернуть"
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/15 active:scale-95">
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-(--ui-field) text-(color:--text-muted) transition hover:bg-(--surface-hover)">
                   <X size={18} strokeWidth={2.4} />
                 </button>
               </div>
@@ -2200,20 +2197,20 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
                 const q = normalizeQuestionText(x.questions || x.result?.questions) || shortQuestionForPending(x);
                 if (x.resolved) {
                   return (
-                    <div key={i} className="rounded-2xl border border-emerald-400/15 bg-emerald-500/[0.06] px-3.5 py-3">
-                      <p className="text-[14px] font-semibold text-white">{nm} — {x.computed?.quantity} {unitLabel(x.computed?.unit)}</p>
-                      <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300"><Check size={11} strokeWidth={3} /> уточнено</p>
+                    <div key={i} className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) px-3.5 py-3">
+                      <p className="text-[14px] font-semibold text-(color:--text)">{nm} — {x.computed?.quantity} {unitLabel(x.computed?.unit)}</p>
+                      <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-(--ui-field) px-1.5 py-0.5 text-[10px] font-semibold text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))]"><Check size={11} strokeWidth={3} /> уточнено</p>
                     </div>
                   );
                 }
                 const open = !!clarifyOpen[i];
                 return (
-                  <div key={i} className="rounded-2xl border border-white/[0.08] bg-slate-950/50 px-3.5 py-3">
-                    <p className="text-[14px] font-semibold text-white">{nm}</p>
-                    <p className="mt-1 whitespace-pre-line text-[12px] font-bold leading-snug text-amber-200/90">{q}</p>
+                  <div key={i} className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-3.5 py-3">
+                    <p className="text-[14px] font-semibold text-(color:--text)">{nm}</p>
+                    <p className="mt-1 whitespace-pre-line text-[12px] font-bold leading-snug text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))]">{q}</p>
                     {!open ? (
                       <button type="button" onClick={() => setClarifyOpen((p) => ({ ...p, [i]: true }))}
-                        className="mt-2.5 rounded-xl bg-amber-500/20 px-4 py-2 text-[12px] font-semibold text-amber-100 outline-none transition hover:bg-amber-500/30 active:scale-95 focus:outline-none focus-visible:outline-none">
+                        className="mt-2.5 rounded-[var(--ui-radius)] bg-(--ui-field) px-4 py-2 text-[12px] font-semibold text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))] outline-none transition hover:bg-(--surface-hover)">
                         Уточнить
                       </button>
                     ) : (
@@ -2229,15 +2226,15 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
                           }}
                           placeholder="Ваш ответ… напр. «пекинская капуста» или «250г»"
                           disabled={interactionBlocked}
-                          className="w-full rounded-xl border border-white/[0.08] bg-slate-950/70 px-3 py-2.5 text-[13px] font-bold text-white outline-none transition placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none focus-visible:outline-none disabled:opacity-50"
+                          className="w-full rounded-[var(--ui-radius)] border border-(--border) bg-(--ui-field) px-3 py-2.5 text-[13px] font-bold text-(color:--text) outline-none transition placeholder:text-(color:--text-muted) focus:border-(--ui-accent) disabled:opacity-50"
                         />
                         <div className="flex gap-2">
                           <button type="button" onClick={() => applyClarification(i)} disabled={interactionBlocked}
-                            className="flex-1 rounded-xl bg-amber-500 px-4 py-2.5 text-[12px] font-semibold text-white shadow-lg outline-none transition active:scale-95 focus:outline-none focus-visible:outline-none disabled:opacity-50">
+                            className="flex-1 rounded-[var(--ui-radius)] bg-(--ui-primary-bg) px-4 py-2.5 text-[12px] font-semibold text-(color:--ui-primary-ink) outline-none transition disabled:opacity-50">
                             {loading ? "Обрабатываю…" : "Готово"}
                           </button>
                           <button type="button" onClick={() => setClarifyOpen((p) => { const n = { ...p }; delete n[i]; return n; })}
-                            className="rounded-xl border border-white/[0.08] bg-white/5 px-4 py-2.5 text-[12px] font-semibold text-slate-200 transition hover:bg-white/10 active:scale-95">
+                            className="rounded-[var(--ui-radius)] border border-(--border) bg-(--ui-field) px-4 py-2.5 text-[12px] font-semibold text-(color:--text) transition hover:bg-(--surface-hover)">
                             Скрыть
                           </button>
                         </div>
@@ -2248,14 +2245,14 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
               })}
             </div>
 
-            <div className="flex shrink-0 gap-2 border-t border-white/[0.08] p-3">
+            <div className="flex shrink-0 gap-2 border-t border-(--border) p-3">
               <button type="button"
                 onClick={() => { clearPendingAssistantState({ setPendingItems, setPendingVisibility, setPendingMenuTypeCreation, setPendingPurchaseConfirmation }); setClarifyDraft({}); setClarifyOpen({}); setPendingPhoto(null); setMessages((p) => [...p, { role: "bot", text: "Ок, закрыла уточнения. Что дальше?" }]); }}
-                className="flex-1 rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-2.5 text-[12px] font-semibold text-red-300 transition hover:bg-red-500/20 active:scale-95">
+                className="flex-1 rounded-[var(--ui-radius)] border border-(--border) bg-(--ui-field) px-4 py-2.5 text-[12px] font-semibold text-[color-mix(in_oklab,var(--color-rose-400)_70%,var(--text))] transition hover:bg-(--surface-hover)">
                 Отменить всё
               </button>
               <button type="button" onClick={() => setClarifyModalOpen(false)}
-                className="flex-1 rounded-xl border border-white/[0.08] bg-white/[0.06] px-4 py-2.5 text-[12px] font-semibold text-white transition hover:bg-white/10 active:scale-95">
+                className="flex-1 rounded-[var(--ui-radius)] border border-(--border) bg-(--surface) px-4 py-2.5 text-[12px] font-semibold text-(color:--text) transition hover:bg-(--surface-hover)">
                 Свернуть
               </button>
             </div>
@@ -2265,20 +2262,20 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
 
       {zoomImage && (
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/85 p-4"
           onClick={() => setZoomImage(null)}
           role="dialog"
           aria-label="Просмотр фото"
         >
-          <img src={zoomImage} alt="Отправленное фото" className="max-h-full max-w-full rounded-2xl object-contain shadow-lg" onClick={(e) => e.stopPropagation()} />
+          <img src={zoomImage} alt="Отправленное фото" className="max-h-full max-w-full rounded-[var(--ui-radius-lg)] object-contain" onClick={(e) => e.stopPropagation()} />
           <button type="button" onClick={() => setZoomImage(null)} aria-label="Закрыть"
-            className="absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20 active:scale-95">
+            className="absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-(--ui-field) text-(color:--text) transition hover:bg-(--surface-hover)">
             <X size={22} strokeWidth={2.4} />
           </button>
         </div>
       )}
 
-      {clearConfirmOpen && <div className="assistant-dialog-overlay backdrop-blur-sm" onClick={() => setClearConfirmOpen(false)}><section className="assistant-dialog-panel assistant-clear-dialog shadow-lg" role="dialog" aria-modal="true" aria-labelledby="assistant-clear-title" onClick={(event) => event.stopPropagation()}><Trash2 size={28} /><h2 id="assistant-clear-title">Очистить переписку?</h2><p>Сообщения и незавершённые уточнения будут удалены из этого чата. Записанные закупки и расходы сохранятся.</p><div><button type="button" className="assistant-button" onClick={() => setClearConfirmOpen(false)}>Назад</button><button type="button" className="assistant-button assistant-danger" disabled={loading || photoParsing} onClick={() => { clearChat(); setClearConfirmOpen(false); }}>Очистить чат</button></div></section></div>}
+      {clearConfirmOpen && <div className="assistant-dialog-overlay" onClick={() => setClearConfirmOpen(false)}><section className="assistant-dialog-panel assistant-clear-dialog" role="dialog" aria-modal="true" aria-labelledby="assistant-clear-title" onClick={(event) => event.stopPropagation()}><Trash2 size={28} /><h2 id="assistant-clear-title">Очистить переписку?</h2><p>Сообщения и незавершённые уточнения будут удалены из этого чата. Записанные закупки и расходы сохранятся.</p><div><button type="button" className="assistant-button" onClick={() => setClearConfirmOpen(false)}>Назад</button><button type="button" className="assistant-button assistant-danger" disabled={loading || photoParsing} onClick={() => { clearChat(); setClearConfirmOpen(false); }}>Очистить чат</button></div></section></div>}
     </div>
   );
 }

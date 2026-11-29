@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -63,7 +64,9 @@ func TestAIModelCatalogFormats(t *testing.T) {
 type aiTestTransport func(*http.Request) (*http.Response, error)
 
 func (f aiTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-func TestAISettingsDraftSaveAndRestart(t *testing.T) {
+
+func aiSettingsTestDB(t *testing.T) *sql.DB {
+	t.Helper()
 	previousDB, previousClient, previousConfig := db, aiSettingsClient, aiConfigSnapshot.Load()
 	tdb, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
@@ -78,8 +81,46 @@ func TestAISettingsDraftSaveAndRestart(t *testing.T) {
 		tdb.Close()
 	})
 	wsExec(t, tdb, `CREATE TABLE users(id INTEGER PRIMARY KEY,account_id INTEGER,owner_account_id INTEGER,workspace_id INTEGER,data_account_id INTEGER,username TEXT,role TEXT)`)
-	wsExec(t, tdb, `INSERT INTO users VALUES(1,10,10,0,10,'owner','owner'),(2,10,10,0,10,'cashier','worker')`)
+	wsExec(t, tdb, `INSERT INTO users VALUES
+		(1,10,10,0,10,'owner','owner'),
+		(2,10,10,2,100002,'cashier','worker'),
+		(3,20,20,0,20,'other-owner','owner'),
+		(4,10,10,2,100002,'manager','branch_admin')`)
 	wsExec(t, tdb, `CREATE TABLE ai_settings(id INTEGER PRIMARY KEY,api_key TEXT,model TEXT,base_url TEXT,updated_at TEXT)`)
+	wsExec(t, tdb, `CREATE TABLE ai_account_settings (
+		owner_account_id INTEGER PRIMARY KEY,
+		api_key TEXT NOT NULL DEFAULT '',
+		model TEXT NOT NULL DEFAULT '',
+		base_url TEXT NOT NULL DEFAULT '',
+		vpn_mode TEXT NOT NULL DEFAULT 'default',
+		vpn_key TEXT NOT NULL DEFAULT '',
+		updated_at TEXT NOT NULL DEFAULT ''
+	)`)
+	return tdb
+}
+
+func aiSettingsTestRouter(userID *int) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("authedUserID", *userID) })
+	router.GET("/settings/ai", getAISettings)
+	router.PUT("/settings/ai", setAISettings)
+	router.POST("/settings/ai/test", testAISettings)
+	router.POST("/settings/ai/models", getAIModels)
+	router.POST("/ai/expense/parse", parseExpenseAI)
+	return router
+}
+
+func aiSettingsTestRequest(router *gin.Engine, method, path, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, r)
+	return w
+}
+
+func TestAISettingsDraftSaveAndRestart(t *testing.T) {
+	tdb := aiSettingsTestDB(t)
 	cfg := aiConfig{APIKey: "test-private-initial-key", Model: "initial-model", BaseURL: aiProviderURLs["odirouter"]}
 	aiConfigSnapshot.Store(&cfg)
 	calls := 0
@@ -103,20 +144,10 @@ func TestAISettingsDraftSaveAndRestart(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 	})}
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
 	user := 1
-	router.Use(func(c *gin.Context) { c.Set("authedUserID", user) })
-	router.GET("/settings/ai", getAISettings)
-	router.PUT("/settings/ai", setAISettings)
-	router.POST("/settings/ai/test", testAISettings)
-	router.POST("/settings/ai/models", getAIModels)
+	router := aiSettingsTestRouter(&user)
 	request := func(method, path, body string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, path, strings.NewReader(body))
-		r.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, r)
-		return w
+		return aiSettingsTestRequest(router, method, path, body)
 	}
 	result := request("GET", "/settings/ai", "")
 	if result.Code != 200 || strings.Contains(result.Body.String(), cfg.APIKey) {
@@ -138,7 +169,7 @@ func TestAISettingsDraftSaveAndRestart(t *testing.T) {
 	if result.Code != 200 || !strings.Contains(result.Body.String(), `"ok":true`) {
 		t.Fatalf("draft test failed %s", result.Body.String())
 	}
-	if currentAIConfig() != cfg || wsCount(t, tdb, "SELECT count(*) FROM ai_settings") != 0 {
+	if currentAIConfig() != cfg || wsCount(t, tdb, "SELECT count(*) FROM ai_account_settings") != 0 {
 		t.Fatal("testing a draft changed active/saved settings")
 	}
 	result = request("POST", "/settings/ai/models", `{"provider":"odirouter","page":2}`)
@@ -155,12 +186,13 @@ func TestAISettingsDraftSaveAndRestart(t *testing.T) {
 	}
 	aiSettingsClient.Transport = previousTransport
 	result = request("PUT", "/settings/ai", draft)
-	if result.Code != 200 || currentAIConfig().APIKey != "test-new-provider-key" {
-		t.Fatal("save failed")
+	if result.Code != 200 || currentAIConfig() != cfg {
+		t.Fatal("save failed or overwrote server defaults")
 	}
 	aiConfigSnapshot.Store(nil)
 	applyAISettingsFromDB()
-	if currentAIConfig().Model != "draft-model" || currentAIConfig().BaseURL != aiProviderURLs["openrouter"] {
+	saved, err := aiConfigForOwner(10)
+	if err != nil || saved.Model != "draft-model" || saved.BaseURL != aiProviderURLs["openrouter"] || saved.APIKey != "test-new-provider-key" {
 		t.Fatal("saved connection did not survive reload")
 	}
 }
@@ -186,7 +218,7 @@ func TestAIExpenseUsesSavedConnection(t *testing.T) {
 	defer server.Close()
 	cfg := aiConfig{APIKey: "saved-runtime-key", Model: "selected-model", BaseURL: server.URL + "/v1"}
 	aiConfigSnapshot.Store(&cfg)
-	result, err := callOpenAIExpenseParser("Test expense 25")
+	result, err := callOpenAIExpenseParser(context.Background(), currentAIConfig(), "Test expense 25")
 	if err != nil || result.Amount != 25 {
 		t.Fatalf("configured expense parser failed: %v %+v", err, result)
 	}

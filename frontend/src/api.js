@@ -234,7 +234,7 @@ async function request(url, options = {}) {
     }
 
     if (!res.ok) {
-      throw new Error(data?.error || `Ошибка сервера: ${res.status}`);
+      throw Object.assign(new Error(data?.error || `Ошибка сервера: ${res.status}`), { status: res.status });
     }
 
     return data;

@@ -29,7 +29,7 @@
           document.documentElement.setAttribute("data-theme", t);
           document.documentElement.style.colorScheme = t;
           // Применяем кастомное оформление (движок тем) до рендера — без вспышки.
-          var css = localStorage.getItem("sales_app_appearance_css");
+          var css = localStorage.getItem("sales_app_appearance_css_v2");
           if (css) {
             var s = document.createElement("style");
             s.id = "appearance-style";

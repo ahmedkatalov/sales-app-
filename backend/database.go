@@ -195,6 +195,7 @@ func createTables() {
 		discount_amount REAL DEFAULT 0,
 		total REAL DEFAULT 0,
 		items_json TEXT DEFAULT '[]',
+		addition_refs TEXT NOT NULL DEFAULT '[]',
 		created_at TEXT
 	);
 
@@ -203,6 +204,7 @@ func createTables() {
 		pending_sale_id INTEGER NOT NULL,
 		account_id INTEGER DEFAULT 1,
 		product_id INTEGER DEFAULT 0,
+		sale_item_index INTEGER NOT NULL DEFAULT -1,
 		warehouse_item_id INTEGER DEFAULT 0,
 		batch_id INTEGER DEFAULT 0,
 		quantity REAL DEFAULT 0,
@@ -436,9 +438,11 @@ func createTables() {
 		`ALTER TABLE stock_batches ADD COLUMN created_at TEXT DEFAULT ''`,
 		`ALTER TABLE sale_items ADD COLUMN cost REAL DEFAULT 0`,
 		`ALTER TABLE expenses ADD COLUMN account_id INTEGER DEFAULT 1`,
+		`ALTER TABLE pending_sales ADD COLUMN addition_refs TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE pending_sale_reservations ADD COLUMN pending_sale_id INTEGER DEFAULT 0`,
 		`ALTER TABLE pending_sale_reservations ADD COLUMN account_id INTEGER DEFAULT 1`,
 		`ALTER TABLE pending_sale_reservations ADD COLUMN product_id INTEGER DEFAULT 0`,
+		`ALTER TABLE pending_sale_reservations ADD COLUMN sale_item_index INTEGER NOT NULL DEFAULT -1`,
 		`ALTER TABLE pending_sale_reservations ADD COLUMN warehouse_item_id INTEGER DEFAULT 0`,
 		`ALTER TABLE pending_sale_reservations ADD COLUMN batch_id INTEGER DEFAULT 0`,
 		`ALTER TABLE pending_sale_reservations ADD COLUMN quantity REAL DEFAULT 0`,
@@ -516,10 +520,17 @@ func createTables() {
 		// точку класть заказ. Уникален; храним в настройках точки.
 		`ALTER TABLE account_settings ADD COLUMN order_intake_key TEXT DEFAULT ''`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_account_intake_key ON account_settings(order_intake_key) WHERE order_intake_key != ''`,
-		// Настройки ИИ прямо из приложения (ключ/модель/базовый URL) — чтобы менять
-		// провайдера (OpenRouter/odirouter/OpenAI) без правки .env на сервере. Одна
-		// строка (id=1) на весь сервер; значения перекрывают переменные окружения.
+		// Старое подключение остаётся резервным для компаний без своей настройки.
 		`CREATE TABLE IF NOT EXISTS ai_settings (id INTEGER PRIMARY KEY, api_key TEXT DEFAULT '', model TEXT DEFAULT '', base_url TEXT DEFAULT '', updated_at TEXT DEFAULT '')`,
+		`CREATE TABLE IF NOT EXISTS ai_account_settings (
+			owner_account_id INTEGER PRIMARY KEY,
+			api_key TEXT NOT NULL DEFAULT '',
+			model TEXT NOT NULL,
+			base_url TEXT NOT NULL,
+			vpn_mode TEXT NOT NULL DEFAULT 'default',
+			vpn_key TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL
+		)`,
 	}
 
 	for _, q := range migrations {

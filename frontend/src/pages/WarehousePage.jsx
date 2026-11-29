@@ -1,3 +1,4 @@
+import WorkspaceHeading from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, ArrowLeft, ArrowRight, Ban, Boxes, CheckCircle2, ChevronRight, Eye, EyeOff, History, Loader2, MapPin, Package, Plus, RefreshCw, RotateCcw, Search, Trash2, Wallet, X } from "lucide-react";
@@ -15,8 +16,8 @@ function StockBadge({ item }) {
 function WarehouseItemDetail({ item, blocked, onAction, onBack }) {
   const mode = item.controlMode || item.control_mode;
   return (
-    <div className="wh-detail wh-panel bg-white/[0.02] shadow-sm backdrop-blur-xl">
-      <header><span className="wh-item-icon"><Package size={21} /></span><div><p className="wh-eyebrow">Карточка сырья</p><h2>{item.name}</h2></div><button type="button" className="wh-icon-button wh-detail-back" onClick={onBack} aria-label="К списку сырья"><ArrowLeft size={17} /></button></header>
+    <div className="wh-detail wh-panel">
+      <header><span className="wh-item-icon"><Package size={21} /></span><div><h2>{item.name}</h2></div><button type="button" className="wh-icon-button wh-detail-back" onClick={onBack} aria-label="К списку сырья"><ArrowLeft size={17} /></button></header>
       <div className="wh-detail-balance"><StockBadge item={item} /><strong>{qty(item.quantity)}<small>{unitLabel(item.unit)}</small></strong><span>Текущий остаток по учёту</span>
         {item.minimum > 0 && <div className="wh-stock-level"><div><i style={{ width: `${Math.max(0, Math.min(100, item.quantity / item.minimum * 100))}%` }} /></div><span>Минимальный остаток<strong>{qty(item.minimum)} {unitLabel(item.unit)}</strong></span></div>}
       </div>
@@ -29,7 +30,7 @@ function WarehouseItemDetail({ item, blocked, onAction, onBack }) {
       </dl>
       {item.note && <p className="wh-detail-note">{item.note}</p>}
       <div className="wh-detail-actions">
-        <button type="button" className="wh-primary" disabled={blocked} onClick={() => onAction("purchase", item)}><Plus size={17} />Новая закупка</button>
+        <button type="button" className="wh-primary workspace-primary" disabled={blocked} onClick={() => onAction("purchase", item)}><Plus size={17} />Новая закупка</button>
         <div><button type="button" className="wh-button" disabled={blocked} onClick={() => onAction("inventory", item)}><RotateCcw size={15} />Пересчитать</button><button type="button" className="wh-button" disabled={blocked || item.hidden || item.quantity <= 0} onClick={() => onAction("writeoff", item)}><Ban size={15} />Списать</button></div>
         <button type="button" className="wh-button" onClick={() => onAction("history", item)}><History size={15} />Партии и закупки<ChevronRight size={14} /></button>
       </div>
@@ -42,11 +43,11 @@ function WarehouseAttention({ items, summary, available, onSelect, onFilter }) {
   const attention = sortWarehouse(items.filter((item) => !item.hidden && item.status !== "norm")).slice(0, 4);
   return (
     <div className="wh-attention">
-      <section className="wh-panel bg-white/[0.02] shadow-sm backdrop-blur-xl"><p className="wh-eyebrow">Контроль остатков</p><h2>Требуют внимания</h2>
+      <section className="wh-panel"><h2>Требуют внимания</h2>
         {attention.length ? <><div className="wh-attention-list">{attention.map((item) => <button type="button" key={item.id} onClick={() => onSelect(item)}><span><strong>{item.name}</strong><small>{STOCK_STATUSES[item.status]}</small></span><b className={`wh-quantity is-${item.status}`}>{qty(item.quantity)}<small>{unitLabel(item.unit)}</small></b><ChevronRight size={14} /></button>)}</div><button className="wh-text-button" type="button" onClick={() => onFilter("attention")}>Все проблемные позиции<ArrowRight size={14} /></button></> : <div className="wh-attention-empty"><CheckCircle2 size={25} /><p>{!available ? "Дождитесь загрузки данных" : summary.count ? "Остатки активных позиций в норме" : "Добавьте первую закупку, чтобы начать учёт"}</p></div>}
       </section>
-      <section className="wh-panel wh-health bg-white/[0.02]"><p className="wh-eyebrow">Активные позиции</p><h2>Состояние склада</h2><div className="wh-health-track">{Object.keys(STOCK_STATUSES).map((key) => <i key={key} className={`is-${key}`} style={{ width: `${summary.count ? summary.counts[key] / summary.count * 100 : 0}%` }} />)}</div><div className="wh-health-labels">{Object.entries(STOCK_STATUSES).map(([key, label]) => <button type="button" key={key} onClick={() => onFilter(key)}><i className={`is-${key}`} /><span>{label}</span><strong>{available ? summary.counts[key] : "—"}</strong></button>)}</div></section>
-      <Link to="/ai-warehouse" className="wh-assistant-link wh-panel bg-white/[0.02]"><Boxes size={20} /><span><strong>Закупка по накладной</strong><small>Прикрепите фото помощнику</small></span><ArrowRight size={16} /></Link>
+      <section className="wh-panel wh-health"><h2>Активные позиции</h2><div className="wh-health-track" aria-hidden="true">{Object.keys(STOCK_STATUSES).map((key) => <i key={key} className={`is-${key}`} style={{ width: `${summary.count ? summary.counts[key] / summary.count * 100 : 0}%` }} />)}</div><div className="wh-health-labels">{Object.entries(STOCK_STATUSES).map(([key, label]) => <button type="button" key={key} onClick={() => onFilter(key)}><i className={`is-${key}`} /><span>{label}</span><strong>{available ? summary.counts[key] : "—"}</strong></button>)}</div></section>
+      <Link to="/ai-warehouse" className="wh-assistant-link wh-panel"><Boxes size={20} /><span><strong>Закупка по накладной</strong><small>Прикрепите фото помощнику</small></span><ArrowRight size={16} /></Link>
     </div>
   );
 }
@@ -57,7 +58,7 @@ function WarehouseMovements({ movements, loaded, loading, error }) {
   const types = [...new Set(movements.map((movement) => warehouseMovement(movement).type))];
   const rows = movements.filter((movement) => (type === "all" || warehouseMovement(movement).type === type) && [movement.itemName, movement.item_name, movement.reason, movement.note].some((value) => String(value || "").toLowerCase().includes(search.trim().toLowerCase())));
   return (
-    <section className="wh-panel wh-movements bg-white/[0.02]" aria-label="Движения склада">
+    <section className="wh-panel wh-movements" aria-label="Движения склада">
       <div className="wh-section-heading"><div><h2>Движения склада <span>{loaded ? rows.length : "—"}</span></h2><p>Последние 300 приходов, продаж, списаний и корректировок.</p></div></div>
       <div className="wh-search-toolbar"><label className="wh-search"><Search size={17} /><input aria-label="Поиск движений склада" placeholder="Сырьё, причина или комментарий…" value={search} onChange={(event) => setSearch(event.target.value)} /></label><select aria-label="Вид движения" value={type} onChange={(event) => setType(event.target.value)}><option value="all">Все операции</option>{types.map((value) => <option key={value} value={value}>{warehouseMovement({ movementType: value }).label}</option>)}</select></div>
       {loading && !loaded ? <div className="wh-empty" role="status"><Loader2 size={25} className="animate-spin" /><p>Загружаем движения…</p></div> : !loaded && error ? <div className="wh-empty"><AlertTriangle size={28} /><h3>Движения пока недоступны</h3><p>Обновите данные склада.</p></div> : rows.length ? <div className="wh-movement-list">{rows.map((movement) => {
@@ -189,20 +190,26 @@ export default function WarehousePage({ workspaceName }) {
 
   return (
     <div className="warehouse-page pb-nav sm:pb-10">
-      <header className="wh-page-heading"><div><p className="wh-eyebrow">Запасы / учёт сырья</p><h1>Склад сырья</h1><p>Остатки, закупки и движение каждой позиции.</p><span className="wh-workspace"><MapPin size={13} />{pointName}</span></div><div className="wh-heading-actions"><button className="wh-icon-button" type="button" onClick={() => load()} disabled={busy || loading} aria-label="Обновить склад"><RefreshCw size={18} className={loading ? "animate-spin" : ""} /></button><button className="wh-button" type="button" onClick={() => open("writeoff")} disabled={blocked || !items.some((item) => !item.hidden && item.quantity > 0)}><Ban size={16} />Списание</button><button className="wh-primary" type="button" disabled={blocked} onClick={() => open("purchase")}><Plus size={18} />Новая закупка</button></div></header>
+      <WorkspaceHeading icon={Boxes} title="Склад сырья" description="Остатки, закупки и списания" context={<><MapPin size={13} />{pointName}</>}
+        actions={<>
+            <button className="wh-icon-button" type="button" onClick={() => load()} disabled={busy || loading} aria-label="Обновить склад"><RefreshCw size={18} className={loading ? "animate-spin" : ""} /></button>
+            <button className="wh-button" type="button" onClick={() => open("writeoff")} disabled={blocked || !items.some((item) => !item.hidden && item.quantity > 0)}><Ban size={16} />Списание</button>
+            <button className="wh-primary workspace-primary" type="button" disabled={blocked} onClick={() => open("purchase")}><Plus size={18} />Новая закупка</button>
+        </>}
+      />
       <WarehouseError>{loadError && `${loadError}${loaded ? " Показаны последние загруженные данные." : ""}`}</WarehouseError>
       {success && <div className="wh-success" role="status"><CheckCircle2 size={18} /><span>{success}</span><button type="button" aria-label="Скрыть сообщение" onClick={() => setSuccess("")}><X size={16} /></button></div>}
       {!dialog && <WarehouseError>{operationError}</WarehouseError>}
-      <section className="wh-metrics" aria-label="Сводка склада">
-        <div className="wh-panel bg-white/[0.02] shadow-sm"><span><Wallet size={16} />Стоимость остатков</span><strong>{loaded ? formatMoney(summary.value) : "—"}<small>₽</small></strong><p>По учёту · активные позиции</p></div>
-        <button type="button" className="wh-panel bg-white/[0.02]" onClick={() => focusStatus("all")}><span><Package size={16} />Позиций в учёте</span><strong>{loaded ? summary.count : "—"}</strong><p>{loaded ? `Ещё ${summary.hidden} скрыто` : loading ? "Загружаем склад" : "Данные не загружены"}</p></button>
-        <button type="button" className="wh-panel bg-white/[0.02]" onClick={() => focusStatus("attention")}><span><Boxes size={16} />Нужно пополнить</span><strong className={summary.attention ? "wh-caution" : ""}>{loaded ? summary.attention : "—"}</strong><p>Низкие, нулевые и отрицательные</p></button>
-        <button type="button" className="wh-panel bg-white/[0.02]" onClick={() => focusStatus("neg")}><span><AlertTriangle size={16} />В минусе</span><strong className={summary.counts.neg ? "wh-danger" : ""}>{loaded ? summary.counts.neg : "—"}</strong><p>Сверьте факт или добавьте закупку</p></button>
+      <section className="wh-metrics workspace-metrics" aria-label="Сводка склада">
+        <div className="wh-panel" data-emphasis><span><Wallet size={16} />Стоимость остатков</span><strong>{loaded ? formatMoney(summary.value) : "—"}<small>₽</small></strong><p>По учёту · активные позиции</p></div>
+        <button type="button" className="wh-panel" onClick={() => focusStatus("all")}><span><Package size={16} />Позиций в учёте</span><strong>{loaded ? summary.count : "—"}</strong><p>{loaded ? `Ещё ${summary.hidden} скрыто` : loading ? "Загружаем склад" : "Данные не загружены"}</p></button>
+        <button type="button" className="wh-panel" onClick={() => focusStatus("attention")}><span><Boxes size={16} />Нужно пополнить</span><strong className={summary.attention ? "wh-caution" : ""}>{loaded ? summary.attention : "—"}</strong><p>Низкие, нулевые и отрицательные</p></button>
+        <button type="button" className="wh-panel" onClick={() => focusStatus("neg")}><span><AlertTriangle size={16} />В минусе</span><strong className={summary.counts.neg ? "wh-danger" : ""}>{loaded ? summary.counts.neg : "—"}</strong><p>Сверьте факт или добавьте закупку</p></button>
       </section>
       <nav className="wh-view-tabs" aria-label="Разделы склада">{[["stock", "Остатки", Package], ["movements", "Движения", History], ["deleted", "История удалений", Trash2]].map(([key, label, Icon]) => <button type="button" key={key} aria-pressed={view === key} onClick={() => setView(key)}><Icon size={16} />{label}</button>)}</nav>
       {view === "deleted" ? <WarehouseDeleted refreshKey={refreshKey} /> : view === "movements" ? <WarehouseMovements movements={data.movements} loaded={loaded} loading={loading} error={loadError} /> : (
-        <div className="wh-stock-layout">
-          <section className="wh-stock wh-panel bg-white/[0.02] shadow-sm" ref={listRef} aria-label="Остатки сырья">
+        <div className={`wh-stock-layout${selected ? " has-selection" : ""}`}>
+          <section className="wh-stock wh-panel" ref={listRef} tabIndex={-1} aria-label="Остатки сырья">
             <div className="wh-section-heading"><div><h2>Остатки сырья <span>{loaded ? visible.length : "—"}</span></h2><p>Выберите позицию для просмотра и работы с остатком.</p></div></div>
             <div className="wh-search-toolbar"><label className="wh-search"><Search size={18} /><input aria-label="Найти сырьё" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Название, поставщик или комментарий…" />{search && <button type="button" aria-label="Очистить поиск сырья" onClick={() => setSearch("")}><X size={15} /></button>}</label><select aria-label="Видимость сырья" value={visibility} onChange={(event) => setVisibility(event.target.value)}><option value="active">Активные</option><option value="all">Включая скрытые</option><option value="hidden">Только скрытые</option></select></div>
             <div className="wh-stock-filters"><div role="group" aria-label="Статус остатка">{[["all", "Все"], ...Object.entries(STOCK_STATUSES)].map(([key, label]) => <button type="button" key={key} aria-pressed={status === key} onClick={() => setStatus(key)}>{label}<span>{counts[key]}</span></button>)}</div><select aria-label="Сортировка сырья" value={sort} onChange={(event) => setSort(event.target.value)}><option value="priority">Проблемные сверху</option><option value="deficit">По сумме пополнения</option><option value="value">По стоимости остатка</option><option value="name">По названию</option></select></div>
@@ -214,7 +221,13 @@ export default function WarehousePage({ workspaceName }) {
             </> : <div className="wh-empty">{!loaded && loadError ? <><AlertTriangle size={30} /><h3>Склад пока недоступен</h3><p>Обновите данные после восстановления соединения.</p><button className="wh-button" onClick={() => load()}>Попробовать снова</button></> : <><Package size={30} /><h3>{hasFilters ? "Сырьё не найдено" : "Добавьте первую закупку"}</h3><p>{hasFilters ? "Измените запрос, статус или видимость." : "После закупки здесь появятся количество и стоимость остатка."}</p>{hasFilters && <button type="button" className="wh-button" onClick={reset}>Сбросить фильтры</button>}</>}</div>}
             <footer className="wh-stock-footer">{loaded ? `Показано ${Math.min(limit, visible.length)} из ${visible.length} позиций` : "Данные пока не загружены"}<span>Количество — в единицах хранения</span></footer>
           </section>
-          <aside className="wh-stock-aside" ref={detailRef} tabIndex={-1} aria-label="Карточка сырья">{selected ? <WarehouseItemDetail item={selected} blocked={blocked} onAction={action} onBack={() => listRef.current?.scrollIntoView({ block: "start", behavior: "auto" })} /> : <WarehouseAttention items={items} summary={summary} available={loaded} onSelect={(item) => { reset(); select(item); }} onFilter={focusStatus} />}</aside>
+          <aside className="wh-stock-aside" ref={detailRef} tabIndex={-1} aria-label="Карточка сырья">{selected ? <WarehouseItemDetail item={selected} blocked={blocked} onAction={action} onBack={() => {
+            setSelectedId(null);
+            requestAnimationFrame(() => {
+              listRef.current?.focus({ preventScroll: true });
+              listRef.current?.scrollIntoView({ block: "start", behavior: "auto" });
+            });
+          }} /> : <WarehouseAttention items={items} summary={summary} available={loaded} onSelect={(item) => { reset(); select(item); }} onFilter={focusStatus} />}</aside>
         </div>
       )}
       {dialog?.kind === "purchase" && <WarehousePurchaseDialog item={dialog.item} items={data.items} workspaceName={pointName} busy={busy} error={operationError} onCheck={checkDuplicates} onSave={purchase} onClose={close} />}

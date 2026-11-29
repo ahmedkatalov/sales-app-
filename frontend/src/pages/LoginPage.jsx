@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowLeft, ArrowRight, Eye, EyeOff, KeyRound, LoaderCircle, Mail, ShieldCheck } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Eye, EyeOff, LoaderCircle, ShieldCheck } from 'lucide-react';
 import { post } from '../api';
 import EntryLayout from '../components/EntryLayout';
 import { authErrorMessage, otpDigits, otpPendingStore, otpSecondsLeft, validOtpPending } from '../utils/auth';
@@ -89,10 +89,9 @@ export default function LoginPage({ onAuth, request = post, pendingStore = otpPe
   };
 
   return <EntryLayout stage={step === 'otp' ? 2 : 1} themeControl={themeControl}>
-    <section className="entry-card backdrop-blur-xl" aria-labelledby="entry-title">
-      <div className="entry-step"><span>{step === 'otp' ? <Mail size={21} /> : <KeyRound size={21} />}</span><span>ШАГ {step === 'otp' ? '02' : '01'} / 03</span></div>
-      <h1 id="entry-title">{step === 'otp' ? 'Проверьте почту' : 'Войти в работу'}</h1>
-      <p className="entry-copy">{step === 'otp' ? <>Отправили код на <strong>{maskedEmail || 'ваш email'}</strong>. Введите шесть цифр из письма.</> : 'Введите данные вашего аккаунта. Затем подтвердите вход кодом из почты.'}</p>
+    <section className="entry-card" aria-labelledby="entry-title">
+      <h1 id="entry-title">{step === 'otp' ? 'Проверьте почту' : 'Вход в аккаунт'}</h1>
+      {step === 'otp' && <p className="entry-copy">Отправили код на <strong>{maskedEmail || 'ваш email'}</strong>. Введите шесть цифр из письма.</p>}
       {error && <div className="entry-feedback" role="alert"><AlertCircle size={18} /><span>{error}</span></div>}
       {step === 'credentials' ? <form className="entry-form" onSubmit={sendCode} aria-busy={busy} noValidate>
         <div className="entry-field"><label htmlFor="entry-username" className="entry-code-label">Логин или email</label>
@@ -104,7 +103,7 @@ export default function LoginPage({ onAuth, request = post, pendingStore = otpPe
           <button type="button" aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'} aria-pressed={showPassword} onClick={() => setShowPassword(v => !v)}>{showPassword ? <EyeOff size={19} /> : <Eye size={19} />}</button>
         </div>{fieldErrors.password && <small id="entry-password-error" className="entry-field-error">{fieldErrors.password}</small>}</div>
         <button className="entry-primary" type="submit" disabled={busy}>{busy && <LoaderCircle size={18} className="entry-spin" />}<span>{busy ? 'Отправляем код…' : 'Получить код'}</span>{!busy && <ArrowRight size={18} />}</button>
-        <p className="entry-note"><ShieldCheck size={15} />Вход в два шага: данные аккаунта и одноразовый код.</p>
+        <p className="entry-note"><ShieldCheck size={15} />Для подтверждения входа отправим код на почту.</p>
       </form> : <form className="entry-form" onSubmit={confirmCode} aria-busy={busy} noValidate>
         <label htmlFor="entry-code" className="entry-code-label">Код из письма</label>
         <input ref={codeRef} id="entry-code" className="entry-input entry-code-input" name="code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="000000" value={code} readOnly={busy} aria-describedby="entry-code-help" aria-invalid={!!error} onChange={e => { setCode(otpDigits(e.target.value)); setError(''); }} onPaste={e => { if (busy) return; e.preventDefault(); setCode(otpDigits(e.clipboardData.getData('text'))); setError(''); }} />
@@ -113,7 +112,7 @@ export default function LoginPage({ onAuth, request = post, pendingStore = otpPe
         <div className="entry-resend">{secondsLeft > 0 ? <span>Новый код через {secondsLeft} сек.</span> : <button type="button" className="entry-text-button" onClick={resendCode} disabled={busy}>Отправить код ещё раз</button>}</div>
         <button type="button" className="entry-text-button entry-back" disabled={busy} onClick={changeCredentials}><ArrowLeft size={15} />Изменить данные входа</button>
       </form>}
-      <div className="entry-help"><strong>{step === 'otp' ? 'Письмо не пришло?' : 'Нужен доступ или забыли пароль?'}</strong>{step === 'otp' ? 'Проверьте папку «Спам» и адрес почты, привязанный к логину. Если доступа к почте нет, обратитесь к владельцу.' : 'Обратитесь к владельцу аккаунта — он управляет логинами и доступом к точкам.'}</div>
+      <div className="entry-help"><strong>{step === 'otp' ? 'Письмо не пришло?' : 'Нужен доступ?'}</strong>{step === 'otp' ? 'Проверьте папку «Спам» и почту, привязанную к логину.' : 'Обратитесь к владельцу аккаунта.'}</div>
     </section>
   </EntryLayout>;
 }

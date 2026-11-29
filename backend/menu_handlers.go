@@ -188,17 +188,6 @@ func autoLinkWarehouseItemTx(tx *sql.Tx, accID int, name string) int {
 	return 0
 }
 
-func calculateRecipeCost(productID int, accID int) float64 {
-	var total float64
-	_ = db.QueryRow(`
-		SELECT IFNULL(SUM(r.quantity * w.unit_cost), 0)
-		FROM product_recipes r
-		JOIN warehouse_items w ON w.id = r.warehouse_item_id AND w.account_id = r.account_id
-		WHERE r.product_id = ? AND r.account_id = ?
-	`, productID, accID).Scan(&total)
-	return total
-}
-
 func getMenuProducts(c *gin.Context) {
 	rows, err := db.Query(`
 		SELECT 

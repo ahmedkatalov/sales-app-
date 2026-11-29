@@ -1,0 +1,53 @@
+.report-ui {
+  --report-main: var(--ui-accent);
+  --report-secondary: #82a59a;
+  --report-expense: #b59c83;
+  --report-neutral: var(--text-muted);
+  --report-wash: color-mix(in srgb, var(--report-main) 10%, var(--surface));
+}
+
+html[data-theme="light"] .report-ui {
+  --report-secondary: #4c7467;
+  --report-expense: #8b684b;
+}
+
+.report-ui svg.lucide { stroke-width: 1.65; flex-shrink: 0; }
+
+.report-share-bar {
+  display: flex;
+  overflow: hidden;
+  height: .45rem;
+  background: var(--surface-hover);
+  border-radius: var(--radius-sm);
+}
+
+.report-share-bar > span { flex: 0 0 auto; }
+.report-share-bar > span + span { border-inline-start: 1px solid var(--surface); }
+
+.report-payment-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .35rem 1rem;
+  margin: .95rem 0 .65rem;
+  color: var(--text-muted);
+  font-size: .78rem;
+}
+
+.report-payment-total > strong {
+  font-size: clamp(1.3rem, 1.1rem + 1vw, 2rem);
+  font-weight: 650;
+  color: var(--text);
+  line-height: 1.18;
+  letter-spacing: -.035em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.report-payment-total > strong > small {
+  margin-inline-start: .3em;
+  color: var(--text-muted);
+  font-weight: 450;
+  font-size: .56em;
+}
