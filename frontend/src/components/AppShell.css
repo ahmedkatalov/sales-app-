@@ -10,7 +10,7 @@
 .sh-sidebar-head { padding: .75rem .75rem .45rem; }
 .sh-sidebar-brand { display: flex; align-items: center; justify-content: space-between; gap: .4rem; margin-bottom: .7rem; padding-inline: .2rem; }
 .sh-brand { display: flex; align-items: center; gap: .5rem; font-size: 1.05rem; letter-spacing: -.055em; white-space: nowrap; }
-.sh-brand > svg { color: var(--text-muted); flex-shrink: 0; }
+.sh-brand > img { flex-shrink: 0; }
 .sh-brand strong { font-weight: 665; }
 .sh-brand strong > span { color: var(--text-muted); font-weight: 510; }
 .sh-workspace { width: 100%; min-width: 0; display: flex; align-items: center; gap: .55rem; padding: .4rem .5rem; text-align: left; border: 1px solid var(--border); border-radius: var(--ui-radius); color: var(--text); background: var(--ui-field); }

@@ -11,9 +11,12 @@
  *
  * Чтобы принудительно обновить кэш у всех — поднимите VERSION.
  */
-const VERSION = 'v3';
+const VERSION = 'v4';
 const CACHE = `okvion-sales-${VERSION}`;
-const SHELL = ['/', '/manifest.webmanifest', '/pwa-192.png', '/pwa-512.png', '/apple-touch-icon.png'];
+const SHELL = [
+  '/', '/manifest.webmanifest', '/favicon.svg?v=2', '/pwa-192.png?v=2',
+  '/pwa-512.png?v=2', '/maskable-512.png?v=2', '/apple-touch-icon.png?v=2',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
@@ -50,7 +53,7 @@ const OFFLINE_HTML =
   '<!doctype html><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width,initial-scale=1">' +
   '<body style="font-family:system-ui,-apple-system,sans-serif;background:#060c1c;color:#e2e8f0;display:grid;place-items:center;height:100vh;margin:0;text-align:center">' +
-  '<div><div style="font-size:56px">☕️</div>' +
+  '<div><img src="/favicon.svg?v=2" alt="Okvion Sales" width="56" height="56">' +
   '<h1 style="margin:12px 0 6px;font-size:20px">Нет соединения</h1>' +
   '<p style="opacity:.65;margin:0">Проверьте интернет и обновите страницу.</p></div></body>';
 

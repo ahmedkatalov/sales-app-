@@ -44,7 +44,7 @@ export default function WorkspaceSelectPage({ session, onSelect, onLogout, loadW
   };
   const filtered = workspaces.filter(ws => ws.name.toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru')));
 
-  return <EntryLayout stage={3} workspace themeControl={themeControl}>
+  return <EntryLayout workspace themeControl={themeControl}>
     <div className="entry-workspace-heading">
       <h1>Выберите рабочую точку</h1>
       <div className="entry-account"><UserRound size={18} aria-hidden="true" /><span>{session?.username || 'Пользователь'}</span></div>

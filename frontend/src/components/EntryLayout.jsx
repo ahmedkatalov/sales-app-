@@ -1,25 +1,23 @@
-import { Check, Layers3, Mail, Store, UserRound } from 'lucide-react';
 import ThemeToggle from './ThemeToggle';
 import './EntryLayout.css';
 
-const STEPS = [{ label: 'Вход в аккаунт', Icon: UserRound }, { label: 'Код из почты', Icon: Mail }, { label: 'Выбор точки', Icon: Store }];
-
-export default function EntryLayout({ children, stage = 1, workspace = false, themeControl }) {
-  return <div className={`entry-page${workspace ? ' entry-workspaces' : ''}`}>
+export default function EntryLayout({ children, workspace = false, themeControl }) {
+  return <div className={`entry-page ${workspace ? 'entry-workspaces' : 'entry-signin'}`}>
     <header className="entry-header">
-      <div className="entry-brand"><span><Layers3 size={24} strokeWidth={1.7} /></span><div>okvion <small>sales</small></div></div>
+      <div className="entry-brand">
+        <img src="/favicon.svg?v=2" width="42" height="42" alt="" />
+        <div>Okvion <small>Sales</small></div>
+      </div>
       {themeControl || <ThemeToggle />}
     </header>
+
+    {!workspace && <aside className="entry-intro" aria-labelledby="entry-intro-title">
+      <div className="entry-intro-copy">
+        <h2 id="entry-intro-title">Касса и склад<br /> в одной системе</h2>
+        <p>Продажи, остатки и отчёты по всем точкам.</p>
+      </div>
+    </aside>}
     <main className="entry-main">
-      {!workspace && <section className="entry-intro" aria-label="Вход в Okvion Sales">
-        <h2>Рабочее пространство</h2>
-        <ol className="entry-journey" aria-label="Этапы входа">
-          {STEPS.map(({ label, Icon }, index) => <li key={label} aria-current={stage === index + 1 ? 'step' : undefined}>
-            {stage > index + 1 ? <Check size={19} aria-hidden="true" /> : <Icon size={19} aria-hidden="true" />}
-            <span>{label}</span>
-          </li>)}
-        </ol>
-      </section>}
       <div className="entry-content">{children}</div>
     </main>
   </div>;

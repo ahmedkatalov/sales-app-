@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowLeft, ArrowRight, Eye, EyeOff, LoaderCircle, ShieldCheck } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Eye, EyeOff, LoaderCircle } from 'lucide-react';
 import { post } from '../api';
 import EntryLayout from '../components/EntryLayout';
 import { authErrorMessage, otpDigits, otpPendingStore, otpSecondsLeft, validOtpPending } from '../utils/auth';
@@ -33,7 +33,6 @@ export default function LoginPage({ onAuth, request = post, pendingStore = otpPe
   useEffect(() => {
     if (step === 'otp') codeRef.current?.focus();
     else if (username) passwordRef.current?.focus();
-    else usernameRef.current?.focus();
   // Focus on the new step only, without stealing focus during typing.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
@@ -88,10 +87,14 @@ export default function LoginPage({ onAuth, request = post, pendingStore = otpPe
     pendingStore.clear(); setStep('credentials'); setCode(''); setError(''); setFieldErrors({});
   };
 
-  return <EntryLayout stage={step === 'otp' ? 2 : 1} themeControl={themeControl}>
-    <section className="entry-card" aria-labelledby="entry-title">
+  return <EntryLayout themeControl={themeControl}>
+    <section className="entry-signin-panel" aria-labelledby="entry-title">
+      <div className="entry-progress">
+        <span className="entry-progress-track" data-complete={step === 'otp'} aria-hidden="true"><i /><i /></span>
+        <span>Шаг {step === 'otp' ? 2 : 1} из 2</span>
+      </div>
       <h1 id="entry-title">{step === 'otp' ? 'Проверьте почту' : 'Вход в аккаунт'}</h1>
-      {step === 'otp' && <p className="entry-copy">Отправили код на <strong>{maskedEmail || 'ваш email'}</strong>. Введите шесть цифр из письма.</p>}
+      <p className="entry-copy">{step === 'otp' ? <>Отправили код на <strong>{maskedEmail || 'ваш email'}</strong>. Введите шесть цифр из письма.</> : 'После проверки пароля отправим код на почту.'}</p>
       {error && <div className="entry-feedback" role="alert"><AlertCircle size={18} /><span>{error}</span></div>}
       {step === 'credentials' ? <form className="entry-form" onSubmit={sendCode} aria-busy={busy} noValidate>
         <div className="entry-field"><label htmlFor="entry-username" className="entry-code-label">Логин или email</label>
@@ -103,7 +106,6 @@ export default function LoginPage({ onAuth, request = post, pendingStore = otpPe
           <button type="button" aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'} aria-pressed={showPassword} onClick={() => setShowPassword(v => !v)}>{showPassword ? <EyeOff size={19} /> : <Eye size={19} />}</button>
         </div>{fieldErrors.password && <small id="entry-password-error" className="entry-field-error">{fieldErrors.password}</small>}</div>
         <button className="entry-primary" type="submit" disabled={busy}>{busy && <LoaderCircle size={18} className="entry-spin" />}<span>{busy ? 'Отправляем код…' : 'Получить код'}</span>{!busy && <ArrowRight size={18} />}</button>
-        <p className="entry-note"><ShieldCheck size={15} />Для подтверждения входа отправим код на почту.</p>
       </form> : <form className="entry-form" onSubmit={confirmCode} aria-busy={busy} noValidate>
         <label htmlFor="entry-code" className="entry-code-label">Код из письма</label>
         <input ref={codeRef} id="entry-code" className="entry-input entry-code-input" name="code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="000000" value={code} readOnly={busy} aria-describedby="entry-code-help" aria-invalid={!!error} onChange={e => { setCode(otpDigits(e.target.value)); setError(''); }} onPaste={e => { if (busy) return; e.preventDefault(); setCode(otpDigits(e.clipboardData.getData('text'))); setError(''); }} />

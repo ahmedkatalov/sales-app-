@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ChevronRight, Layers3, LayoutPanelTop, LogOut, Menu, PanelLeft, PanelLeftClose, PanelLeftOpen, Search, Settings, UserRound } from 'lucide-react';
+import { ChevronRight, LayoutPanelTop, LogOut, Menu, PanelLeft, PanelLeftClose, PanelLeftOpen, Search, Settings, UserRound } from 'lucide-react';
 import ThemeToggle from './ThemeToggle';
 import WorkspaceSwitcher from './WorkspaceSwitcher';
 import NavigationDialog from './NavigationDialog';
@@ -40,7 +40,7 @@ export default function AppShell({ children, links = [], session, workspace, pro
       <aside className="sh-sidebar">
         <div className="sh-sidebar-head">
           <div className="sh-sidebar-brand">
-            <span className="sh-brand"><Layers3 size={20} strokeWidth={1.8} /><strong>okvion<span> sales</span></strong></span>
+            <span className="sh-brand"><img src="/favicon.svg?v=2" width="26" height="26" alt="" /><strong>Okvion<span> Sales</span></strong></span>
             <button type="button" className="sh-icon-button sh-collapse-button" aria-label={sidebarOpen ? 'Свернуть боковое меню' : 'Развернуть боковое меню'} title={sidebarOpen ? 'Свернуть боковое меню' : 'Развернуть боковое меню'} onClick={onToggleSidebar}>
               {sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
             </button>
