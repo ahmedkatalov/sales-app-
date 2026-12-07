@@ -12,6 +12,9 @@ const p83 = {
   flowControl: "0000ff03-0000-1000-8000-00805f9b34fb",
 };
 const p83StatusRequest = Uint8Array.of(0x64, 0x10, 0, 0, 0, 0, 0, 0, 0, 0x9b);
+const p83StatusReply = 0xff;
+// Printing, cutting, feeding, receiving a job, or busy in the activity byte.
+const p83BusyFlags = 0xc7;
 // Fits the payload of the minimum BLE ATT MTU.
 const chunkSize = 20;
 const unavailable = "Этот браузер не может подключиться к BLE-принтеру.";
@@ -180,14 +183,30 @@ async function readP83Status(active) {
     next.set(packet);
     next.set(chunk, packet.length);
     packet = next;
-    if (packet.length < 5) return;
-    const payloadLength = packet[3] | (packet[4] << 8);
-    if (packet[0] !== 0x64 || payloadLength < 3 || payloadLength > 128) {
-      packet = new Uint8Array();
-      return;
+    while (packet.length >= 5) {
+      const start = packet.indexOf(0x64);
+      if (start !== 0) {
+        packet = packet.subarray(start < 0 ? packet.length : start);
+        continue;
+      }
+      const payloadLength = packet[3] | (packet[4] << 8);
+      if (payloadLength > 128) {
+        packet = packet.subarray(1);
+        continue;
+      }
+      const frameLength = payloadLength + 10;
+      if (packet.length < frameLength) return;
+      if (packet[frameLength - 1] !== 0x9b) {
+        packet = packet.subarray(1);
+        continue;
+      }
+      // Other printer notifications can arrive before the status reply.
+      if (packet[1] === p83StatusReply && payloadLength >= 3) {
+        finish({ activity: packet[5], faults: packet[7] });
+        return;
+      }
+      packet = packet.subarray(frameLength);
     }
-    const lastByte = payloadLength + 9;
-    if (packet.length > lastByte && packet[lastByte] === 0x9b) finish(packet[7]);
   };
   characteristic.addEventListener("characteristicvaluechanged", onData);
   active.cancelStatusRead = () => finish(null);
@@ -220,11 +239,11 @@ export async function sendBluetoothPrinterData(data, model = "system") {
   try {
     const status = model === "p83" ? await readP83Status(active) : null;
     requireConnection(active);
-    if (status != null) {
-      if (status & 1) throw new Error("Закройте крышку принтера P83 и повторите печать.");
-      if (status & 8) throw new Error("Вставьте бумагу в P83 и повторите печать.");
-      if (status & 4) throw new Error("P83 перегрелся. Дайте ему остыть и повторите печать.");
-      if (!(status & 128)) throw new Error("P83 занят. Дождитесь окончания печати и повторите попытку.");
+    if (status) {
+      if (status.faults & 1) throw new Error("Закройте крышку принтера P83 и повторите печать.");
+      if (status.faults & 8) throw new Error("Вставьте бумагу в P83 и повторите печать.");
+      if (status.faults & 4) throw new Error("P83 перегрелся. Дайте ему остыть и повторите печать.");
+      if (status.activity & p83BusyFlags) throw new Error("P83 занят. Дождитесь окончания печати и повторите попытку.");
     }
     for (const frame of frames) await writePrinterFrame(active, frame);
     requireConnection(active);
