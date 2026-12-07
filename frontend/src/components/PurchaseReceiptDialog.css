@@ -1,0 +1,61 @@
+.purchase-receipt {
+  border: 1px solid var(--ui-rule, var(--border));
+  border-radius: var(--ui-radius, var(--radius-md));
+  background: var(--surface-opaque);
+  padding: clamp(.85rem, 3vw, 1.15rem);
+  font-size: .85rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.purchase-receipt header { display: grid; gap: .25rem; }
+.purchase-receipt header strong { font-size: 1.05rem; }
+.purchase-receipt header p, .purchase-receipt-items small { color: var(--text-muted); font-size: .78rem; }
+.purchase-receipt-items, .purchase-receipt-totals { border-top: 1px solid var(--ui-rule, var(--border)); padding-top: .65rem; margin-top: .8rem; }
+.purchase-receipt-items li, .purchase-receipt-totals > div { display: flex; justify-content: space-between; gap: .8rem; }
+.purchase-receipt-items li + li, .purchase-receipt-totals > div + div { margin-top: .45rem; }
+.purchase-receipt-items small { display: block; }
+.purchase-receipt-items span, .purchase-receipt-totals dd { text-align: right; white-space: nowrap; }
+.purchase-receipt-paid { font-size: 1rem; font-weight: 650; }
+.purchase-receipt-status { margin-bottom: .85rem; color: var(--text-muted); font-size: .85rem; }
+.purchase-receipt-status.is-error { color: var(--color-rose-400); }
+.purchase-receipt-actions { display: flex; justify-content: flex-end; gap: .55rem; flex-wrap: wrap; }
+.purchase-receipt-actions button { min-height: 2.75rem; touch-action: manipulation; }
+.purchase-receipt-send { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; border: 1px solid var(--border); border-radius: var(--ui-radius); padding: .6rem .8rem; color: var(--text); background: var(--ui-field); font-size: .83rem; font-weight: 600; }
+.purchase-receipt-send:hover:not(:disabled) { background: var(--surface-hover); }
+.purchase-receipt-send:disabled { opacity: .6; }
+.purchase-receipt-send:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 3px; }
+.purchase-receipt-print { display: none; }
+
+@page okvion-purchase {
+  margin: 6mm 4mm;
+}
+
+@media print {
+  html:has(.purchase-receipt-print), body:has(> .purchase-receipt-print) {
+    color: #000 !important;
+    background: #fff !important;
+    overflow: visible !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+  }
+  body:has(> .purchase-receipt-print) > :not(.purchase-receipt-print) { display: none !important; }
+  .purchase-receipt-print {
+    display: block !important;
+    width: min(100%, 74mm);
+    page: okvion-purchase;
+    --text-muted: #222;
+    --ui-rule: #555;
+  }
+  .purchase-receipt-print .purchase-receipt {
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    color: #000;
+    background: #fff;
+    font: 9pt/1.35 system-ui, sans-serif;
+  }
+  .purchase-receipt-print .purchase-receipt header strong, .purchase-receipt-print .purchase-receipt-paid { font-size: 11pt; }
+  .purchase-receipt-print .purchase-receipt header p, .purchase-receipt-print .purchase-receipt-items small { font-size: 8pt; }
+  .purchase-receipt-print .purchase-receipt-items li, .purchase-receipt-print .purchase-receipt-totals { break-inside: avoid; }
+}

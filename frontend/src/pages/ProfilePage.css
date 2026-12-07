@@ -81,6 +81,11 @@
 .pr-secret { display: flex; gap: .4rem; align-items: center; margin-top: .5rem; }
 .pr-secret > input { margin-top: 0; flex: 1; min-width: 0; }
 .pr-settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--pr-gap); align-items: start; }
+.pr-printer-panels { display: grid; gap: var(--pr-gap); }
+.pr-receipts-enable { display: inline-flex; align-items: center; gap: .6rem; padding: .5rem 0; margin-bottom: .8rem; font-size: .8rem; cursor: pointer; }
+.pr-receipts-enable input { width: 1.15rem; height: 1.15rem; accent-color: var(--ui-primary-bg); }
+.pr-receipts-token { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; justify-content: space-between; font-size: .73rem; color: var(--text-muted); }
+.pr-receipts-panel .pr-feedback, .pr-receipts-panel .pr-field-error { margin-block: .85rem 0; }
 .pr-ai-panel { grid-column: 1 / -1; }
 .pr-day-example { display: flex; align-items: flex-start; gap: .7rem; padding: 1rem; background: var(--surface-2); border: 1px solid var(--ui-rule, var(--border)); border-radius: var(--ui-radius, var(--radius-lg)); margin-block: 1rem; }
 .pr-day-example > svg { flex-shrink: 0; color: var(--pr-accent); margin-top: .1rem; }
@@ -90,7 +95,7 @@
 .pr-endpoint { border-top: 1px solid var(--border); padding-top: 1rem; margin-top: 1.2rem; }
 .pr-endpoint span { display: block; font-size: .6rem; color: var(--text-muted); }
 .pr-endpoint code { display: block; font-size: .63rem; overflow-wrap: anywhere; line-height: 1.9; margin-top: .35rem; }
-.pr-settings-grid .pr-actions { margin-top: .9rem; }
+:is(.pr-settings-grid, .pr-printer-panels) .pr-actions { margin-top: .9rem; }
 .pr-search { display: flex; align-items: center; gap: .6rem; padding: .65rem .85rem; min-height: 2.85rem; border: 1px solid var(--border); border-radius: var(--ui-radius, var(--radius-lg)); background: var(--surface-2); color: var(--text-muted); margin-bottom: 1rem; }
 .pr-search input { min-width: 0; width: 100%; border: 0; background: none; font-size: .73rem; color: var(--text); outline: none; }
 .pr-search:focus-within { outline: 2px solid var(--pr-accent); outline-offset: 2px; }

@@ -9,6 +9,7 @@ import {
 import { del, get, post } from "../api";
 import { businessISO, formatMoney, num, prettyName } from "../utils/format";
 import Modal from "./Modal";
+import PurchaseReceiptDialog from "./PurchaseReceiptDialog";
 import "./PendingPaymentsWorkspace.css";
 
 const createdAt = (sale) => sale.createdAt || sale.created_at || "";
@@ -155,6 +156,7 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
   const [cancelSale, setCancelSale] = useState(null);
   const [cancelError, setCancelError] = useState("");
   const [success, setSuccess] = useState(initialMessage);
+  const [purchaseReceipt, setPurchaseReceipt] = useState(null);
   const operationRef = useRef(false);
   const requestSeq = useRef(0);
   const detailRef = useRef(null);
@@ -220,9 +222,9 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
   const stale = !!error;
 
   useEffect(() => {
-    onCloseBlockedChange?.(busy || cancelSale !== null);
+    onCloseBlockedChange?.(busy || cancelSale !== null || purchaseReceipt !== null);
     return () => onCloseBlockedChange?.(false);
-  }, [busy, cancelSale, onCloseBlockedChange]);
+  }, [busy, cancelSale, purchaseReceipt, onCloseBlockedChange]);
 
   const selectSale = (sale) => {
     if (operationRef.current) return;
@@ -267,6 +269,7 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
       const paid = await post(`/pending-sales/${sale.id}/confirm`, { ...payment, revision: sale.revision ?? 0 });
       removeFromQueue(sale.id);
       setSuccess(`Чек №${sale.id} оплачен · ${formatMoney(paid?.total ?? sale.total)} ₽ · ${payment.paymentType === "cash" ? "наличные" : "перевод"}`);
+      if (paid?.receipt) setPurchaseReceipt(paid.receipt);
     } catch (error) {
       setActionError({ id: sale.id, message: error?.message || "Не удалось принять оплату. Обновите список и проверьте статус чека." });
       refresh = error?.status === 409;
@@ -426,6 +429,7 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
           <div className="pending-cancel-actions"><button type="button" className="pending-button" onClick={() => setCancelSale(null)} disabled={busy}>Оставить чек</button><button type="button" className="pending-button pending-cancel-confirm" onClick={cancel} disabled={busy}>{busy ? "Отменяем…" : "Отменить чек"}</button></div>
         </Modal>
       )}
+      {purchaseReceipt && <PurchaseReceiptDialog saleId={purchaseReceipt.saleId} initialReceipt={purchaseReceipt} onClose={() => setPurchaseReceipt(null)} />}
     </div>
   );
 }

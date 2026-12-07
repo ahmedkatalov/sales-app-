@@ -2,19 +2,22 @@ import "./POSPage.css";
 import "./POSDialogs.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { del, get, getSession, post } from "../api";
 import Modal from "../components/Modal";
 import PendingPaymentsModal from "../components/PendingPaymentsModal";
+import PrinterConnection from "../components/PrinterConnection";
+import PurchaseReceiptDialog from "../components/PurchaseReceiptDialog";
 import { asArray, formatMoney, money, num, businessISO, prettyName } from "../utils/format";
 import { UNIT_LABELS, getWarehouseUnitCost } from "../utils/menu";
 import { useIngredientSuggest } from "../hooks/useIngredientSuggest";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import useDialogFocus from "../utils/useDialogFocus";
+import { useBluetoothPrinter } from "../utils/bluetoothPrinter";
 import {
   AlertTriangle, ArrowRight, Banknote, Check, ChevronLeft, ChevronRight, ClipboardList,
   Clock, Clock3, Coffee, CreditCard, Croissant, CupSoda, HandCoins, LayoutGrid, Lightbulb,
-  MapPin, MessageSquare, Minus, Package, PenLine, Plus, Receipt, ReceiptText, Search, Settings, Trash2, UserRound,
+  MapPin, MessageSquare, Minus, Package, PenLine, Plus, Printer, Receipt, ReceiptText, Search, Settings, Trash2, UserRound,
   Utensils, Wallet, X,
 } from "lucide-react";
 
@@ -230,7 +233,7 @@ export default function POSPage(props) {
   return <Register key={routeOrderId ?? "new"} {...props} routeOrderId={routeOrderId} />;
 }
 
-function Register({ currentProfile, ownerName, openProfile, isWorker, employees = [], onProfileChange, onExit, routeOrderId }) {
+function Register({ currentProfile, ownerName, openProfile, isWorker, employees = [], onProfileChange, onExit, routeOrderId, receiptSettingsPath }) {
   const navigate = useNavigate();
   const session = getSession();
   const isWorkspaceUser =
@@ -365,6 +368,10 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [receiptsLoading, setReceiptsLoading] = useState(false);
   const [receiptsDay, setReceiptsDay] = useState("today"); // 'today' | 'yesterday'
   const [receiptsSales, setReceiptsSales] = useState([]);
+  const [printerModal, setPrinterModal] = useState(false);
+  const printerConnected = useBluetoothPrinter().status === "connected";
+  const [receiptIssuing, setReceiptIssuing] = useState(false);
+  const [purchaseReceipt, setPurchaseReceipt] = useState(null);
   const loadReceipts = async (day) => {
     setReceiptsLoading(true);
     try {
@@ -377,7 +384,14 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       setReceiptsLoading(false);
     }
   };
-  const openReceipts = () => { setReceiptsModal(true); setReceiptsDay("today"); setReceiptsSales([]); loadReceipts("today"); };
+  const openReceipts = () => {
+    setReceiptsModal(true);
+    setReceiptsDay("today");
+    setReceiptsSales([]);
+    setReceiptIssuing(false);
+    loadReceipts("today");
+    get("/receipts/status").then((result) => setReceiptIssuing(result?.enabled === true)).catch(() => {});
+  };
   const switchReceiptsDay = (day) => { setReceiptsDay(day); loadReceipts(day); };
 
   // «К оплате» прямо из кассы: счётчик отложенных чеков + модалка приёма оплаты.
@@ -1116,7 +1130,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       if (!saleClientRef.current) {
         saleClientRef.current = crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
       }
-      await post("/sales", salePayload({
+      const completed = await post("/sales", salePayload({
         cardId: mode === "transfer" ? Number(cardId) : 0,
         paymentType: mode,
         cashGiven: mode === "cash" ? (paidAmount === "" ? total : num(paidAmount)) : 0,
@@ -1132,6 +1146,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
         refreshOrders();
       }
       await resetSale();
+      if (completed?.receipt) setPurchaseReceipt({ saleId: completed.receipt.saleId, initialReceipt: completed.receipt });
       window.notify?.(mode === "debt" ? "Долг сохранён" : "Продажа сохранена", "success");
     } catch (e) {
       setError(e?.message || "Не удалось провести продажу. Попробуйте снова.");
@@ -1197,6 +1212,11 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
               </button>}
             </div>
             {!editingOrder && <div className="pos-header-tools">
+              <button type="button" className="pos-icon-button pos-printer-button" onClick={() => setPrinterModal(true)}
+                aria-label={printerConnected ? "Принтер подключён. Открыть настройки принтера" : "Настройки принтера"}
+                title="Настройки принтера" aria-haspopup="dialog">
+                <Printer size={18} /><span>Принтер</span>{printerConnected && <i aria-hidden="true" />}
+              </button>
               <button type="button" onClick={openCashCheck} className="pos-header-cash"><Wallet size={17} /><span>Наличные<strong>{cashShift ? `${formatMoney(cashShift.expectedCash)} ₽` : "Открыть смену"}</strong></span></button>
               <div className="pos-seller">
                 <UserRound size={18} aria-hidden="true" />
@@ -1413,30 +1433,27 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
               )}
               {safe_cart.length ? safe_cart.map((item) => (
                 <div className="pos-cart-line" key={item.productId}>
-                  <div className="pos-cart-line-title">
-                    <strong>{prettyName(item.name)}</strong>
-                    <button
-                      type="button"
-                      disabled={additionsLocked}
-                      onClick={() => setDraftItems((items) => items.filter((entry) => entry.productId !== item.productId))}
-                      aria-label={`Убрать ${prettyName(item.name)} из чека`}
-                    >
-                      <X size={15} />
+                  <strong className="pos-cart-line-name">{prettyName(item.name)}</strong>
+                  <span className="pos-cart-unit-price">{formatMoney(item.price)}&nbsp;₽/шт.</span>
+                  <div className="pos-quantity-control">
+                    <button type="button" disabled={additionsLocked} onClick={() => decreaseCartItem(item.productId)} aria-label={`Уменьшить количество ${prettyName(item.name)}`}>
+                      <Minus size={15} />
+                    </button>
+                    <strong>{item.qty}</strong>
+                    <button type="button" disabled={additionsLocked} onClick={() => increaseCartItem(item.productId)} aria-label={`Увеличить количество ${prettyName(item.name)}`}>
+                      <Plus size={15} />
                     </button>
                   </div>
-                  <div className="pos-cart-line-controls">
-                    <span>{formatMoney(item.price)} ₽ / шт.</span>
-                    <div className="pos-quantity-control">
-                      <button type="button" disabled={additionsLocked} onClick={() => decreaseCartItem(item.productId)} aria-label={`Уменьшить количество ${prettyName(item.name)}`}>
-                        <Minus size={15} />
-                      </button>
-                      <strong>{item.qty}</strong>
-                      <button type="button" disabled={additionsLocked} onClick={() => increaseCartItem(item.productId)} aria-label={`Увеличить количество ${prettyName(item.name)}`}>
-                        <Plus size={15} />
-                      </button>
-                    </div>
-                    <b>{formatMoney(lineTotal(item))} ₽</b>
-                  </div>
+                  <b className="pos-cart-line-total">{formatMoney(lineTotal(item))}&nbsp;₽</b>
+                  <button
+                    type="button"
+                    className="pos-cart-line-remove"
+                    disabled={additionsLocked}
+                    onClick={() => setDraftItems((items) => items.filter((entry) => entry.productId !== item.productId))}
+                    aria-label={`Убрать ${prettyName(item.name)} из чека`}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
                 </div>
               )) : (
                 <div className="pos-cart-empty">
@@ -1864,6 +1881,12 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                           {num(s.changeAmount) > 0 && (
                             <p className="mt-1.5 text-[11px] font-medium pos-dialog-muted">Сдача: {formatMoney(s.changeAmount)}</p>
                           )}
+                          {receiptIssuing && ["cash", "transfer"].includes(pt) && (
+                            <button type="button" className="pos-dialog-button mt-2 inline-flex items-center gap-1.5 px-3 py-2 text-xs"
+                              onClick={() => setPurchaseReceipt({ saleId: s.id })}>
+                              <Printer size={15} />Подтверждение покупки
+                            </button>
+                          )}
                         </div>
                       );
                     })}
@@ -1874,6 +1897,15 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             })()}
             <button type="button" onClick={() => setReceiptsModal(false)} className="pos-dialog-button w-full px-4 py-3 text-sm">Закрыть</button>
           </div>
+        </Modal>
+      )}
+      {purchaseReceipt && <PurchaseReceiptDialog {...purchaseReceipt} onClose={() => setPurchaseReceipt(null)} />}
+      {printerModal && (
+        <Modal title="Принтер" legacyLight={false} onClose={() => setPrinterModal(false)}>
+          <PrinterConnection />
+          {receiptSettingsPath ? <Link className="printer-connection-button pos-printer-settings-link" to={receiptSettingsPath}>
+            Настройки выдачи чеков<ArrowRight size={16} aria-hidden="true" />
+          </Link> : <p className="printer-connection-note pos-printer-settings-link">Выдачу чеков для точки включает владелец или администратор.</p>}
         </Modal>
       )}
 

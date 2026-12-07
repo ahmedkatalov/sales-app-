@@ -110,6 +110,10 @@ func main() {
 	auth.PUT("/settings/ai", setAISettings)
 	auth.POST("/settings/ai/test", testAISettings)
 	auth.POST("/settings/ai/models", getAIModels)
+	auth.GET("/settings/receipts", getReceiptSettings)
+	auth.PUT("/settings/receipts", setReceiptSettings)
+	auth.POST("/settings/receipts/test", testReceiptSettings)
+	auth.GET("/receipts/status", getReceiptStatus)
 
 	// BI-аналитика по продавцам (управленческий отчёт)
 	auth.GET("/analytics/employees", getEmployeeAnalytics)
@@ -164,6 +168,8 @@ func main() {
 	auth.GET("/sales", getSales)
 	auth.GET("/sales/stats", getSalesStats)
 	auth.GET("/sales/daily", getSalesDaily)
+	auth.GET("/sales/:id/receipt", getSaleReceipt)
+	auth.POST("/sales/:id/receipt/send", sendSaleReceipt)
 
 	// Денежная касса (смена)
 	auth.GET("/cash/shift/current", getCurrentCashShift)

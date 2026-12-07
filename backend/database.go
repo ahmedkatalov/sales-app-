@@ -185,6 +185,27 @@ func createTables() {
 		total REAL DEFAULT 0
 	);
 
+	CREATE TABLE IF NOT EXISTS receipt_settings (
+		account_id INTEGER PRIMARY KEY,
+		enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+		mode TEXT NOT NULL DEFAULT 'print' CHECK (mode IN ('print', 'webhook')),
+		shop_name TEXT NOT NULL DEFAULT '',
+		endpoint TEXT NOT NULL DEFAULT '',
+		token TEXT NOT NULL DEFAULT ''
+	);
+
+	CREATE TABLE IF NOT EXISTS receipt_deliveries (
+		account_id INTEGER NOT NULL,
+		sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+		status TEXT NOT NULL CHECK (status IN ('sending', 'sent', 'failed')),
+		attempt_id TEXT NOT NULL,
+		endpoint TEXT NOT NULL,
+		shop_name TEXT NOT NULL,
+		destination_locked INTEGER NOT NULL DEFAULT 0 CHECK (destination_locked IN (0, 1)),
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (account_id, sale_id)
+	);
+
 	CREATE TABLE IF NOT EXISTS pending_sales (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		account_id INTEGER DEFAULT 1,

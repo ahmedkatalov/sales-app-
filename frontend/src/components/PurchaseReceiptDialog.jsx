@@ -1,0 +1,119 @@
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { Bluetooth, Printer, Send } from "lucide-react";
+import { get, post } from "../api";
+import { sendBluetoothPrinterData, useBluetoothPrinter } from "../utils/bluetoothPrinter";
+import { formatMoney } from "../utils/format";
+import { encodeBluetoothReceipt, getReceiptPaperWidth } from "../utils/receiptRaster";
+import Modal from "./Modal";
+import "./PurchaseReceiptDialog.css";
+
+const rubles = (value) => `${formatMoney(value)} ₽`;
+const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 });
+const receiptDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
+const deliveryText = {
+  sent: "Программа приняла данные о покупке.",
+  failed: "Оплата прошла. Программа не подтвердила получение данных.",
+  pending: "Отправка данных ещё не подтверждена.",
+  blocked: "Эта покупка была отправлена на другой адрес программы. Проверьте её в программе выдачи чеков.",
+};
+
+function ReceiptBody({ receipt, printable = false }) {
+  const date = new Date(receipt.createdAt);
+  const cash = receipt.paymentType === "cash";
+  const hasCashGiven = cash && receipt.cashGiven > 0;
+  return <article className="purchase-receipt">
+    <header>
+      {printable && <p>Подтверждение покупки</p>}
+      <strong>{receipt.shopName || "Okvion Sales"}</strong>
+      <p>№{receipt.saleId}{Number.isFinite(date.getTime()) ? ` · ${receiptDate.format(date)}` : ""}</p>
+    </header>
+    <ul className="purchase-receipt-items">
+      {receipt.items.map((item, index) => <li key={index}>
+        <div><strong>{item.name}</strong><small>{quantity.format(item.qty)} × {rubles(item.price)}</small></div>
+        <span>{rubles(item.total)}</span>
+      </li>)}
+    </ul>
+    <dl className="purchase-receipt-totals">
+      {receipt.discountAmount > 0 && <>
+        <div><dt>До скидки</dt><dd>{rubles(receipt.subtotal)}</dd></div>
+        <div><dt>Скидка</dt><dd>−{rubles(receipt.discountAmount)}</dd></div>
+      </>}
+      <div className="purchase-receipt-paid"><dt>Оплачено</dt><dd>{rubles(receipt.total)}</dd></div>
+      <div><dt>Способ оплаты</dt><dd>{cash ? "Наличные" : "Перевод"}</dd></div>
+      {hasCashGiven && <>
+        <div><dt>Получено</dt><dd>{rubles(receipt.cashGiven)}</dd></div>
+        <div><dt>Сдача</dt><dd>{rubles(Math.max(0, receipt.cashGiven - receipt.total))}</dd></div>
+      </>}
+    </dl>
+  </article>;
+}
+
+export default function PurchaseReceiptDialog({ saleId, initialReceipt = null, onClose }) {
+  const [receipt, setReceipt] = useState(initialReceipt);
+  const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const [printing, setPrinting] = useState(false);
+  const [printFeedback, setPrintFeedback] = useState("");
+  const printer = useBluetoothPrinter();
+  const bluetoothReady = printer.status === "connected";
+  const path = `/sales/${saleId}/receipt`;
+
+  useEffect(() => {
+    if (initialReceipt) return;
+    let active = true;
+    get(path).then((result) => {
+      if (active) setReceipt(result);
+    }).catch((failure) => {
+      if (active) setError(failure.message || "Не удалось открыть подтверждение покупки.");
+    });
+    return () => { active = false; };
+  }, [path, initialReceipt]);
+
+  const send = async () => {
+    setSending(true);
+    setError("");
+    try {
+      setReceipt(await post(`${path}/send`, {}));
+    } catch (failure) {
+      setError(failure.message || "Не удалось передать данные в программу.");
+    } finally {
+      setSending(false);
+    }
+  };
+  const printBluetooth = async () => {
+    setPrinting(true);
+    setError("");
+    setPrintFeedback("");
+    try {
+      await sendBluetoothPrinterData(encodeBluetoothReceipt(receipt, getReceiptPaperWidth()));
+      setPrintFeedback("Чек отправлен на принтер. Проверьте ленту.");
+    } catch (failure) {
+      setError(failure.message || "Не удалось отправить чек на принтер.");
+    } finally {
+      setPrinting(false);
+    }
+  };
+  const canSend = receipt && ["failed", "pending"].includes(receipt.delivery);
+  return createPortal(<>
+    <Modal title="Подтверждение покупки" legacyLight={false} zIndex={75} onClose={onClose}
+      footer={receipt && <div className="purchase-receipt-actions">
+        {canSend && <button type="button" className="purchase-receipt-send" disabled={sending} onClick={send}>
+          <Send size={16} />{sending ? "Отправляем…" : "Отправить в программу"}
+        </button>}
+        <button type="button" className={bluetoothReady ? "purchase-receipt-send" : "workspace-primary"} disabled={printing} onClick={() => window.print()}><Printer size={16} />Печать / PDF</button>
+        {bluetoothReady && <button type="button" className="workspace-primary" disabled={printer.printing || printing} onClick={printBluetooth}>
+          <Bluetooth size={16} />{printing ? "Отправляем…" : "Печать по Bluetooth"}
+        </button>}
+      </div>}>
+      {error && <p className="purchase-receipt-status is-error" role="alert">{error}</p>}
+      {printFeedback && <p className="purchase-receipt-status" role="status">{printFeedback}</p>}
+      {!receipt && !error && <p className="purchase-receipt-status" role="status">Загружаем покупку…</p>}
+      {receipt && <>
+        {deliveryText[receipt.delivery] && <p className="purchase-receipt-status" role="status">{deliveryText[receipt.delivery]}</p>}
+        <ReceiptBody receipt={receipt} />
+      </>}
+    </Modal>
+    {receipt && <div className="purchase-receipt-print" aria-hidden="true"><ReceiptBody receipt={receipt} printable /></div>}
+  </>, document.body);
+}

@@ -1,3 +1,5 @@
+import { getProfilePreviewReceiptSettings } from './profile-preview-data';
+
 // Cash-register transactions in the preview exist only in this module's memory.
 const receipts = [];
 const clientRefs = new Map();
@@ -25,10 +27,35 @@ function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
+function purchaseReceipt(sale, settings, delivery = 'print') {
+  if (!settings.enabled || !['cash', 'transfer'].includes(sale.paymentType)) return undefined;
+  return {
+    saleId: sale.id, shopName: settings.shopName || 'Noor Coffee · Центр', createdAt: sale.createdAt,
+    paymentType: sale.paymentType, subtotal: sale.subtotal ?? sale.total, discountAmount: sale.discountAmount ?? 0,
+    total: sale.total, cashGiven: sale.cashGiven ?? 0,
+    items: sale.items.map(({ name, qty, price, total }) => ({ name, qty, price, total })),
+    delivery,
+  };
+}
+
 export function posPreviewResponse(url, options = {}) {
   const path = new URL(url, window.location.origin).pathname.replace(/^\/api/, '');
   const method = options.method || 'GET';
+  const settings = getProfilePreviewReceiptSettings();
+  const paidMatch = path.match(/^\/sales\/(\d+)\/receipt(\/send)?$/);
+  if (paidMatch) {
+    const sale = receipts.find((item) => item.id === Number(paidMatch[1]));
+    const current = sale && purchaseReceipt(sale, settings, sale.receipt?.delivery);
+    if (!current) return json({ error: 'Подтверждение покупки недоступно.' }, 404);
+    if (method === 'POST' && paidMatch[2] && settings.mode === 'webhook' && sale.receipt) {
+      sale.receipt = { ...current, delivery: 'sent' };
+      return json(sale.receipt);
+    }
+    if (method === 'GET' && !paidMatch[2]) return json(current);
+    return json({ error: 'Отправка этой покупки недоступна.' }, 400);
+  }
   if (method === 'GET') {
+    if (path === '/receipts/status') return json({ enabled: settings.enabled });
     if (path === '/cards' && pendingScenario === 'cards-error') return json({ error: 'Демонстрационный сбой загрузки счетов' }, 503);
     if (path === '/cards') return json([{ id: 1, name: 'Основной счёт', owner: 'Демонстрационная точка' }]);
     if (path === '/debt-customers') return json([{ id: 1, name: 'Александр', debtTotal: 1200 }, { id: 2, name: 'Мария', debtTotal: 450 }]);
@@ -60,7 +87,8 @@ export function posPreviewResponse(url, options = {}) {
       if (pendingScenario === 'payment-error') return json({ error: 'Демонстрационный сбой оплаты. Чек остаётся в ожидании.' }, 503);
       const payment = JSON.parse(options.body || '{}');
       if ((payment.revision ?? 0) !== sale.revision) return json({ error: 'Заказ изменился. Проверьте новый состав и сумму.' }, 409);
-      const receipt = { ...sale, ...payment, changeAmount: payment.paymentType === 'cash' ? payment.cashGiven - sale.total : 0 };
+      const receipt = { ...sale, ...payment, id: ++receiptId, createdAt: new Date().toISOString(), changeAmount: payment.paymentType === 'cash' ? payment.cashGiven - sale.total : 0 };
+      receipt.receipt = purchaseReceipt(receipt, settings, settings.mode === 'webhook' ? 'sent' : 'print');
       receipts.unshift(receipt);
       pending.splice(index, 1);
       return json(receipt);
@@ -77,6 +105,7 @@ export function posPreviewResponse(url, options = {}) {
     const receipt = { ...body, items, id: ++receiptId, subtotal, discountAmount: subtotal - total, total, revision: 0, changeAmount: body.paymentType === 'cash' ? body.cashGiven - total : 0, createdAt: new Date().toISOString() };
     if (path === '/pending-sales') pending.unshift(receipt);
     else {
+      receipt.receipt = purchaseReceipt(receipt, settings, settings.mode === 'webhook' ? 'sent' : 'print');
       receipts.unshift(receipt);
       clientRefs.set(body.clientRef, receipt);
     }

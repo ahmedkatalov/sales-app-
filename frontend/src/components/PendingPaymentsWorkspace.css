@@ -153,8 +153,8 @@
 .pending-cash-input, .pending-payment-fields > select { border: 1px solid var(--border); border-radius: var(--ui-radius); background: var(--ui-field); }
 .pending-cash-input input { width: 100%; min-width: 0; padding: .55rem .75rem; border: 0; background: transparent; font-size: 1.35rem; font-weight: 570; color: var(--text); font-variant-numeric: tabular-nums; }
 .pending-cash-input input::placeholder { color: var(--text-muted); }
-.pending-cash-input input:focus-visible { outline: none; }
-.pending-cash-input:focus-within { border-color: var(--ui-accent); }
+.pending-workspace .pending-cash-input > input:focus { outline: none; box-shadow: none; }
+.pending-cash-input:focus-within { border-color: transparent; outline: 2px solid var(--ui-accent); outline-offset: -2px; }
 .pending-cash-presets { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .55rem; }
 .pending-cash-presets button { min-height: 2.75rem; padding: .5rem .6rem; border: 1px solid var(--border); border-radius: var(--ui-radius); font-size: .71rem; }
 .pending-cash-presets button:hover:not(:disabled) { background: var(--surface-hover); }

@@ -16,6 +16,8 @@ import (
 // удалении филиала, и при удалении всей компании — чтобы не оставалось сирот.
 func deleteWorkspaceDataTx(tx *sql.Tx, dataID int) error {
 	stmts := []string{
+		`DELETE FROM receipt_deliveries WHERE account_id = ?`,
+		`DELETE FROM receipt_settings WHERE account_id = ?`,
 		`DELETE FROM sale_items WHERE sale_id IN (SELECT id FROM sales WHERE account_id = ?)`,
 		`DELETE FROM sales WHERE account_id = ?`,
 		`DELETE FROM items WHERE folder_id IN (SELECT id FROM folders WHERE account_id = ?)`,

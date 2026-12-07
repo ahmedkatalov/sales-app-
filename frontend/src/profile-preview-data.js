@@ -17,8 +17,11 @@ const demoModels = [
   { id: 'demo-long-model', name: 'Модель с длинным контекстом', contextLength: 256000, vision: false },
 ];
 let scenario = 'normal', reads = {}, mutated = false, nextId = 100, points, users, employees, cards, access, permissions, hours, key, ai;
+let receiptSettings;
+const defaultReceipts = { enabled: false, mode: 'print', shopName: '', endpoint: '', hasToken: false };
 export function setProfilePreviewScenario(value) {
   scenario = value; reads = {}; mutated = false; nextId = 100; points = structuredClone(profilePreviewPoints); users = structuredClone(seedUsers);
+  receiptSettings = new Map();
   employees = { 900101: [{ id: 21, name: 'Алина', hasPassword: false }, { id: 22, name: 'Михаил', hasPassword: true }, { id: 23, name: 'София', hasPassword: false }], 900102: [{ id: 24, name: 'Продавец парка', hasPassword: false }], 900103: [{ id: 25, name: 'Екатерина', hasPassword: true }] };
   cards = { 900101: [{ id: 31, name: 'Сбер · Основная', owner: 'Анна Миронова' }, { id: 32, name: 'Т-Банк · Закупки', owner: 'Noor Coffee' }], 900102: [], 900103: [] };
   access = [{ id: 41, userId: 11, username: 'center.admin', workspaceId: 2, workspaceName: points[1].name, role: 'branch_admin' }];
@@ -33,6 +36,9 @@ export function setProfilePreviewScenario(value) {
   if (value === 'invalid') permissions[0].pages = '{broken-demo-json';
 }
 setProfilePreviewScenario('normal');
+export function getProfilePreviewReceiptSettings(dataAccountId = profilePreviewPoints[0].dataAccountId) {
+  return { ...(receiptSettings.get(Number(dataAccountId)) || defaultReceipts) };
+}
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
 export function profilePreviewResponse(url, options = {}) {
   const location = new URL(window.location.href);
@@ -50,8 +56,15 @@ export function profilePreviewResponse(url, options = {}) {
     if (path === '/user-permissions') return json(permissions);
     if (path === '/cards') return json(cards[dataId] || []);
     if (path === '/settings/business-day') return json({ dayStartHour: hours[dataId] || 0 });
+    if (path === '/settings/receipts') return json(getProfilePreviewReceiptSettings(dataId));
     if (path === '/online-orders/key') return json({ key });
     if (path === '/settings/ai') return json(ai);
+  }
+  if (method === 'POST' && path === '/settings/receipts/test') {
+    if (body.mode !== 'webhook' || !String(body.endpoint || '').startsWith('https://')) {
+      return json({ error: 'Укажите HTTPS-адрес программы выдачи чеков.' }, 400);
+    }
+    return json({ ok: true });
   }
   if (scenario === 'save-error') return json({ error: 'Демо: изменения не сохранены. Повторите попытку.' }, 503);
   if (method === 'POST' && /\/employees\/\d+\/verify$/.test(path)) return json({ ok: body.password === 'demo', error: body.password === 'demo' ? '' : 'Неверный пароль' });
@@ -66,6 +79,19 @@ export function profilePreviewResponse(url, options = {}) {
   mutated = true;
   if (method === 'PUT' && path === '/account') return json({ ok: true, name: body.name });
   if (method === 'PUT' && path === '/settings/business-day') { hours[dataId] = body.dayStartHour; return json({ ok: true, dayStartHour: body.dayStartHour }); }
+  if (method === 'PUT' && path === '/settings/receipts') {
+    const saved = getProfilePreviewReceiptSettings(dataId);
+    const endpoint = String(body.endpoint || '');
+    const next = {
+      enabled: body.enabled === true,
+      mode: body.mode === 'webhook' ? 'webhook' : 'print',
+      shopName: String(body.shopName || ''),
+      endpoint,
+      hasToken: !body.removeToken && (!!body.token || (endpoint === saved.endpoint && saved.hasToken)),
+    };
+    receiptSettings.set(dataId, next);
+    return json(next);
+  }
   if (method === 'PUT' && path === '/settings/ai') {
     ai = {
       ...ai, provider: body.provider, model: body.model, baseUrl: body.baseUrl,

@@ -1,10 +1,12 @@
 import WorkspaceHeading from "../components/WorkspaceHeading";
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Settings, ArrowRight, BarChart3, Bot, Briefcase, Building2, Check, ChevronRight, Clock, CreditCard, FileText, KeyRound, LayoutDashboard, LockKeyhole, LogOut, Package, Palette, Plus, RefreshCw, Settings2, Share2, ShieldCheck, ShoppingCart, Store, Trash2, TrendingUp, UserRound, Users, Wallet } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Settings, ArrowRight, BarChart3, Bot, Briefcase, Building2, Check, ChevronRight, Clock, CreditCard, FileText, KeyRound, LayoutDashboard, LockKeyhole, LogOut, Package, Palette, Plus, Printer, RefreshCw, Settings2, Share2, ShieldCheck, ShoppingCart, Store, Trash2, TrendingUp, UserRound, Users, Wallet } from 'lucide-react';
 import { del, getSession, post, put, setCurrentProfile, setCurrentWorkspace, setSession } from '../api';
 import InstallAppCard from '../components/InstallAppCard';
 import ProfileSettings from '../components/ProfileSettings';
+import PrinterConnection from '../components/PrinterConnection';
+import ReceiptSettings from '../components/ReceiptSettings';
 import AISettings from '../components/AISettings';
 import { ProfileEditDialog, ProfileManagedProfiles } from '../components/ProfileDialogs';
 import { ProfileEmpty as Empty, ProfilePanel as Panel, ProfileResource as Resource, ProfileSearch as Search, ProfileSuccess } from '../components/ProfileUI';
@@ -16,7 +18,7 @@ const PAGES = [
   ['/pos', 'Касса', ShoppingCart], ['/pending-payments', 'К оплате', Clock], ['/debts', 'Долги', FileText], ['/expenses', 'Расходы', Wallet], ['/work', 'Товары', Briefcase], ['/warehouse', 'Склад', Package], ['/ai-warehouse', 'Помощник', Bot], ['/sales-analytics', 'Продажи', BarChart3], ['/analytics', 'Аналитика', TrendingUp],
 ].map(([path, label, icon]) => ({ path, label, icon }));
 const TABS = [
-  ['overview', 'Обзор', LayoutDashboard], ['settings', 'Настройки точки', Settings2], ['ai', 'ИИ и модели', Bot], ['branches', 'Точки', Building2], ['accounts', 'Логины', KeyRound], ['employees', 'Продавцы', Users], ['access', 'Доступ к точкам', Share2], ['permissions', 'Права на страницы', ShieldCheck], ['cards', 'Карты', CreditCard],
+  ['overview', 'Обзор', LayoutDashboard], ['settings', 'Настройки точки', Settings2], ['printer', 'Принтер и чеки', Printer], ['ai', 'ИИ и модели', Bot], ['branches', 'Точки', Building2], ['accounts', 'Логины', KeyRound], ['employees', 'Продавцы', Users], ['access', 'Доступ к точкам', Share2], ['permissions', 'Права на страницы', ShieldCheck], ['cards', 'Карты', CreditCard],
 ];
 const idEqual = (a, b) => String(a) === String(b);
 
@@ -28,8 +30,10 @@ export default function ProfilePage(props) {
 function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspaceState, logout, preview = false }) {
   const isOwner = session?.role === 'owner', isManager = isOwner || ['branch_admin', 'admin'].includes(session?.role);
   const dataAccountId = workspace?.dataAccountId || session?.dataAccountId || session?.accountId;
-  const tabs = TABS.filter(t => isOwner || (isManager ? ['overview', 'settings', 'ai', 'accounts', 'employees', 'cards'].includes(t[0]) : ['overview', 'employees'].includes(t[0])));
-  const [active, setActive] = useState(() => { const section = new URLSearchParams(window.location.search).get('section'); return tabs.some(t => t[0] === section) ? section : 'overview'; });
+  const tabs = TABS.filter(t => isOwner || (isManager ? ['overview', 'settings', 'printer', 'ai', 'accounts', 'employees', 'cards'].includes(t[0]) : ['overview', 'employees'].includes(t[0])));
+  const [searchParams, setSearchParams] = useSearchParams();
+  const section = searchParams.get('section');
+  const active = tabs.some(t => t[0] === section) ? section : 'overview';
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
   const [pointFilter, setPointFilter] = useState('all');
@@ -49,7 +53,13 @@ function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspac
   const currentUsers = useMemo(() => (users.data || []).filter(u => isOwner || idEqual(u.workspaceId, workspace?.id)), [users.data, isOwner, workspace?.id]);
   const allResources = [employees, ...(isManager ? [users, cards] : []), ...(isOwner ? [points, access, permissions] : [])];
   const loading = allResources.some(r => r.loading);
-  const changeTab = id => { setActive(id); setQuery(''); setRoleFilter('all'); setPointFilter('all'); };
+  const changeTab = id => {
+    const params = new URLSearchParams(searchParams);
+    if (id === 'overview') params.delete('section');
+    else params.set('section', id);
+    setSearchParams(params, { replace: true });
+    setQuery(''); setRoleFilter('all'); setPointFilter('all');
+  };
   const open = next => { setSuccess(''); setDialog(next); };
   const refresh = () => { allResources.forEach(r => r.reload()); };
   const chooseProfile = employee => { if (!preview) setCurrentProfile(employee); setProfile(employee); };
@@ -129,6 +139,7 @@ function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspac
   return <div className="profile-page">
     <WorkspaceHeading icon={Settings} title="Настройки"
         actions={<>
+            {isManager && (active === 'overview' || active === 'settings') && <button type="button" className="pr-primary" onClick={() => changeTab('printer')}><Printer size={16} />Принтер и чеки</button>}
             <button type="button" className="pr-button" disabled={loading} onClick={refresh}><RefreshCw size={16} className={loading ? 'pr-spin' : ''} />Обновить</button>
             <button type="button" className="pr-button" onClick={() => open({ kind: 'logout' })}><LogOut size={16} />Выйти</button>
         </>}
@@ -150,6 +161,10 @@ function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspac
           <div className="pr-install"><InstallAppCard /></div>
         </>}
         {active === 'settings' && isManager && <ProfileSettings dataAccountId={dataAccountId} preview={preview} onRotate={run => open({ kind: 'rotate', run })} />}
+        {active === 'printer' && isManager && <div className="pr-printer-panels">
+          <Panel title="Принтер на этом устройстве" icon={Printer}><PrinterConnection /></Panel>
+          <ReceiptSettings dataAccountId={dataAccountId} />
+        </div>}
         {active === 'ai' && isManager && <AISettings dataAccountId={dataAccountId} />}
         {active === 'branches' && isOwner && <Panel title="Точки и филиалы" desc="У каждой точки свои товары, склад, продавцы и продажи. Выберите точку для работы." action={actions('Новая точка', 'workspace', points.ready)}><Resource resource={points}><Search value={query} onChange={setQuery} label="Найти точку" /><div className="pr-record-list">{filteredPoints.map(w => <button type="button" key={w.id} className={`pr-point-card ${idEqual(w.id, workspace?.id) ? 'is-active' : ''}`} aria-pressed={idEqual(w.id, workspace?.id)} onClick={() => switchPoint(w)}><span className="pr-avatar"><Building2 size={19} aria-hidden="true" /></span><span className="pr-record-info"><strong>{w.name}</strong><small>{w.isMain ? 'Основная точка' : 'Филиал'} · {users.error ? 'Логины недоступны' : users.data ? `Логинов: ${userCount(w.id)}` : 'Загрузка логинов…'}</small></span>{idEqual(w.id, workspace?.id) ? <span className="pr-badge"><Check size={14} />Выбрана</span> : <ArrowRight size={16} aria-hidden="true" />}</button>)}</div>{!filteredPoints.length && noResults}</Resource></Panel>}
         {active === 'accounts' && isManager && <Panel title="Логины для входа" desc="Логин определяет точку и роль. Под ним можно создать несколько профилей продавцов." action={actions('Создать логин', 'account', users.ready && (!isOwner || points.ready))}><Resource resource={users}><div className="pr-list-toolbar"><Search value={query} onChange={setQuery} label="Найти логин" /><select aria-label="Роль логина" value={roleFilter} onChange={e => setRoleFilter(e.target.value)}><option value="all">Все роли</option><option value="worker">Кассиры</option><option value="branch_admin">Администраторы</option></select>{isOwner && <select aria-label="Точка логина" value={pointFilter} onChange={e => setPointFilter(e.target.value)}><option value="all">Все точки</option>{points.data?.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select>}</div><div className="pr-entity-list">{filteredUsers.map(u => <article key={u.id}><span className="pr-avatar"><KeyRound size={19} /></span><div className="pr-entity-info"><h3>{u.username}</h3><p>{u.workspaceName}<span className="pr-badge">{profileRole(u.role)}</span></p></div><div className="pr-entity-actions"><button type="button" className="pr-button" disabled={!users.ready || !u.dataAccountId} onClick={() => open({ kind: 'manage', target: u })}><Users size={14} />Продавцы</button><button type="button" className="pr-icon-button pr-delete" disabled={!users.ready} aria-label={`Удалить логин «${u.username}»`} onClick={() => deleteDialog('account', u)}><Trash2 size={15} /></button></div></article>)}</div>{!filteredUsers.length && (currentUsers.length ? noResults : <Empty icon={KeyRound} title="Логинов пока нет" desc="Создайте отдельный вход для сотрудника и выберите его роль." />)}</Resource></Panel>}

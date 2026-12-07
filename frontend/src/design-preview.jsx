@@ -276,9 +276,9 @@ function PreviewApp() {
         )}
       </div>
       {entryPage ? <EntryPreview key={`${page}-${entryScenario}`} page={page} scenario={entryScenario} themeControl={<button className="entry-secondary" type="button" onClick={() => {const next=mode === 'dark' ? 'light' : 'dark';applyTheme(next);setMode(next);}}>{mode === 'dark' ? 'Светлая тема' : 'Тёмная тема'}</button>} /> : page === 'shop' ? <ShopPage /> : shellPreview ? <NavigationPreview role={navRole} scenario={navScenario} mode={navMode} setMode={setNavMode} theme={mode} onThemeChange={next => { applyTheme(next); setMode(next); }} immersive={immersive} currentPath={Object.keys(routes).find(path => routes[path] === page) || '/home'} resolvePath={path => previewHref(routes[path] || 'home')}>
-        {page === 'pos' ? <POSPage currentProfile={{ id:1,name:'Анна' }} ownerName="Анна" onExit={() => navigate(previewHref('home'))} /> : previewPage}
+        {page === 'pos' ? <POSPage currentProfile={{ id:1,name:'Анна' }} ownerName="Анна" onExit={() => navigate(previewHref('home'))} receiptSettingsPath={`${previewHref('profile')}&section=printer`} /> : previewPage}
       </NavigationPreview> : page === 'pos' ? (
-        <POSPage currentProfile={{ id: 1, name: 'Анна' }} ownerName="Анна" onExit={() => navigate('/design-preview.html?page=work')} />
+        <POSPage currentProfile={{ id: 1, name: 'Анна' }} ownerName="Анна" onExit={() => navigate('/design-preview.html?page=work')} receiptSettingsPath={`${previewHref('profile')}&section=printer`} />
       ) : page === 'assistant' ? previewPage : (
         <div className="preview-content">
           {previewPage}

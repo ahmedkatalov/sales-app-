@@ -284,7 +284,7 @@ func createSale(c *gin.Context) {
 		var existingID int
 		if err := db.QueryRow(`SELECT id FROM sales WHERE account_id = ? AND client_ref = ?`, req.AccountID, ref).Scan(&existingID); err == nil && existingID > 0 {
 			req.ID = existingID
-			c.JSON(http.StatusOK, req)
+			respondWithPaidSale(c, req, false)
 			return
 		}
 	}
@@ -330,7 +330,14 @@ func createSale(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, req)
+	respondWithPaidSale(c, req, true)
+}
+
+func respondWithPaidSale(c *gin.Context, sale Sale, automatic bool) {
+	c.JSON(http.StatusOK, struct {
+		Sale
+		Receipt *purchaseReceipt `json:"receipt,omitempty"`
+	}{Sale: sale, Receipt: receiptForPaidSale(c, sale.ID, automatic)})
 }
 
 func reservePendingSaleItemsTx(tx *sql.Tx, pendingSaleID int64, req Sale, itemStart int, now string) error {
@@ -756,7 +763,7 @@ func confirmPendingSale(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, req)
+	respondWithPaidSale(c, req, true)
 }
 
 func deletePendingSale(c *gin.Context) {

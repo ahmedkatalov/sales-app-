@@ -3,6 +3,7 @@ import { Minus, Plus, RefreshCw, Search, ReceiptText, Trash2, X } from "lucide-r
 import { apiGet, apiPost } from "../api";
 import { formatMoney } from "../utils/format";
 import ThemeToggle from "../components/ThemeToggle";
+import PurchaseReceiptDialog from "../components/PurchaseReceiptDialog";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import useDialogFocus from "../utils/useDialogFocus";
 import "./ShopPage.css";
@@ -23,6 +24,7 @@ export default function ShopPage() {
   const [cartOpen, setCartOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [purchaseReceipt, setPurchaseReceipt] = useState(null);
   const saleClientRef = useRef(""); // идемпотентность продажи: стабильный ключ попытки, сбрасывается после успеха
   const pageRef = useRef(null);
   const mobile = useMediaQuery("(max-width: 1000px)");
@@ -187,7 +189,7 @@ export default function ShopPage() {
       if (!saleClientRef.current) {
         saleClientRef.current = crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
       }
-      await apiPost("/sales", {
+      const completed = await apiPost("/sales", {
         employeeId: Number(employeeId),
         paymentType,
         cardId: paymentType === "transfer" ? Number(cardId) : 0,
@@ -205,6 +207,7 @@ export default function ShopPage() {
       setDiscount(0);
       setCardId("");
       setCartOpen(false);
+      if (completed?.receipt) setPurchaseReceipt(completed.receipt);
     } catch (e) {
       window.notify?.(e?.message || "Не удалось провести продажу", "error");
     } finally {
@@ -551,6 +554,7 @@ export default function ShopPage() {
           </div>
         </div>
       )}
+      {purchaseReceipt && <PurchaseReceiptDialog saleId={purchaseReceipt.saleId} initialReceipt={purchaseReceipt} onClose={() => setPurchaseReceipt(null)} />}
     </div>
   );
 }

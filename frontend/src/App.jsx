@@ -40,6 +40,7 @@ import {
   setSession,
 } from "./api";
 import { setDayStartHour } from "./utils/format";
+import { disconnectBluetoothPrinter } from "./utils/bluetoothPrinter";
 
 const adminLinks = ownerLinks;
 
@@ -83,6 +84,7 @@ export default function App() {
   // Полноэкранные («иммерсивные») экраны без общей навигации — как чат с ИИ.
   // Касса работает в режиме киоска: своя шапка с выходом, вся навигация скрыта.
   const isImmersive = isAIWarehouseRoute || isPosRoute;
+  useEffect(() => { if (!session) disconnectBluetoothPrinter(); }, [session]);
 
   const toggleDesktopNavMode = () => {
     setDesktopNavMode((current) => {
@@ -339,7 +341,7 @@ export default function App() {
           <Route path="/" element={<Navigate to={isWorker ? "/pos" : "/home"} replace />} />
           <Route path="/home" element={isWorker ? <Navigate to="/pos" replace /> : <HomePage />} />
           <Route path="/appearance" element={isWorker ? <Navigate to="/pos" replace /> : <AppearancePage />} />
-          <Route path="/pos" element={<POSPage currentProfile={profile} ownerName={isWorker ? profile?.name : session.ownerName || session.username} openProfile={() => { if (!isWorker) navigate("/profile"); }} isWorker={isWorker} employees={employees} onProfileChange={handleProfileChange} onExit={() => navigate(isWorker ? "/pending-payments" : "/home")} />} />
+          <Route path="/pos" element={<POSPage currentProfile={profile} ownerName={isWorker ? profile?.name : session.ownerName || session.username} openProfile={() => { if (!isWorker) navigate("/profile"); }} isWorker={isWorker} employees={employees} onProfileChange={handleProfileChange} onExit={() => navigate(isWorker ? "/pending-payments" : "/home")} receiptSettingsPath={isWorker ? null : "/profile?section=printer"} />} />
           <Route path="/expenses" element={<ExpensesPage currentProfile={profile} workerMode={isWorker} />} />
           <Route path="/pending-payments" element={<PendingPaymentsPage />} />
           <Route path="/debts" element={<DebtsPage />} />
