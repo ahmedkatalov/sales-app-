@@ -15,8 +15,11 @@ const p83StatusRequest = Uint8Array.of(0x64, 0x10, 0, 0, 0, 0, 0, 0, 0, 0x9b);
 const p83BatchProbe = Uint8Array.of(...p83StatusRequest, ...p83StatusRequest);
 const p83StatusReply = 0xff;
 const p83StatusTimeout = 700;
-// Printing, cutting, feeding, receiving a job, or busy in the activity byte.
-const p83BusyFlags = 0xc7;
+const p83RasterCommand = 0x03;
+// Astra reports physical printing, cutting and feeding separately from queue flags.
+const p83MotionFlags = 0x07;
+const p83MotionTimeout = 5000;
+const p83StatusInterval = 350;
 // Fits the payload of the minimum BLE ATT MTU.
 const chunkSize = 20;
 const unavailable = "Этот браузер не может подключиться к BLE-принтеру.";
@@ -182,7 +185,9 @@ async function writeP83Frames(active, frames) {
   for (let first = 0; first < frames.length;) {
     let end = first + 1;
     let length = frames[first].length;
-    while (end < frames.length && length + frames[end].length <= active.batchSize) {
+    // Keep job boundaries and paper-feed commands in their own acknowledged writes.
+    const batchSize = frames[first][1] === p83RasterCommand ? active.batchSize : 0;
+    while (end < frames.length && frames[end][1] === p83RasterCommand && length + frames[end].length <= batchSize) {
       length += frames[end].length;
       end += 1;
     }
@@ -276,6 +281,26 @@ function checkP83Faults(status, afterSending = false) {
   if (status.faults & 4) throw new Error(`P83 перегрелся. Дайте ему остыть. ${retry}`);
 }
 
+function hasP83Motion(status) {
+  return Boolean(status?.activity & p83MotionFlags);
+}
+
+async function waitForP83Idle(active, status) {
+  checkP83Faults(status);
+  const deadline = Date.now() + p83MotionTimeout;
+  while (hasP83Motion(status)) {
+    if (Date.now() >= deadline) {
+      throw new Error("P83 всё ещё сообщает о печати или подаче бумаги. Проверьте принтер перед повтором.");
+    }
+    await new Promise(resolve => setTimeout(resolve, p83StatusInterval));
+    const [latest] = await readP83Statuses(active);
+    requireConnection(active);
+    status = latest ?? status;
+    checkP83Faults(status);
+  }
+  return status;
+}
+
 async function sendP83Frames(active, frames) {
   const probeBatching = active.withResponse && active.batchSize === undefined;
   let statuses;
@@ -292,16 +317,12 @@ async function sendP83Frames(active, frames) {
     active.batchSize = statuses.length === 2 ? negotiatedWriteSize(active) ?? 244 : 0;
   }
   requireConnection(active);
-  const status = statuses.at(-1);
-  checkP83Faults(status);
-  if (status && (status.activity & p83BusyFlags)) {
-    throw new Error("P83 занят. Дождитесь окончания печати и повторите попытку.");
-  }
+  const status = await waitForP83Idle(active, statuses.at(-1));
   await writeP83Frames(active, frames);
   if (status) {
     const [after] = await readP83Statuses(active);
     checkP83Faults(after, true);
-    if (after && (after.activity & p83BusyFlags)) {
+    if (hasP83Motion(after)) {
       await new Promise(resolve => setTimeout(resolve, 450));
       const [followUp] = await readP83Statuses(active);
       checkP83Faults(followUp, true);
