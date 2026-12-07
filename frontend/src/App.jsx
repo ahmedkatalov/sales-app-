@@ -41,7 +41,7 @@ import {
 } from "./api";
 import { setDayStartHour } from "./utils/format";
 import { disconnectBluetoothPrinter } from "./utils/bluetoothPrinter";
-import { disconnectP83UsbPrinter } from "./utils/p83UsbPrinter";
+import { setP83UsbAutoReconnect } from "./utils/p83UsbPrinter";
 
 const adminLinks = ownerLinks;
 
@@ -85,12 +85,11 @@ export default function App() {
   // Полноэкранные («иммерсивные») экраны без общей навигации — как чат с ИИ.
   // Касса работает в режиме киоска: своя шапка с выходом, вся навигация скрыта.
   const isImmersive = isAIWarehouseRoute || isPosRoute;
+  const isLoggedIn = Boolean(session);
   useEffect(() => {
-    if (!session) {
-      disconnectBluetoothPrinter();
-      void disconnectP83UsbPrinter();
-    }
-  }, [session]);
+    setP83UsbAutoReconnect(isLoggedIn);
+    if (!isLoggedIn) disconnectBluetoothPrinter();
+  }, [isLoggedIn]);
 
   const toggleDesktopNavMode = () => {
     setDesktopNavMode((current) => {

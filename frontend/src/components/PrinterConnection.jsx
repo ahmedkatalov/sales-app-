@@ -7,7 +7,7 @@ import {
 import { encodeBluetoothPrinterTest, getReceiptPaperWidth, setReceiptPaperWidth } from "../utils/receiptRaster";
 import { encodeP83PrinterTest, encodeP83UsbPrinterTest } from "../utils/p83Receipt";
 import {
-  connectP83UsbPrinter, disconnectP83UsbPrinter, sendP83UsbPrinterData, useP83UsbPrinter,
+  connectP83UsbPrinter, disconnectP83UsbPrinter, restoreP83UsbPrinter, sendP83UsbPrinterData, useP83UsbPrinter,
 } from "../utils/p83UsbPrinter";
 import { getReceiptExportSettings, setReceiptExportSettings } from "../utils/receiptExport";
 import Modal from "./Modal";
@@ -60,12 +60,14 @@ export default function PrinterConnection() {
   };
   const changeExportSettings = (changes) => {
     const next = { ...exportSettings, ...changes };
-    if (changes.printer || changes.transport) {
+    const changedConnection = changes.printer || changes.transport;
+    if (changedConnection) {
       disconnectBluetoothPrinter();
       void disconnectP83UsbPrinter();
     }
     setExportSettings(next);
     setReceiptExportSettings(next);
+    if (changedConnection) void restoreP83UsbPrinter();
     setFeedback(null);
   };
   const testPrinter = async () => {
@@ -94,7 +96,7 @@ export default function PrinterConnection() {
   };
   const disconnect = () => {
     setFeedback(null);
-    if (isUsb) void disconnectP83UsbPrinter();
+    if (isUsb) void disconnectP83UsbPrinter({ pauseReconnect: true });
     else disconnectBluetoothPrinter();
   };
 

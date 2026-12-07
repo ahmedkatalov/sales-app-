@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { getReceiptExportSettings } from "./receiptExport.js";
 
 const usb = globalThis.navigator?.usb;
 const printerClass = 0x07;
@@ -8,10 +9,12 @@ const unavailable = "Для печати по USB откройте Okvion в Chr
 const interrupted = "Передача по USB прервалась. Проверьте кабель и ленту перед повтором.";
 
 let connection = null;
-let connecting = false;
+let connectionAttempt = null;
 let closing = Promise.resolve();
 let rememberedDevice = null;
 let approvedDevice = null;
+let autoReconnectEnabled = false;
+let permissionDenied = false;
 let snapshot = {
   supported: typeof usb?.requestDevice === "function",
   status: "disconnected",
@@ -52,14 +55,18 @@ function matchesRememberedDevice(device) {
   return Object.keys(identity).every(key => identity[key] === rememberedDevice[key]);
 }
 
-function remember(device) {
-  approvedDevice = device;
-  rememberedDevice = deviceIdentity(device);
+function saveRememberedDevice() {
   try {
     globalThis.localStorage?.setItem(selectionKey, JSON.stringify(rememberedDevice));
   } catch {
     // Permission reuse is still available within the current session.
   }
+}
+
+function remember(device) {
+  approvedDevice = device;
+  rememberedDevice = { ...deviceIdentity(device), autoReconnect: true };
+  saveRememberedDevice();
 }
 
 function findPrinterInterface(device) {
@@ -107,29 +114,47 @@ function release(active, error = "") {
   return closing;
 }
 
-export function disconnectP83UsbPrinter() {
+export function disconnectP83UsbPrinter({ pauseReconnect = false } = {}) {
+  if (pauseReconnect && rememberedDevice) {
+    rememberedDevice.autoReconnect = false;
+    saveRememberedDevice();
+  }
   if (connection) return release(connection);
   if (snapshot.error) update({ error: "" });
   return closing;
 }
 
-export async function connectP83UsbPrinter() {
+export function connectP83UsbPrinter() {
+  permissionDenied = false;
+  return connectUsbPrinter(() => approvedDevice ?? usb.requestDevice({ filters }));
+}
+
+async function connectUsbPrinter(selectDevice) {
   if (!snapshot.supported) {
     update({ error: unavailable });
     return false;
   }
-  if (connecting) return false;
+  if (connectionAttempt) return connectionAttempt;
   if (snapshot.status === "connected" && connection?.device?.opened) return true;
   if (connection) release(connection);
 
+  const attempt = openUsbPrinter(selectDevice);
+  connectionAttempt = attempt;
+  try {
+    return await attempt;
+  } finally {
+    connectionAttempt = null;
+  }
+}
+
+async function openUsbPrinter(selectDevice) {
   const active = { device: null, endpoint: null };
   connection = active;
-  connecting = true;
   update({ status: "connecting", error: "" });
   let step = "choose";
   try {
     // Call the chooser before any await so the button click still grants user activation.
-    const device = approvedDevice ?? await usb.requestDevice({ filters });
+    const device = await selectDevice();
     if (connection !== active) return false;
     const settings = findPrinterInterface(device);
     if (!settings) {
@@ -176,6 +201,7 @@ export async function connectP83UsbPrinter() {
     if (step === "choose" && error?.name === "NotFoundError") {
       message = "USB-принтер не выбран. Если его нет в списке, проверьте кабель передачи данных и режим USB OTG на телефоне.";
     } else if (error?.name === "SecurityError" || error?.name === "NotAllowedError" || step === "open" && error?.name === "AccessDeniedError") {
+      if (connection === active) permissionDenied = true;
       message = "Chrome не получил доступ к USB. Разрешите подключение в окне Android и повторите.";
     } else if (step === "claim") {
       message = "Chrome видит P83, но USB-интерфейс недоступен. Закройте другие программы печати и переподключите кабель.";
@@ -184,8 +210,37 @@ export async function connectP83UsbPrinter() {
     return false;
   } finally {
     if (connection !== active) await closeDevice(active.device);
-    connecting = false;
   }
+}
+
+function canRestoreUsbPrinter() {
+  if (!autoReconnectEnabled || !snapshot.supported || typeof usb.getDevices !== "function" ||
+      !rememberedDevice || rememberedDevice.autoReconnect === false || permissionDenied ||
+      globalThis.document?.hidden) return false;
+  const { printer, transport } = getReceiptExportSettings();
+  return printer === "p83" && transport === "usb";
+}
+
+export async function restoreP83UsbPrinter() {
+  if (!canRestoreUsbPrinter()) return false;
+  if (connectionAttempt && !connection) await connectionAttempt;
+  if (!canRestoreUsbPrinter()) return false;
+  if (connectionAttempt) return connectionAttempt;
+  if (snapshot.status === "connected" && connection?.device?.opened) return true;
+
+  const devices = await usb.getDevices().catch(() => []);
+  if (!canRestoreUsbPrinter()) return false;
+  if (connectionAttempt) return connectionAttempt;
+  const matches = devices.filter(matchesRememberedDevice);
+  if (matches.length !== 1) return false;
+  return connectUsbPrinter(() => matches[0]);
+}
+
+export function setP83UsbAutoReconnect(enabled) {
+  autoReconnectEnabled = enabled;
+  if (enabled) void restoreP83UsbPrinter();
+  // An idle connection belongs to the terminal and can be reused on the next login.
+  else if (snapshot.printing || snapshot.status === "connecting") void disconnectP83UsbPrinter();
 }
 
 export async function sendP83UsbPrinterData(frames) {
@@ -225,12 +280,19 @@ if (snapshot.supported) {
     }).catch(() => {});
   }
   usb.addEventListener("connect", ({ device }) => {
-    if (matchesRememberedDevice(device)) approvedDevice = device;
+    if (matchesRememberedDevice(device)) {
+      approvedDevice = device;
+      permissionDenied = false;
+      void restoreP83UsbPrinter();
+    }
   });
   usb.addEventListener("disconnect", ({ device }) => {
     if (approvedDevice === device) approvedDevice = null;
     if (connection?.device === device) {
       release(connection, snapshot.printing ? interrupted : "Кабель P83 отключён.");
     }
+  });
+  globalThis.document?.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void restoreP83UsbPrinter();
   });
 }
