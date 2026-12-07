@@ -1,8 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { PlugZap, Printer, ReceiptText } from 'lucide-react';
 import { post, put } from '../api';
 import useProfileResource from '../utils/useProfileResource';
 import { ProfilePanel as Panel, ProfileResource as Resource, ProfileSuccess } from './ProfileUI';
+import './ReceiptSettings.css';
+
+const receiptModes = [
+  {
+    value: 'print',
+    title: 'Подтверждение покупки',
+    description: 'После оплаты кассир может распечатать подтверждение на принтере, подключённом к его устройству.',
+    icon: Printer,
+  },
+  {
+    value: 'webhook',
+    title: 'Программа для ККТ',
+    description: 'После оплаты Okvion отправляет данные покупки в программу, которая формирует чек через ККТ.',
+    icon: PlugZap,
+  },
+];
 
 function receiptDraft(settings = {}) {
   return {
@@ -38,6 +54,7 @@ function receiptPayload(fields, test) {
 
 export default function ReceiptSettings({ dataAccountId }) {
   const resource = useProfileResource('/settings/receipts', dataAccountId, true, false);
+  const controlId = useId();
   const saved = resource.data;
   const [fields, setFields] = useState(receiptDraft);
   const [busy, setBusy] = useState('');
@@ -52,6 +69,10 @@ export default function ReceiptSettings({ dataAccountId }) {
   const reuseToken = saved?.hasToken && sameEndpoint && !fields.removeToken;
   const dirty = fields.enabled !== baseline.enabled || fields.mode !== baseline.mode ||
     fields.shopName.trim() !== baseline.shopName || !sameEndpoint || !!fields.token.trim() || fields.removeToken;
+  const enableChanged = fields.enabled !== baseline.enabled;
+  const enabledText = enableChanged
+    ? fields.enabled ? 'Включится после сохранения' : 'Выключится после сохранения'
+    : fields.enabled ? 'Выдача включена' : 'Выдача выключена';
   const update = changes => {
     setFields(previous => ({ ...previous, ...changes }));
     setFeedback(null);
@@ -88,46 +109,50 @@ export default function ReceiptSettings({ dataAccountId }) {
   };
 
   return (
-    <Panel title="Выдача чеков" icon={ReceiptText} className="pr-receipts-panel" desc="Выберите, как касса оформляет покупку после оплаты в этой точке.">
+    <Panel title="Выдача чеков в точке" icon={ReceiptText} className="pr-receipts-panel" desc="Настройка действует на всех кассах этой точки.">
       <Resource resource={resource}>
         <form autoComplete="off" onSubmit={event => { event.preventDefault(); submit('save'); }}>
-          <fieldset disabled={!resource.ready || !!busy}>
-            <label className="pr-receipts-enable">
-              <input type="checkbox" role="switch" checked={fields.enabled} onChange={event => update({ enabled: event.target.checked })} />
-              <span>Включить выдачу чеков</span>
+          <fieldset className="receipt-settings-fields" disabled={!resource.ready || !!busy}>
+            <label className="receipt-settings-toggle">
+              <span>
+                <strong>Выдавать чек после оплаты</strong>
+                <small id={`${controlId}-status`}>{enabledText}</small>
+              </span>
+              <input type="checkbox" role="switch" aria-label="Включить выдачу чеков" aria-describedby={`${controlId}-status`} checked={fields.enabled}
+                onChange={event => update({ enabled: event.target.checked })} />
             </label>
-            <div className="pr-form-grid">
-              <label className="pr-label">
-                Способ выдачи
-                <select value={fields.mode} onChange={event => update(event.target.value === 'print'
-                  ? { mode: 'print', endpoint: baseline.endpoint, token: '' }
-                  : { mode: 'webhook' }
-                )}>
-                  <option value="print">Печать в кассе</option>
-                  <option value="webhook">Программа выдачи чеков</option>
-                </select>
-              </label>
-              <label className="pr-label">
-                Название на чеке
-                <input value={fields.shopName} onChange={event => update({ shopName: event.target.value })} placeholder="Название точки" />
-              </label>
-            </div>
-
-            {fields.mode === 'print' ? (
-              <div className="pr-day-example">
-                <Printer size={19} aria-hidden="true" />
-                <div>
-                  <strong>Подтверждение покупки</strong>
-                  <p>После оплаты откроется подтверждение с кнопкой печати.</p>
-                </div>
+            <fieldset className="receipt-settings-method">
+              <legend>Способ выдачи</legend>
+              <div className="receipt-settings-options">
+                {receiptModes.map(({ value, title, description, icon: Icon }) => (
+                  <label key={value} className="receipt-settings-option">
+                    <span className="receipt-settings-option-heading">
+                      <Icon size={18} aria-hidden="true" />
+                      <strong>{title}</strong>
+                      <input type="radio" name="receipt-mode" value={value} checked={fields.mode === value}
+                        aria-label={title} aria-describedby={`${controlId}-${value}`} onChange={() => update(value === 'print'
+                          ? { mode: value, endpoint: baseline.endpoint, token: '', removeToken: false }
+                          : { mode: value })} />
+                    </span>
+                    <small id={`${controlId}-${value}`}>{description}</small>
+                  </label>
+                ))}
               </div>
-            ) : (
-              <>
-                <p className="pr-inline-note">Отправляем данные после оплаты. Укажите HTTPS-адрес программы, которая принимает события в JSON.</p>
+            </fieldset>
+            <label className="pr-label">
+              Название на чеке
+              <input value={fields.shopName} onChange={event => update({ shopName: event.target.value })} placeholder="Название точки" />
+            </label>
+
+            {fields.mode === 'webhook' && (
+              <section className="receipt-settings-gateway" aria-label="Подключение программы для ККТ">
+                <h3>Подключение программы для ККТ</h3>
                 <div className="pr-form-grid">
                   <label className="pr-label">
-                    Адрес программы
-                    <input type="text" inputMode="url" autoComplete="off" spellCheck={false} value={fields.endpoint} onChange={event => update({ endpoint: event.target.value, token: '' })} placeholder="https://bridge.example/receipts" />
+                    HTTPS-адрес программы
+                    <input type="text" inputMode="url" autoComplete="off" spellCheck={false} value={fields.endpoint}
+                      onChange={event => update({ endpoint: event.target.value, token: '', removeToken: false })}
+                      placeholder="https://bridge.example/receipts" />
                   </label>
                   <label className="pr-label">
                     Токен доступа (если нужен)
@@ -136,16 +161,16 @@ export default function ReceiptSettings({ dataAccountId }) {
                 </div>
                 {saved?.hasToken && (
                   <div className="pr-receipts-token">
-                    <span>{fields.removeToken ? 'Токен удалится после сохранения' : sameEndpoint ? 'Токен сохранён' : 'Для нового адреса укажите его токен'}</span>
+                    <span>{fields.removeToken ? 'Токен удалится после сохранения' : sameEndpoint ? 'Токен сохранён' : 'Сохранённый токен относится к прежнему адресу'}</span>
                     {sameEndpoint && <button type="button" className="pr-button" onClick={() => update({ removeToken: !fields.removeToken, token: '' })}>{fields.removeToken ? 'Отменить удаление' : 'Удалить сохранённый токен'}</button>}
                   </div>
                 )}
-                <p className="pr-inline-note">Проверка отправит событие receipt.test без покупки и сохранения настроек.</p>
-              </>
+                <p className="pr-inline-note">Проверка отправляет тестовое событие <code>receipt.test</code> с указанными параметрами.</p>
+              </section>
             )}
 
             <div className="pr-actions">
-              {fields.mode === 'webhook' && <button type="button" className="pr-button" onClick={() => submit('test')} disabled={!fields.endpoint.trim()}><PlugZap size={15} aria-hidden="true" />{busy === 'test' ? 'Проверяю…' : 'Проверить подключение'}</button>}
+              {fields.mode === 'webhook' && <button type="button" className="pr-button" onClick={() => submit('test')} disabled={!fields.endpoint.trim()}><PlugZap size={15} aria-hidden="true" />{busy === 'test' ? 'Проверяю…' : 'Проверить передачу'}</button>}
               <button type="submit" className="pr-primary" disabled={!dirty}>{busy === 'save' ? 'Сохраняю…' : 'Сохранить настройки'}</button>
             </div>
           </fieldset>

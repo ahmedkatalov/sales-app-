@@ -13,8 +13,7 @@ import { UNIT_LABELS, getWarehouseUnitCost } from "../utils/menu";
 import { useIngredientSuggest } from "../hooks/useIngredientSuggest";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import useDialogFocus from "../utils/useDialogFocus";
-import { useBluetoothPrinter } from "../utils/bluetoothPrinter";
-import { useP83UsbPrinter } from "../utils/p83UsbPrinter";
+import { useReceiptPrinter } from "../utils/receiptPrinter";
 import {
   AlertTriangle, ArrowRight, Banknote, Check, ChevronLeft, ChevronRight, ClipboardList,
   Clock, Clock3, Coffee, CreditCard, Croissant, CupSoda, HandCoins, LayoutGrid, Lightbulb,
@@ -370,9 +369,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [receiptsDay, setReceiptsDay] = useState("today"); // 'today' | 'yesterday'
   const [receiptsSales, setReceiptsSales] = useState([]);
   const [printerModal, setPrinterModal] = useState(false);
-  const bluetoothPrinter = useBluetoothPrinter();
-  const usbPrinter = useP83UsbPrinter();
-  const printerConnected = bluetoothPrinter.status === "connected" || usbPrinter.status === "connected";
+  const printer = useReceiptPrinter();
   const [receiptIssuing, setReceiptIssuing] = useState(false);
   const [purchaseReceipt, setPurchaseReceipt] = useState(null);
   const loadReceipts = async (day) => {
@@ -1216,9 +1213,12 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             </div>
             {!editingOrder && <div className="pos-header-tools">
               <button type="button" className="pos-icon-button pos-printer-button" onClick={() => setPrinterModal(true)}
-                aria-label={printerConnected ? "Принтер подключён. Открыть настройки принтера" : "Настройки принтера"}
-                title="Настройки принтера" aria-haspopup="dialog">
-                <Printer size={18} /><span>Принтер</span>{printerConnected && <i aria-hidden="true" />}
+                aria-label={`Настройки принтера. ${printer.stateLabel}`}
+                title={printer.connected && printer.active.deviceName ? `${printer.active.deviceName} · ${printer.stateLabel}` : printer.stateLabel}
+                data-printer-state={printer.state} aria-haspopup="dialog">
+                <Printer size={18} aria-hidden="true" />
+                <span aria-live="polite">{printer.stateLabel}</span>
+                {!printer.systemPrint && <i aria-hidden="true" />}
               </button>
               <button type="button" onClick={openCashCheck} className="pos-header-cash"><Wallet size={17} /><span>Наличные<strong>{cashShift ? `${formatMoney(cashShift.expectedCash)} ₽` : "Открыть смену"}</strong></span></button>
               <div className="pos-seller">

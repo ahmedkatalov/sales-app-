@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { getReceiptExportSettings } from "./receiptExport.js";
 
 const escPos = {
   service: "000018f0-0000-1000-8000-00805f9b34fb",
@@ -24,11 +25,18 @@ const p83StatusInterval = 350;
 const chunkSize = 20;
 const unavailable = "Этот браузер не может подключиться к BLE-принтеру.";
 const interrupted = "Связь с принтером прервалась. Проверьте, вышел ли чек, перед повторной печатью.";
+const bluetooth = globalThis.navigator?.bluetooth;
+const selectionKey = "okvion.bluetoothPrinters";
 
 let connection = null;
-let connecting = false;
+let connectionAttempt = null;
+let autoReconnectEnabled = false;
+let reconnectTimer = null;
+const rememberedPrinters = readRememberedPrinters();
+const knownDevices = new Map();
 let snapshot = {
-  supported: typeof globalThis.navigator?.bluetooth?.requestDevice === "function",
+  supported: typeof bluetooth?.requestDevice === "function",
+  autoReconnectSupported: typeof bluetooth?.getDevices === "function",
   status: "disconnected",
   model: null,
   deviceName: "",
@@ -51,6 +59,53 @@ export function useBluetoothPrinter() {
   return useSyncExternalStore(subscribe, getBluetoothPrinterSnapshot, getBluetoothPrinterSnapshot);
 }
 
+function readRememberedPrinters() {
+  try {
+    const saved = JSON.parse(globalThis.localStorage?.getItem(selectionKey));
+    const printers = {};
+    for (const model of ["system", "p83"]) {
+      const entry = saved?.[model];
+      if (typeof entry?.id === "string" && entry.id) {
+        printers[model] = { id: entry.id, autoReconnect: entry.autoReconnect !== false };
+      }
+    }
+    return printers;
+  } catch {
+    return {};
+  }
+}
+
+function saveRememberedPrinters() {
+  try {
+    globalThis.localStorage?.setItem(selectionKey, JSON.stringify(rememberedPrinters));
+  } catch {
+    // The chosen printer is still available within the current session.
+  }
+}
+
+function rememberPrinter(model, device) {
+  if (!device.id) return;
+  knownDevices.set(model, device);
+  rememberedPrinters[model] = { id: device.id, autoReconnect: true };
+  saveRememberedPrinters();
+}
+
+function selectedBluetoothModel() {
+  const { printer, transport } = getReceiptExportSettings();
+  if (printer === "system" || (printer === "p83" && transport === "bluetooth")) return printer;
+  return null;
+}
+
+function canRestoreBluetoothPrinter(model) {
+  return autoReconnectEnabled && snapshot.supported && model && model === selectedBluetoothModel() &&
+    rememberedPrinters[model]?.autoReconnect && !globalThis.document?.hidden;
+}
+
+function clearReconnectTimer() {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+}
+
 function release(active, error = "") {
   if (connection !== active) return;
   connection = null;
@@ -63,7 +118,13 @@ function release(active, error = "") {
   update({ status: "disconnected", model: null, deviceName: "", printing: false, error });
 }
 
-export function disconnectBluetoothPrinter() {
+export function disconnectBluetoothPrinter({ pauseReconnect = false } = {}) {
+  clearReconnectTimer();
+  const model = connection?.model ?? selectedBluetoothModel();
+  if (pauseReconnect && model && rememberedPrinters[model]) {
+    rememberedPrinters[model].autoReconnect = false;
+    saveRememberedPrinters();
+  }
   if (connection) release(connection);
   else if (snapshot.error) update({ error: "" });
 }
@@ -78,33 +139,92 @@ function getChooserOptions(profile) {
   return { filters, optionalServices: [profile.service] };
 }
 
-export async function connectBluetoothPrinter(model = "system") {
+export function connectBluetoothPrinter(model = "system", { chooseDevice = false } = {}) {
+  clearReconnectTimer();
+  const knownDevice = chooseDevice ? null : knownDevices.get(model);
+  const selectDevice = profile => knownDevice ?? bluetooth.requestDevice(getChooserOptions(profile));
+  return connectToPrinter(model, selectDevice, true, chooseDevice);
+}
+
+async function connectToPrinter(model, selectDevice, retryOnDrop, chooseDevice = false) {
+  if (model !== "system" && model !== "p83") return false;
   if (!snapshot.supported) {
     update({ error: unavailable });
     return false;
   }
-  if (connecting) return false;
-  if (snapshot.status === "connected" && connection?.model === model && connection.device.gatt.connected) return true;
-  if (connection) release(connection);
+  if (connectionAttempt) return connectionAttempt.model === model && connectionAttempt.promise;
+  if (snapshot.printing) return false;
+  const connected = snapshot.status === "connected" && connection?.device?.gatt?.connected;
+  if (!chooseDevice && connected && connection.model === model) return true;
+  if (connection && !(chooseDevice && connected)) release(connection);
 
+  const promise = openPrinterConnection(model, selectDevice, retryOnDrop);
+  connectionAttempt = { model, promise };
+  try {
+    return await promise;
+  } finally {
+    connectionAttempt = null;
+  }
+}
+
+function onPrinterDisconnect(active) {
+  if (connection !== active) return;
+  const wasPrinting = snapshot.printing;
+  const retry = active.retryOnDrop && snapshot.status === "connected" && !wasPrinting;
+  release(active, wasPrinting ? interrupted : "Принтер отключился.");
+  if (retry && canRestoreBluetoothPrinter(active.model)) {
+    clearReconnectTimer();
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      // One attempt after a dropped link. A second drop waits for a new foreground visit or a manual connection.
+      void restoreRememberedBluetoothPrinter(active.model, false);
+    }, 750);
+  }
+}
+
+async function openPrinterConnection(model, selectDevice, retryOnDrop) {
   const profile = model === "p83" ? p83 : escPos;
-  const active = { model, device: null, channel: null, onDisconnect: null };
-  connection = active;
-  connecting = true;
-  update({ status: "connecting", error: "" });
+  const previous = connection;
+  const previousName = snapshot.deviceName;
+  const active = { model, retryOnDrop, device: null, channel: null, onDisconnect: null };
+  if (!previous) connection = active;
+  update({ status: "connecting", model, error: "" });
+  const connectionFailed = (error) => {
+    if (previous && connection === previous) {
+      if (previous.device.gatt.connected) {
+        update({ status: "connected", model: previous.model, deviceName: previousName, error });
+      } else {
+        release(previous, error);
+      }
+    } else {
+      release(active, error);
+    }
+    return false;
+  };
   let chosen = false;
   try {
-    const device = await navigator.bluetooth.requestDevice(getChooserOptions(profile));
-    if (connection !== active) return false;
+    // Invoke requestDevice before awaiting to retain the user's click activation.
+    const device = await selectDevice(profile);
+    if (connection !== (previous ?? active)) return false;
     chosen = true;
     if (profile === p83 && /P83[\s_-]*CC/i.test(device.name || "")) {
-      release(active, "Для P83CC нужен другой протокол Bluetooth. Выберите P83, P83C или P83CD.");
-      return false;
+      return connectionFailed("Для P83CC нужен другой протокол Bluetooth. Выберите P83, P83C или P83CD.");
     }
     if (!device.gatt) throw new Error("Missing GATT server");
+    if (previous) {
+      if (previous.model === model && previous.device.gatt.connected &&
+          (previous.device === device || (device.id && previous.device.id === device.id))) {
+        rememberPrinter(model, previous.device);
+        update({ status: "connected", model, deviceName: previousName });
+        return true;
+      }
+      release(previous);
+      connection = active;
+      update({ status: "connecting", model, error: "" });
+    }
 
     active.device = device;
-    active.onDisconnect = () => release(active, snapshot.printing ? interrupted : "Принтер отключился.");
+    active.onDisconnect = () => onPrinterDisconnect(active);
     device.addEventListener("gattserverdisconnected", active.onDisconnect);
     const server = await device.gatt.connect();
     if (connection !== active) {
@@ -132,6 +252,7 @@ export async function connectBluetoothPrinter(model = "system") {
 
     active.channel = channel;
     active.withResponse = withResponse;
+    rememberPrinter(model, device);
     update({ status: "connected", model, deviceName: device.name || (profile === p83 ? "Xprinter P83" : "BLE-принтер") });
     return true;
   } catch (error) {
@@ -145,11 +266,48 @@ export async function connectBluetoothPrinter(model = "system") {
     } else if (chosen && error?.name === "NotFoundError") {
       message = "Принтер не предоставил совместимый канал печати.";
     }
-    release(active, message);
-    return false;
-  } finally {
-    connecting = false;
+    return connectionFailed(message);
   }
+}
+
+export function restoreBluetoothPrinter() {
+  clearReconnectTimer();
+  return restoreRememberedBluetoothPrinter(selectedBluetoothModel(), true);
+}
+
+async function restoreRememberedBluetoothPrinter(model, retryOnDrop) {
+  if (!canRestoreBluetoothPrinter(model)) return false;
+  if (connectionAttempt && (!connection || connectionAttempt.model !== model)) await connectionAttempt.promise;
+  if (!canRestoreBluetoothPrinter(model)) return false;
+  if (connectionAttempt) return connectionAttempt.model === model && connectionAttempt.promise;
+  if (snapshot.status === "connected" && connection?.model === model && connection.device.gatt.connected) return true;
+
+  const id = rememberedPrinters[model].id;
+  const devices = typeof bluetooth.getDevices === "function"
+    ? await bluetooth.getDevices().catch(() => [])
+    : [knownDevices.get(model)];
+  if (!canRestoreBluetoothPrinter(model) || rememberedPrinters[model].id !== id) return false;
+  const device = devices.find(item => item?.id === id);
+  return device ? connectToPrinter(model, () => device, retryOnDrop) : false;
+}
+
+export function setBluetoothPrinterAutoReconnect(enabled) {
+  autoReconnectEnabled = enabled;
+  if (enabled) void restoreBluetoothPrinter();
+  else {
+    clearReconnectTimer();
+    // Keep an idle printer available for the next cashier, but stop work owned by the active session.
+    if (snapshot.printing || snapshot.status === "connecting") disconnectBluetoothPrinter();
+  }
+}
+
+if (snapshot.supported) {
+  bluetooth.addEventListener?.("availabilitychanged", ({ value }) => {
+    if (value) void restoreBluetoothPrinter();
+  });
+  globalThis.document?.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void restoreBluetoothPrinter();
+  });
 }
 
 function requireConnection(active) {
@@ -332,6 +490,7 @@ async function sendP83Frames(active, frames) {
 
 export async function sendBluetoothPrinterData(data, model = "system") {
   const active = connection;
+  if (snapshot.status === "connecting") throw new Error("Дождитесь подключения принтера.");
   if (!active?.channel || !active.device.gatt.connected) {
     if (active?.channel) release(active);
     throw new Error("Подключите принтер перед печатью.");

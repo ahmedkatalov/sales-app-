@@ -1,14 +1,18 @@
-const SETTINGS_KEY = "okvion_receipt_export";
-const DEFAULT_SETTINGS = { printer: "system", format: "a4", transport: "bluetooth" };
-let sessionSettings;
+import { useSyncExternalStore } from "react";
 
-export function getReceiptExportSettings() {
-  if (sessionSettings) return sessionSettings;
+const SETTINGS_KEY = "okvion_receipt_export";
+const DEFAULT_SETTINGS = { printer: "browser", format: "a4", transport: "bluetooth" };
+const printerModels = ["browser", "system", "usb-escpos", "p83"];
+const settingsListeners = new Set();
+let sessionSettings = readSettings();
+
+function readSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
     return {
-      printer: saved?.printer === "p83" ? "p83" : "system",
-      format: ["a4", "53", "80"].includes(saved?.format) ? saved.format : "a4",
+      printer: printerModels.includes(saved?.printer) ? saved.printer : DEFAULT_SETTINGS.printer,
+      format: ["a4", "53", "58", "80"].includes(saved?.format) && !(saved?.printer === "p83" && saved.format === "58")
+        ? saved.format : "a4",
       transport: saved?.transport === "usb" ? "usb" : "bluetooth",
     };
   } catch {
@@ -16,10 +20,24 @@ export function getReceiptExportSettings() {
   }
 }
 
+export function getReceiptExportSettings() {
+  return sessionSettings;
+}
+
+function subscribeToReceiptSettings(listener) {
+  settingsListeners.add(listener);
+  return () => settingsListeners.delete(listener);
+}
+
+export function useReceiptPrinterSettings() {
+  return useSyncExternalStore(subscribeToReceiptSettings, getReceiptExportSettings, getReceiptExportSettings);
+}
+
 export function setReceiptExportSettings(settings) {
   sessionSettings = settings;
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); }
   catch { /* The preference still applies in this tab. */ }
+  for (const listener of settingsListeners) listener();
 }
 
 export function downloadReceiptPdf(blob, filename) {

@@ -1,0 +1,99 @@
+.receipt-settings-fields,
+.receipt-settings-method {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+.receipt-settings-fields {
+  display: grid;
+  gap: 1rem;
+}
+
+.receipt-settings-toggle,
+.receipt-settings-option {
+  border: 1px solid var(--ui-rule, var(--border));
+  border-radius: var(--ui-radius, var(--radius-lg));
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  padding: .8rem 1rem;
+}
+
+.receipt-settings-toggle,
+.receipt-settings-option-heading {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+}
+
+.receipt-settings-toggle {
+  justify-content: space-between;
+}
+
+.receipt-settings-toggle strong,
+.receipt-settings-option strong,
+.receipt-settings-gateway h3,
+.receipt-settings-method legend {
+  font-size: .82rem;
+  font-weight: 560;
+}
+
+.receipt-settings-toggle small,
+.receipt-settings-option small {
+  display: block;
+  margin-top: .3rem;
+  color: var(--text-muted);
+  font-size: .72rem;
+  line-height: 1.5;
+}
+
+.receipt-settings-method legend {
+  margin-bottom: .5rem;
+  color: var(--text);
+}
+
+.receipt-settings-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: .6rem;
+}
+
+.receipt-settings-option input,
+.receipt-settings-toggle input {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-left: auto;
+  accent-color: var(--ui-primary-bg);
+}
+
+.receipt-settings-option-heading svg {
+  flex: none;
+  color: var(--pr-accent);
+}
+
+.receipt-settings-toggle:has(input:checked),
+.receipt-settings-option:has(input:checked) {
+  border-color: var(--pr-accent);
+}
+
+.receipt-settings-toggle:focus-within,
+.receipt-settings-option:focus-within {
+  outline: 2px solid var(--pr-accent);
+  outline-offset: 2px;
+}
+
+.receipt-settings-fields > .pr-label,
+.pr-receipts-panel .receipt-settings-fields > .pr-actions {
+  margin: 0;
+}
+
+.receipt-settings-gateway {
+  border-top: 1px solid var(--ui-rule, var(--border));
+  padding-top: .9rem;
+}
+
+.receipt-settings-gateway h3 {
+  margin: 0 0 .65rem;
+}

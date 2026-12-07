@@ -3,21 +3,33 @@ import { getReceiptExportSettings } from "./receiptExport.js";
 
 const usb = globalThis.navigator?.usb;
 const printerClass = 0x07;
-const filters = [{ vendorId: 0x2d84 }, { vendorId: 0x2d85 }, { classCode: printerClass }];
-const selectionKey = "okvion.p83UsbDevice";
+const printerClassFilter = { classCode: printerClass };
+const profiles = new Map([
+  ["p83", {
+    selectionKey: "okvion.p83UsbDevice",
+    filters: [{ vendorId: 0x2d84 }, { vendorId: 0x2d85 }, printerClassFilter],
+    fallbackName: "Xprinter P83",
+  }],
+  ["usb-escpos", {
+    selectionKey: "okvion.escPosUsbDevice",
+    filters: [printerClassFilter],
+    fallbackName: "USB-принтер",
+  }],
+]);
 const unavailable = "Для печати по USB откройте Okvion в Chrome на Android или компьютере.";
 const interrupted = "Передача по USB прервалась. Проверьте кабель и ленту перед повтором.";
 
 let connection = null;
 let connectionAttempt = null;
 let closing = Promise.resolve();
-let rememberedDevice = null;
-let approvedDevice = null;
+const rememberedDevices = new Map();
+const approvedDevices = new Map();
+const deniedModels = new Set();
 let autoReconnectEnabled = false;
-let permissionDenied = false;
 let snapshot = {
   supported: typeof usb?.requestDevice === "function",
   status: "disconnected",
+  model: null,
   deviceName: "",
   printing: false,
   error: "",
@@ -49,24 +61,25 @@ function deviceIdentity(device) {
   };
 }
 
-function matchesRememberedDevice(device) {
-  if (!rememberedDevice) return false;
+function matchesRememberedDevice(device, model) {
+  const remembered = rememberedDevices.get(model);
+  if (!remembered) return false;
   const identity = deviceIdentity(device);
-  return Object.keys(identity).every(key => identity[key] === rememberedDevice[key]);
+  return Object.keys(identity).every(key => identity[key] === remembered[key]);
 }
 
-function saveRememberedDevice() {
+function saveRememberedDevice(model) {
   try {
-    globalThis.localStorage?.setItem(selectionKey, JSON.stringify(rememberedDevice));
+    globalThis.localStorage?.setItem(profiles.get(model).selectionKey, JSON.stringify(rememberedDevices.get(model)));
   } catch {
     // Permission reuse is still available within the current session.
   }
 }
 
-function remember(device) {
-  approvedDevice = device;
-  rememberedDevice = { ...deviceIdentity(device), autoReconnect: true };
-  saveRememberedDevice();
+function remember(device, model) {
+  approvedDevices.set(model, device);
+  rememberedDevices.set(model, { ...deviceIdentity(device), autoReconnect: true });
+  saveRememberedDevice(model);
 }
 
 function findPrinterInterface(device) {
@@ -109,36 +122,44 @@ async function closeDevice(device) {
 function release(active, error = "") {
   if (connection !== active) return closing;
   connection = null;
-  update({ status: "disconnected", deviceName: "", printing: false, error });
   closing = closeDevice(active.device);
+  update({ status: "disconnected", model: null, deviceName: "", printing: false, error });
   return closing;
 }
 
-export function disconnectP83UsbPrinter({ pauseReconnect = false } = {}) {
-  if (pauseReconnect && rememberedDevice) {
-    rememberedDevice.autoReconnect = false;
-    saveRememberedDevice();
+export function disconnectP83UsbPrinter({ pauseReconnect = false, model = connection?.model ?? getSelectedUsbModel() } = {}) {
+  const remembered = rememberedDevices.get(model);
+  if (pauseReconnect && remembered) {
+    remembered.autoReconnect = false;
+    saveRememberedDevice(model);
   }
   if (connection) return release(connection);
   if (snapshot.error) update({ error: "" });
   return closing;
 }
 
-export function connectP83UsbPrinter() {
-  permissionDenied = false;
-  return connectUsbPrinter(() => approvedDevice ?? usb.requestDevice({ filters }));
+export function connectP83UsbPrinter(model = "p83", { chooseDevice = false } = {}) {
+  const profile = profiles.get(model);
+  if (!profile) return Promise.resolve(false);
+  deniedModels.delete(model);
+  return connectUsbPrinter(
+    model,
+    () => (!chooseDevice && approvedDevices.get(model)) || usb.requestDevice({ filters: profile.filters }),
+    chooseDevice,
+  );
 }
 
-async function connectUsbPrinter(selectDevice) {
+async function connectUsbPrinter(model, selectDevice, chooseDevice = false) {
   if (!snapshot.supported) {
     update({ error: unavailable });
     return false;
   }
-  if (connectionAttempt) return connectionAttempt;
-  if (snapshot.status === "connected" && connection?.device?.opened) return true;
+  if (connectionAttempt) return connection?.model === model ? connectionAttempt : false;
+  if (snapshot.printing) return false;
+  if (!chooseDevice && snapshot.status === "connected" && connection?.model === model && connection.device?.opened) return true;
   if (connection) release(connection);
 
-  const attempt = openUsbPrinter(selectDevice);
+  const attempt = openUsbPrinter(model, selectDevice);
   connectionAttempt = attempt;
   try {
     return await attempt;
@@ -147,10 +168,10 @@ async function connectUsbPrinter(selectDevice) {
   }
 }
 
-async function openUsbPrinter(selectDevice) {
-  const active = { device: null, endpoint: null };
+async function openUsbPrinter(model, selectDevice) {
+  const active = { model, device: null, endpoint: null };
   connection = active;
-  update({ status: "connecting", error: "" });
+  update({ status: "connecting", model, error: "" });
   let step = "choose";
   try {
     // Call the chooser before any await so the button click still grants user activation.
@@ -158,7 +179,7 @@ async function openUsbPrinter(selectDevice) {
     if (connection !== active) return false;
     const settings = findPrinterInterface(device);
     if (!settings) {
-      await release(active, "У устройства нет USB-интерфейса принтера. В списке Chrome выберите P83.");
+      await release(active, "У выбранного устройства нет совместимого USB-интерфейса принтера.");
       return false;
     }
 
@@ -183,28 +204,33 @@ async function openUsbPrinter(selectDevice) {
     step = "identify";
     const name = await identifyPrinter(device, settings);
     if (connection !== active) return false;
-    if (!isP83(name)) {
-      if (approvedDevice === device) approvedDevice = null;
+    if (model === "p83" && !isP83(name)) {
+      if (approvedDevices.get(model) === device) approvedDevices.delete(model);
       const message = name
         ? `Chrome подключил «${name}». В списке USB выберите Xprinter P83.`
         : "Подключённое по USB устройство не сообщило модель. Проверьте, что выбран P83.";
       await release(active, message);
       return false;
     }
+    if (model === "usb-escpos" && (isP83(name) || isP83(device.productName || ""))) {
+      if (approvedDevices.get(model) === device) approvedDevices.delete(model);
+      await release(active, "Обнаружен Xprinter P83. Выберите для него профиль P83 с подключением по USB.");
+      return false;
+    }
     active.endpoint = output.endpointNumber;
-    remember(device);
-    update({ status: "connected", deviceName: name });
+    remember(device, model);
+    update({ status: "connected", deviceName: name || profiles.get(model).fallbackName });
     return true;
   } catch (error) {
-    if (active.device === approvedDevice) approvedDevice = null;
-    let message = "Не удалось подключиться к P83. Проверьте кабель и подключите принтер заново.";
+    if (active.device === approvedDevices.get(model)) approvedDevices.delete(model);
+    let message = "Не удалось подключиться к принтеру. Проверьте кабель и попробуйте снова.";
     if (step === "choose" && error?.name === "NotFoundError") {
       message = "USB-принтер не выбран. Если его нет в списке, проверьте кабель передачи данных и режим USB OTG на телефоне.";
     } else if (error?.name === "SecurityError" || error?.name === "NotAllowedError" || step === "open" && error?.name === "AccessDeniedError") {
-      if (connection === active) permissionDenied = true;
+      if (connection === active) deniedModels.add(model);
       message = "Chrome не получил доступ к USB. Разрешите подключение в окне Android и повторите.";
     } else if (step === "claim") {
-      message = "Chrome видит P83, но USB-интерфейс недоступен. Закройте другие программы печати и переподключите кабель.";
+      message = "USB-интерфейс принтера недоступен. Закройте другие программы печати и переподключите кабель.";
     }
     await release(active, message);
     return false;
@@ -213,27 +239,34 @@ async function openUsbPrinter(selectDevice) {
   }
 }
 
-function canRestoreUsbPrinter() {
-  if (!autoReconnectEnabled || !snapshot.supported || typeof usb.getDevices !== "function" ||
-      !rememberedDevice || rememberedDevice.autoReconnect === false || permissionDenied ||
-      globalThis.document?.hidden) return false;
+function getSelectedUsbModel() {
   const { printer, transport } = getReceiptExportSettings();
-  return printer === "p83" && transport === "usb";
+  if (printer === "usb-escpos") return printer;
+  return printer === "p83" && transport === "usb" ? printer : null;
+}
+
+function canRestoreUsbPrinter(model) {
+  const remembered = rememberedDevices.get(model);
+  if (!autoReconnectEnabled || !snapshot.supported || typeof usb.getDevices !== "function" ||
+      !remembered || remembered.autoReconnect === false || deniedModels.has(model) ||
+      globalThis.document?.hidden) return false;
+  return getSelectedUsbModel() === model;
 }
 
 export async function restoreP83UsbPrinter() {
-  if (!canRestoreUsbPrinter()) return false;
+  const model = getSelectedUsbModel();
+  if (!canRestoreUsbPrinter(model)) return false;
   if (connectionAttempt && !connection) await connectionAttempt;
-  if (!canRestoreUsbPrinter()) return false;
-  if (connectionAttempt) return connectionAttempt;
-  if (snapshot.status === "connected" && connection?.device?.opened) return true;
+  if (!canRestoreUsbPrinter(model)) return false;
+  if (connectionAttempt) return connection?.model === model ? connectionAttempt : false;
+  if (snapshot.status === "connected" && connection?.model === model && connection.device?.opened) return true;
 
   const devices = await usb.getDevices().catch(() => []);
-  if (!canRestoreUsbPrinter()) return false;
-  if (connectionAttempt) return connectionAttempt;
-  const matches = devices.filter(matchesRememberedDevice);
+  if (!canRestoreUsbPrinter(model)) return false;
+  if (connectionAttempt) return connection?.model === model ? connectionAttempt : false;
+  const matches = devices.filter(device => matchesRememberedDevice(device, model));
   if (matches.length !== 1) return false;
-  return connectUsbPrinter(() => matches[0]);
+  return connectUsbPrinter(model, () => matches[0]);
 }
 
 export function setP83UsbAutoReconnect(enabled) {
@@ -243,10 +276,13 @@ export function setP83UsbAutoReconnect(enabled) {
   else if (snapshot.printing || snapshot.status === "connecting") void disconnectP83UsbPrinter();
 }
 
-export async function sendP83UsbPrinterData(frames) {
+export async function sendP83UsbPrinterData(data, model = "p83") {
   const active = connection;
-  if (!active?.device?.opened || active.endpoint == null) throw new Error("Сначала подключите P83 по USB.");
+  if (active?.model !== model || !active.device?.opened || active.endpoint == null) {
+    throw new Error("Сначала подключите принтер по USB.");
+  }
   if (snapshot.printing) throw new Error("Дождитесь завершения предыдущей отправки.");
+  const frames = model === "usb-escpos" && data instanceof Uint8Array ? [data] : data;
   if (!Array.isArray(frames) || !frames.length || frames.some(frame => !(frame instanceof Uint8Array) || !frame.length)) {
     throw new Error("Не удалось подготовить чек к печати.");
   }
@@ -254,9 +290,14 @@ export async function sendP83UsbPrinterData(frames) {
   update({ printing: true, error: "" });
   try {
     for (const frame of frames) {
-      if (connection !== active || !active.device.opened) throw new Error(interrupted);
-      const result = await active.device.transferOut(active.endpoint, frame);
-      if (result.status !== "ok" || result.bytesWritten !== frame.byteLength) throw new Error(interrupted);
+      // USB bulk carries the ESC/POS byte stream in order; keep large bitmaps within common transfer limits.
+      const step = model === "usb-escpos" ? 16_384 : frame.byteLength;
+      for (let offset = 0; offset < frame.byteLength; offset += step) {
+        if (connection !== active || !active.device.opened) throw new Error(interrupted);
+        const chunk = frame.subarray(offset, offset + step);
+        const result = await active.device.transferOut(active.endpoint, chunk);
+        if (result.status !== "ok" || result.bytesWritten !== chunk.byteLength) throw new Error(interrupted);
+      }
     }
     if (connection !== active || !active.device.opened) throw new Error(interrupted);
   } catch (error) {
@@ -268,28 +309,34 @@ export async function sendP83UsbPrinterData(frames) {
 }
 
 if (snapshot.supported) {
-  try {
-    rememberedDevice = JSON.parse(globalThis.localStorage?.getItem(selectionKey)) || null;
-  } catch {
-    // A previous selection is optional.
+  for (const [model, profile] of profiles) {
+    try {
+      const remembered = JSON.parse(globalThis.localStorage?.getItem(profile.selectionKey));
+      if (remembered) rememberedDevices.set(model, remembered);
+    } catch {
+      // A previous selection is optional.
+    }
   }
-  if (rememberedDevice && typeof usb.getDevices === "function") {
+  if (rememberedDevices.size && typeof usb.getDevices === "function") {
     usb.getDevices().then(devices => {
-      const matches = devices.filter(matchesRememberedDevice);
-      if (!approvedDevice && matches.length === 1) approvedDevice = matches[0];
+      for (const model of rememberedDevices.keys()) {
+        const matches = devices.filter(device => matchesRememberedDevice(device, model));
+        if (!approvedDevices.has(model) && matches.length === 1) approvedDevices.set(model, matches[0]);
+      }
     }).catch(() => {});
   }
   usb.addEventListener("connect", ({ device }) => {
-    if (matchesRememberedDevice(device)) {
-      approvedDevice = device;
-      permissionDenied = false;
-      void restoreP83UsbPrinter();
+    for (const model of rememberedDevices.keys()) {
+      if (matchesRememberedDevice(device, model)) deniedModels.delete(model);
     }
+    if (matchesRememberedDevice(device, getSelectedUsbModel())) void restoreP83UsbPrinter();
   });
   usb.addEventListener("disconnect", ({ device }) => {
-    if (approvedDevice === device) approvedDevice = null;
+    for (const [model, approved] of approvedDevices) {
+      if (approved === device) approvedDevices.delete(model);
+    }
     if (connection?.device === device) {
-      release(connection, snapshot.printing ? interrupted : "Кабель P83 отключён.");
+      release(connection, snapshot.printing ? interrupted : "Кабель принтера отключён.");
     }
   });
   globalThis.document?.addEventListener("visibilitychange", () => {

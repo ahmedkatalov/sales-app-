@@ -5,12 +5,13 @@ const POINTS_PER_MM = 72 / 25.4;
 const paperFormats = {
   a4: { width: 210, height: 297, marginTop: 12, receiptWidth: 72, scale: 1.25 },
   53: { width: 53, height: 180, marginTop: 0, receiptWidth: 48, roll: true },
+  58: { width: 58, height: 180, marginTop: 0, receiptWidth: 48, roll: true },
   80: { width: 80, height: 180, marginTop: 0, receiptWidth: 72, roll: true },
 };
 
 function getPaper(format) {
   const key = String(format).toLowerCase();
-  if (!Object.hasOwn(paperFormats, key)) throw new Error("Выберите формат бумаги A4, 53 или 80 мм.");
+  if (!Object.hasOwn(paperFormats, key)) throw new Error("Выберите поддерживаемый формат бумаги.");
   return paperFormats[key];
 }
 

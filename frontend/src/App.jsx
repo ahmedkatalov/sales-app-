@@ -40,7 +40,7 @@ import {
   setSession,
 } from "./api";
 import { setDayStartHour } from "./utils/format";
-import { disconnectBluetoothPrinter } from "./utils/bluetoothPrinter";
+import { setBluetoothPrinterAutoReconnect } from "./utils/bluetoothPrinter";
 import { setP83UsbAutoReconnect } from "./utils/p83UsbPrinter";
 
 const adminLinks = ownerLinks;
@@ -88,7 +88,7 @@ export default function App() {
   const isLoggedIn = Boolean(session);
   useEffect(() => {
     setP83UsbAutoReconnect(isLoggedIn);
-    if (!isLoggedIn) disconnectBluetoothPrinter();
+    setBluetoothPrinterAutoReconnect(isLoggedIn);
   }, [isLoggedIn]);
 
   const toggleDesktopNavMode = () => {

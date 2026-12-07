@@ -42,7 +42,11 @@
 .pos-icon-button:hover { color: var(--text); background: var(--pos-hover); }
 .pos-printer-button { position: relative; flex: none; gap: .45rem; padding-inline: .65rem; }
 .pos-shell .pos-printer-button { font-size: .75rem; }
-.pos-printer-button > i { flex: none; width: .43rem; height: .43rem; border-radius: 50%; background: var(--color-emerald-400); }
+.pos-printer-button > span { white-space: nowrap; }
+.pos-printer-button > i { flex: none; width: .43rem; height: .43rem; border-radius: 50%; background: var(--text-muted); }
+.pos-printer-button:is([data-printer-state="connected"], [data-printer-state="printing"]) > i { background: var(--color-emerald-400); }
+.pos-printer-button[data-printer-state="connecting"] > i { background: var(--pos-accent); }
+.pos-printer-button[data-printer-state="error"] > i { background: var(--color-rose-400); }
 .pos-printer-settings-link { margin-top: .85rem; }
 .pos-shift-status { display: flex; align-items: center; gap: .5rem; color: var(--text-muted); font-size: .74rem !important; font-weight: 550; padding: .5rem .7rem; border: 1px solid var(--pos-rule); border-radius: var(--pos-radius); }
 .pos-shift-status > span { width: .4rem; height: .4rem; background: var(--color-amber-400); border-radius: 50%; }
