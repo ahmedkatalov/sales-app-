@@ -103,7 +103,7 @@ export default function ReceiptSettings({ dataAccountId }) {
                   ? { mode: 'print', endpoint: baseline.endpoint, token: '' }
                   : { mode: 'webhook' }
                 )}>
-                  <option value="print">Печать / PDF</option>
+                  <option value="print">Печать в кассе</option>
                   <option value="webhook">Программа выдачи чеков</option>
                 </select>
               </label>
@@ -118,7 +118,7 @@ export default function ReceiptSettings({ dataAccountId }) {
                 <Printer size={19} aria-hidden="true" />
                 <div>
                   <strong>Подтверждение покупки</strong>
-                  <p>После оплаты откроется подтверждение. В нём доступны печать и скачивание PDF.</p>
+                  <p>После оплаты откроется подтверждение с кнопкой печати.</p>
                 </div>
               </div>
             ) : (

@@ -14,7 +14,7 @@ const FONT = {
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 });
 const receiptDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
 const rubles = (value) => `${formatMoney(value)} руб.`;
-const tooLong = "Чек слишком длинный для Bluetooth-печати. Используйте «Скачать PDF» или «Печать / PDF».";
+const tooLong = "Чек слишком длинный для Bluetooth-печати. Используйте «Печать / PDF».";
 let sessionPaperWidth;
 
 export function getReceiptPaperWidth() {

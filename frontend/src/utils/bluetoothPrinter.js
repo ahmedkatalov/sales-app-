@@ -1,8 +1,17 @@
 import { useSyncExternalStore } from "react";
 
-// ESC/POS over BLE profile used by PT-220-class receipt printers.
-const serviceID = "000018f0-0000-1000-8000-00805f9b34fb";
-const writeID = "00002af1-0000-1000-8000-00805f9b34fb";
+const escPos = {
+  service: "000018f0-0000-1000-8000-00805f9b34fb",
+  write: "00002af1-0000-1000-8000-00805f9b34fb",
+};
+// XLife's Bluetooth service for Xprinter P83.
+const p83 = {
+  service: "0000ff00-0000-1000-8000-00805f9b34fb",
+  write: "0000ff02-0000-1000-8000-00805f9b34fb",
+  notify: "0000ff01-0000-1000-8000-00805f9b34fb",
+  flowControl: "0000ff03-0000-1000-8000-00805f9b34fb",
+};
+const p83StatusRequest = Uint8Array.of(0x64, 0x10, 0, 0, 0, 0, 0, 0, 0, 0x9b);
 // Fits the payload of the minimum BLE ATT MTU.
 const chunkSize = 20;
 const unavailable = "Этот браузер не может подключиться к BLE-принтеру.";
@@ -13,6 +22,7 @@ let connecting = false;
 let snapshot = {
   supported: typeof globalThis.navigator?.bluetooth?.requestDevice === "function",
   status: "disconnected",
+  model: null,
   deviceName: "",
   printing: false,
   error: "",
@@ -22,7 +32,7 @@ function subscribe(listener) {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
-const getSnapshot = () => snapshot;
+export const getBluetoothPrinterSnapshot = () => snapshot;
 
 function update(changes) {
   snapshot = { ...snapshot, ...changes };
@@ -30,42 +40,59 @@ function update(changes) {
 }
 
 export function useBluetoothPrinter() {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useSyncExternalStore(subscribe, getBluetoothPrinterSnapshot, getBluetoothPrinterSnapshot);
 }
 
 function release(active, error = "") {
   if (connection !== active) return;
   connection = null;
+  active.cancelStatusRead?.();
   const { device, onDisconnect } = active;
   if (device) {
     device.removeEventListener("gattserverdisconnected", onDisconnect);
     if (device.gatt?.connected) device.gatt.disconnect();
   }
-  update({ status: "disconnected", deviceName: "", printing: false, error });
+  update({ status: "disconnected", model: null, deviceName: "", printing: false, error });
 }
 
 export function disconnectBluetoothPrinter() {
   if (connection) release(connection);
+  else if (snapshot.error) update({ error: "" });
 }
 
-export async function connectBluetoothPrinter() {
+function getChooserOptions(profile) {
+  const filters = [{ services: [profile.service] }];
+  if (profile !== p83) return { filters };
+  // Some devices broadcast the model name without advertising the service UUID.
+  for (const namePrefix of ["P83", "Xlife", "XLife", "XLIFE", "Xprinter P83", "XP-P83"]) {
+    filters.push({ namePrefix });
+  }
+  return { filters, optionalServices: [profile.service] };
+}
+
+export async function connectBluetoothPrinter(model = "system") {
   if (!snapshot.supported) {
     update({ error: unavailable });
     return false;
   }
   if (connecting) return false;
-  if (snapshot.status === "connected" && connection?.device?.gatt?.connected) return true;
+  if (snapshot.status === "connected" && connection?.model === model && connection.device.gatt.connected) return true;
   if (connection) release(connection);
 
-  const active = { device: null, channel: null, onDisconnect: null };
+  const profile = model === "p83" ? p83 : escPos;
+  const active = { model, device: null, channel: null, onDisconnect: null };
   connection = active;
   connecting = true;
   update({ status: "connecting", error: "" });
   let chosen = false;
   try {
-    const device = await navigator.bluetooth.requestDevice({ filters: [{ services: [serviceID] }] });
+    const device = await navigator.bluetooth.requestDevice(getChooserOptions(profile));
     if (connection !== active) return false;
     chosen = true;
+    if (profile === p83 && /P83[\s_-]*CC/i.test(device.name || "")) {
+      release(active, "Для P83CC нужен другой протокол Bluetooth. Выберите P83, P83C или P83CD.");
+      return false;
+    }
     if (!device.gatt) throw new Error("Missing GATT server");
 
     active.device = device;
@@ -77,20 +104,32 @@ export async function connectBluetoothPrinter() {
       return false;
     }
 
-    const service = await server.getPrimaryService(serviceID);
-    const channel = await service.getCharacteristic(writeID);
+    const service = await server.getPrimaryService(profile.service);
+    const channel = await service.getCharacteristic(profile.write);
     const withResponse = channel.properties.write && typeof channel.writeValueWithResponse === "function";
     const withoutResponse = channel.properties.writeWithoutResponse && typeof channel.writeValueWithoutResponse === "function";
     if (!withResponse && !withoutResponse) throw new Error("Missing writable printer characteristic");
+    if (profile === p83) {
+      // The vendor driver disables credit notifications for a standard P83.
+      const flowControl = await service.getCharacteristic(profile.flowControl).catch(() => null);
+      if (flowControl?.properties.notify) {
+        await flowControl.startNotifications();
+        await flowControl.stopNotifications();
+      }
+      active.notifications = await service.getCharacteristic(profile.notify);
+      await active.notifications.startNotifications();
+    }
     if (connection !== active) return false;
     if (!server.connected) throw new Error("Printer disconnected");
 
     active.channel = channel;
     active.withResponse = withResponse;
-    update({ status: "connected", deviceName: device.name || "BLE-принтер" });
+    update({ status: "connected", model, deviceName: device.name || (profile === p83 ? "Xprinter P83" : "BLE-принтер") });
     return true;
   } catch (error) {
-    let message = "Не удалось подключиться к принтеру. Проверьте питание и повторите подключение.";
+    let message = profile === p83
+      ? "Не удалось подключиться к P83. Включите принтер, закройте XLife Pro и повторите подключение."
+      : "Не удалось подключиться к принтеру. Проверьте питание и повторите подключение.";
     if (!chosen && error?.name === "NotFoundError") {
       message = "";
     } else if (error?.name === "NotAllowedError" || error?.name === "SecurityError") {
@@ -105,32 +144,93 @@ export async function connectBluetoothPrinter() {
   }
 }
 
-export async function sendBluetoothPrinterData(bytes) {
+function requireConnection(active) {
+  if (connection !== active || !active.device.gatt.connected) throw new Error(interrupted);
+}
+
+async function writePrinterFrame(active, bytes) {
+  const maxChunk = active.model === "p83" && active.withResponse ? 512 : chunkSize;
+  for (let offset = 0; offset < bytes.length; offset += maxChunk) {
+    requireConnection(active);
+    const chunk = bytes.subarray(offset, offset + maxChunk);
+    try {
+      if (active.withResponse) await active.channel.writeValueWithResponse(chunk);
+      else await active.channel.writeValueWithoutResponse(chunk);
+    } catch {
+      throw new Error(interrupted);
+    }
+    // Keep fast writes from overflowing small printer buffers.
+    if (!active.withResponse && (active.model === "p83" || offset + maxChunk < bytes.length)) {
+      await new Promise(resolve => setTimeout(resolve, 8));
+    }
+  }
+}
+
+async function readP83Status(active) {
+  const characteristic = active.notifications;
+  let packet = new Uint8Array();
+  let timer;
+  let finish;
+  const response = new Promise((resolve) => { finish = resolve; });
+  const onData = (event) => {
+    const value = event.target.value;
+    if (!value?.byteLength) return;
+    const chunk = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    const next = new Uint8Array(packet.length + chunk.length);
+    next.set(packet);
+    next.set(chunk, packet.length);
+    packet = next;
+    if (packet.length < 5) return;
+    const payloadLength = packet[3] | (packet[4] << 8);
+    if (packet[0] !== 0x64 || payloadLength < 3 || payloadLength > 128) {
+      packet = new Uint8Array();
+      return;
+    }
+    const lastByte = payloadLength + 9;
+    if (packet.length > lastByte && packet[lastByte] === 0x9b) finish(packet[7]);
+  };
+  characteristic.addEventListener("characteristicvaluechanged", onData);
+  active.cancelStatusRead = () => finish(null);
+  try {
+    // Older firmware may omit the reply. A missing reply does not confirm print success.
+    timer = setTimeout(active.cancelStatusRead, 4000);
+    await writePrinterFrame(active, p83StatusRequest);
+    return await response;
+  } finally {
+    clearTimeout(timer);
+    characteristic.removeEventListener("characteristicvaluechanged", onData);
+    active.cancelStatusRead = null;
+  }
+}
+
+export async function sendBluetoothPrinterData(data, model = "system") {
   const active = connection;
   if (!active?.channel || !active.device.gatt.connected) {
     if (active?.channel) release(active);
     throw new Error("Подключите принтер перед печатью.");
   }
+  if (active.model !== model) throw new Error("Подключите выбранную модель принтера перед печатью.");
   if (snapshot.printing) throw new Error("Дождитесь завершения предыдущей отправки.");
-  if (!(bytes instanceof Uint8Array) || !bytes.length) throw new Error("Не удалось подготовить чек к печати.");
+  const frames = model === "p83" && Array.isArray(data) ? data : [data];
+  if (!frames.length || frames.some(frame => !(frame instanceof Uint8Array) || !frame.length)) {
+    throw new Error("Не удалось подготовить чек к печати.");
+  }
 
   update({ printing: true, error: "" });
   try {
-    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-      if (connection !== active || !active.device.gatt.connected) throw new Error(interrupted);
-      const chunk = bytes.subarray(offset, offset + chunkSize);
-      if (active.withResponse) {
-        await active.channel.writeValueWithResponse(chunk);
-      } else {
-        await active.channel.writeValueWithoutResponse(chunk);
-        // Keep fast writes from overflowing small printer buffers.
-        if (offset + chunkSize < bytes.length) await new Promise(resolve => setTimeout(resolve, 8));
-      }
+    const status = model === "p83" ? await readP83Status(active) : null;
+    requireConnection(active);
+    if (status != null) {
+      if (status & 1) throw new Error("Закройте крышку принтера P83 и повторите печать.");
+      if (status & 8) throw new Error("Вставьте бумагу в P83 и повторите печать.");
+      if (status & 4) throw new Error("P83 перегрелся. Дайте ему остыть и повторите печать.");
+      if (!(status & 128)) throw new Error("P83 занят. Дождитесь окончания печати и повторите попытку.");
     }
-    if (connection !== active || !active.device.gatt.connected) throw new Error(interrupted);
-  } catch {
+    for (const frame of frames) await writePrinterFrame(active, frame);
+    requireConnection(active);
+  } catch (error) {
     if (!active.device.gatt.connected) release(active, interrupted);
-    throw new Error(interrupted);
+    throw error;
   } finally {
     if (connection === active) update({ printing: false });
   }

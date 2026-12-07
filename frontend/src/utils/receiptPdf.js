@@ -1,11 +1,11 @@
-import { renderReceiptCanvases, renderTestReceiptCanvases } from "./receiptRaster.js";
+import { renderReceiptCanvases } from "./receiptRaster.js";
 
 const PIXELS_PER_MM = 8;
 const POINTS_PER_MM = 72 / 25.4;
 const paperFormats = {
-  a4: { label: "A4", width: 210, height: 297, marginTop: 12, receiptWidth: 72, scale: 1.25 },
-  53: { label: "53 мм", width: 53, height: 180, marginTop: 0, receiptWidth: 48, roll: true },
-  80: { label: "80 мм", width: 80, height: 180, marginTop: 0, receiptWidth: 72, roll: true },
+  a4: { width: 210, height: 297, marginTop: 12, receiptWidth: 72, scale: 1.25 },
+  53: { width: 53, height: 180, marginTop: 0, receiptWidth: 48, roll: true },
+  80: { width: 80, height: 180, marginTop: 0, receiptWidth: 72, roll: true },
 };
 
 function getPaper(format) {
@@ -87,9 +87,4 @@ async function writeReceiptPdf(canvases, paper) {
 export async function buildReceiptPdf(receipt, format = "a4") {
   const paper = getPaper(format);
   return writeReceiptPdf(renderReceiptCanvases(receipt, rendererOptions(paper)), paper);
-}
-
-export async function buildTestReceiptPdf(format = "a4") {
-  const paper = getPaper(format);
-  return writeReceiptPdf(renderTestReceiptCanvases(paper.label, rendererOptions(paper)), paper);
 }
