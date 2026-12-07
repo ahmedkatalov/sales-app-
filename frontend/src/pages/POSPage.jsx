@@ -14,6 +14,7 @@ import { useIngredientSuggest } from "../hooks/useIngredientSuggest";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import useDialogFocus from "../utils/useDialogFocus";
 import { useBluetoothPrinter } from "../utils/bluetoothPrinter";
+import { useP83UsbPrinter } from "../utils/p83UsbPrinter";
 import {
   AlertTriangle, ArrowRight, Banknote, Check, ChevronLeft, ChevronRight, ClipboardList,
   Clock, Clock3, Coffee, CreditCard, Croissant, CupSoda, HandCoins, LayoutGrid, Lightbulb,
@@ -369,7 +370,9 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [receiptsDay, setReceiptsDay] = useState("today"); // 'today' | 'yesterday'
   const [receiptsSales, setReceiptsSales] = useState([]);
   const [printerModal, setPrinterModal] = useState(false);
-  const printerConnected = useBluetoothPrinter().status === "connected";
+  const bluetoothPrinter = useBluetoothPrinter();
+  const usbPrinter = useP83UsbPrinter();
+  const printerConnected = bluetoothPrinter.status === "connected" || usbPrinter.status === "connected";
   const [receiptIssuing, setReceiptIssuing] = useState(false);
   const [purchaseReceipt, setPurchaseReceipt] = useState(null);
   const loadReceipts = async (day) => {

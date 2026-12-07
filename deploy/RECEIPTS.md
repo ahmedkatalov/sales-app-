@@ -15,7 +15,11 @@
 
 ### Xprinter P83
 
-На Android откройте Okvion в Chrome. В **Касса → Принтер** выберите **Xprinter P83**, укажите размер бумаги, нажмите **Подключить по Bluetooth** и выберите принтер. Нажмите **Пробный чек по Bluetooth** для проверки. В подтверждении покупки используйте кнопку **Печатать на P83**. Если соединение прервалось, включите принтер и снова выберите его в списке браузера. [Драйверы Xprinter для P83](https://www.xprintertech.com/download/P83) · [Web Bluetooth в Chrome](https://developer.chrome.com/docs/capabilities/bluetooth)
+Для подключения кабелем на Android откройте Okvion в Chrome. В **Касса → Принтер** выберите **Xprinter P83**, затем **USB‑C · кабель** и размер установленной бумаги. Нажмите **Подключить по USB**, выберите P83 (он может отображаться как USB Composite Device) и разрешите Chrome доступ к устройству. Дождитесь статуса **Подключён к Okvion по USB** и отправьте **Пробный чек по USB**. Для оплаченной покупки используйте кнопку **Печатать на P83 по USB**.
+
+Если Chrome не показывает принтер, проверьте, что P83 включён, а кабель передаёт данные. Телефон должен поддерживать подключение USB-устройств (OTG). Если кабель принтера заканчивается USB‑A, подключите его через переходник USB‑C OTG. [Доступ Chrome к USB на Android](https://developer.chrome.com/docs/capabilities/build-for-webusb) · [Режим USB Host на Android](https://developer.android.com/develop/connectivity/usb/host)
+
+Для беспроводного подключения выберите **Bluetooth** в настройках P83. Укажите размер бумаги, нажмите **Подключить по Bluetooth** и выберите принтер. Нажмите **Пробный чек по Bluetooth** для проверки. В подтверждении покупки используйте кнопку **Печатать на P83**. Если соединение прервалось, включите принтер и снова выберите его в списке браузера. [Драйверы Xprinter для P83](https://www.xprintertech.com/download/P83) · [Web Bluetooth в Chrome](https://developer.chrome.com/docs/capabilities/bluetooth)
 
 ## Формат для шлюза
 

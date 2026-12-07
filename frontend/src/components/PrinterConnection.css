@@ -33,6 +33,9 @@
 .printer-connection-state > i { flex: none; width: .44rem; height: .44rem; border-radius: 50%; background: currentColor; }
 .printer-connection-state[data-connected="true"] { color: var(--color-emerald-400); }
 .printer-connection-note { color: var(--text-muted); font-size: .82rem; line-height: 1.5; }
+.printer-connection-help { font-size: .82rem; color: var(--text); }
+.printer-connection-help summary { cursor: pointer; min-height: 2rem; }
+.printer-connection-help p { margin-top: .35rem; }
 .purchase-receipt + .printer-connection-note { margin-top: .85rem; }
 .printer-connection-paper { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; font-size: .82rem; }
 .printer-connection-paper select {

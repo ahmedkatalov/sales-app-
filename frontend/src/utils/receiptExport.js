@@ -1,5 +1,5 @@
 const SETTINGS_KEY = "okvion_receipt_export";
-const DEFAULT_SETTINGS = { printer: "system", format: "a4" };
+const DEFAULT_SETTINGS = { printer: "system", format: "a4", transport: "bluetooth" };
 let sessionSettings;
 
 export function getReceiptExportSettings() {
@@ -9,6 +9,7 @@ export function getReceiptExportSettings() {
     return {
       printer: saved?.printer === "p83" ? "p83" : "system",
       format: ["a4", "53", "80"].includes(saved?.format) ? saved.format : "a4",
+      transport: saved?.transport === "usb" ? "usb" : "bluetooth",
     };
   } catch {
     return DEFAULT_SETTINGS;
