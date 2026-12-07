@@ -13,8 +13,8 @@ const FONT = {
 };
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 });
 const receiptDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
-const rubles = (value) => `${formatMoney(value)} ₽`;
-const tooLong = "Чек слишком длинный для Bluetooth-печати. Используйте «Печать / PDF».";
+const rubles = (value) => `${formatMoney(value)} руб.`;
+const tooLong = "Чек слишком длинный для Bluetooth-печати. Используйте «Скачать PDF» или «Печать / PDF».";
 let sessionPaperWidth;
 
 export function getReceiptPaperWidth() {
@@ -39,9 +39,9 @@ export function setReceiptPaperWidth(width) {
   }
 }
 
-function wrapText(context, value, width) {
+function wrapText(context, value, width, lengthError) {
   const text = String(value ?? "").trim();
-  if (text.length > 2048) throw new Error(tooLong);
+  if (text.length > 2048) throw new Error(lengthError);
   if (!text) return [];
   const lines = [];
   let line = "";
@@ -90,33 +90,63 @@ function rasterCommands(context, width, height) {
   return result;
 }
 
-function renderRaster(paperWidth, layout) {
-  const width = PAPER_DOTS[paperWidth];
-  if (!Number.isInteger(width)) throw new Error("Выберите ширину чековой ленты 58 или 80 мм.");
+function* renderCanvases(layout, { width, maxHeight = MAX_HEIGHT, paginate = false }) {
   const canvas = globalThis.document?.createElement("canvas");
-  const context = canvas?.getContext("2d", { willReadFrequently: true });
-  if (!context) throw new Error("Этот браузер не смог подготовить чек для Bluetooth-печати. Используйте «Печать / PDF».");
+  const context = canvas?.getContext("2d", { willReadFrequently: !paginate });
+  if (!context) throw new Error("Этот браузер не смог подготовить чек. Используйте «Печать / PDF».");
 
   const printWidth = width - MARGIN * 2;
-  const draw = [];
+  const pages = [];
+  const lengthError = paginate ? "Чек слишком длинный для скачивания. Используйте «Печать / PDF»." : tooLong;
+  let draw = [];
+  let block = null;
   let y = MARGIN;
-  const advance = (pixels) => {
-    y += pixels;
-    if (y + MARGIN > MAX_HEIGHT) throw new Error(tooLong);
+  const reserve = (height) => {
+    if (y + height + MARGIN <= maxHeight) return;
+    if (!paginate || pages.length >= 63) throw new Error(lengthError);
+    pages.push({ draw, height: y + MARGIN });
+    y = MARGIN;
+    draw = [];
+  };
+  const place = (height, paint) => {
+    if (block) {
+      block.push({ height, paint });
+      return;
+    }
+    reserve(height);
+    if (paint) {
+      const top = y;
+      draw.push(() => paint(top));
+    }
+    y += height;
+  };
+  const keepTogether = (callback) => {
+    if (!paginate) {
+      callback();
+      return;
+    }
+    block = [];
+    callback();
+    const lines = block;
+    block = null;
+    const height = lines.reduce((total, line) => total + line.height, 0);
+    if (height <= maxHeight - 2 * MARGIN) reserve(height);
+    for (const line of lines) place(line.height, line.paint);
+  };
+  const space = (pixels) => {
+    if (paginate && !block && y + pixels + MARGIN > maxHeight) return;
+    place(pixels);
   };
   const drawText = (value, style, align, top) => {
-    draw.push(() => {
-      context.font = style.css;
-      context.textAlign = align;
-      const x = align === "right" ? width - MARGIN : align === "center" ? width / 2 : MARGIN;
-      context.fillText(value, x, top);
-    });
+    context.font = style.css;
+    context.textAlign = align;
+    const x = align === "right" ? width - MARGIN : align === "center" ? width / 2 : MARGIN;
+    context.fillText(value, x, top);
   };
   const text = (value, style = FONT.regular, align = "left") => {
     context.font = style.css;
-    for (const line of wrapText(context, value, printWidth)) {
-      drawText(line, style, align, y);
-      advance(style.height);
+    for (const line of wrapText(context, value, printWidth, lengthError)) {
+      place(style.height, (top) => drawText(line, style, align, top));
     }
   };
   const pair = (label, amount, style = FONT.regular) => {
@@ -126,32 +156,33 @@ function renderRaster(paperWidth, layout) {
       text(amount, style, "right");
       return;
     }
-    drawText(label, style, "left", y);
-    drawText(amount, style, "right", y);
-    advance(style.height);
+    place(style.height, (top) => {
+      drawText(label, style, "left", top);
+      drawText(amount, style, "right", top);
+    });
   };
   const rule = () => {
-    advance(6);
-    const top = y;
-    draw.push(() => context.fillRect(MARGIN, top, printWidth, 2));
-    advance(12);
+    if (paginate && !block && y + 18 + MARGIN > maxHeight) return;
+    place(18, (top) => context.fillRect(MARGIN, top + 6, printWidth, 2));
   };
-  layout({ text, pair, rule, space: advance });
+  layout({ text, pair, rule, space, keepTogether });
+  pages.push({ draw, height: y + MARGIN });
 
-  canvas.width = width;
-  canvas.height = y + MARGIN;
-  context.fillStyle = "#fff";
-  context.fillRect(0, 0, width, canvas.height);
-  context.fillStyle = "#000";
-  context.textBaseline = "top";
-  for (const paint of draw) paint();
-
-  return rasterCommands(context, width, canvas.height);
+  for (const page of pages) {
+    canvas.width = width;
+    canvas.height = page.height;
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, width, canvas.height);
+    context.fillStyle = "#000";
+    context.textBaseline = "top";
+    for (const paint of page.draw) paint();
+    yield canvas;
+  }
 }
 
-export function encodeBluetoothReceipt(receipt, paperWidth) {
+export function renderReceiptCanvases(receipt, options) {
   if (!Array.isArray(receipt?.items)) throw new Error("Не удалось прочитать позиции покупки.");
-  return renderRaster(paperWidth, ({ text, pair, rule, space }) => {
+  return renderCanvases(({ text, pair, rule, space, keepTogether }) => {
     text("Подтверждение покупки", FONT.title, "center");
     space(5);
     text(receipt.shopName || "Okvion Sales", FONT.bold, "center");
@@ -161,32 +192,52 @@ export function encodeBluetoothReceipt(receipt, paperWidth) {
     rule();
 
     for (const item of receipt.items) {
-      text(item.name, FONT.bold);
-      pair(`${quantity.format(item.qty)} × ${rubles(item.price)}`, rubles(item.total));
+      keepTogether(() => {
+        text(item.name, FONT.bold);
+        pair(`${quantity.format(item.qty)} × ${rubles(item.price)}`, rubles(item.total));
+      });
       space(5);
     }
-    rule();
 
-    if (receipt.discountAmount > 0) {
-      pair("До скидки", rubles(receipt.subtotal));
-      pair("Скидка", `−${rubles(receipt.discountAmount)}`);
-    }
-    pair("Оплачено", rubles(receipt.total), FONT.total);
-    const cash = receipt.paymentType === "cash";
-    pair("Оплата", cash ? "Наличные" : "Перевод");
-    if (cash && receipt.cashGiven > 0) {
-      pair("Получено", rubles(receipt.cashGiven));
-      pair("Сдача", rubles(Math.max(0, receipt.cashGiven - receipt.total)));
-    }
-  });
+    keepTogether(() => {
+      rule();
+      if (receipt.discountAmount > 0) {
+        pair("До скидки", rubles(receipt.subtotal));
+        pair("Скидка", `−${rubles(receipt.discountAmount)}`);
+      }
+      pair("Оплачено", rubles(receipt.total), FONT.total);
+      const cash = receipt.paymentType === "cash";
+      pair("Оплата", cash ? "Наличные" : "Перевод");
+      if (cash && receipt.cashGiven > 0) {
+        pair("Получено", rubles(receipt.cashGiven));
+        pair("Сдача", rubles(Math.max(0, receipt.cashGiven - receipt.total)));
+      }
+    });
+  }, options);
 }
 
-export function encodeBluetoothPrinterTest(paperWidth) {
-  return renderRaster(paperWidth, ({ text, pair, rule }) => {
+export function renderTestReceiptCanvases(paperLabel, options) {
+  return renderCanvases(({ text, pair, rule }) => {
     text("Okvion Sales", FONT.title, "center");
     text("Пробный чек", FONT.bold, "center");
     rule();
-    pair("Чековая лента", `${paperWidth} мм`);
-    pair("Пример суммы", "123,45 ₽");
-  });
+    pair("Формат бумаги", paperLabel);
+    pair("Пример суммы", "123,45 руб.");
+  }, options);
+}
+
+function bluetoothOptions(paperWidth) {
+  const width = PAPER_DOTS[paperWidth];
+  if (!Number.isInteger(width)) throw new Error("Выберите ширину чековой ленты 58 или 80 мм.");
+  return { width };
+}
+
+export function encodeBluetoothReceipt(receipt, paperWidth) {
+  const [canvas] = renderReceiptCanvases(receipt, bluetoothOptions(paperWidth));
+  return rasterCommands(canvas.getContext("2d"), canvas.width, canvas.height);
+}
+
+export function encodeBluetoothPrinterTest(paperWidth) {
+  const [canvas] = renderTestReceiptCanvases(`${paperWidth} мм`, bluetoothOptions(paperWidth));
+  return rasterCommands(canvas.getContext("2d"), canvas.width, canvas.height);
 }

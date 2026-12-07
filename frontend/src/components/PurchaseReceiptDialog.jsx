@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bluetooth, Printer, Send } from "lucide-react";
+import { Bluetooth, Download, Printer, Send } from "lucide-react";
 import { get, post } from "../api";
 import { sendBluetoothPrinterData, useBluetoothPrinter } from "../utils/bluetoothPrinter";
 import { formatMoney } from "../utils/format";
 import { encodeBluetoothReceipt, getReceiptPaperWidth } from "../utils/receiptRaster";
+import { buildReceiptPdf } from "../utils/receiptPdf";
+import { downloadReceiptPdf, getReceiptExportSettings } from "../utils/receiptExport";
 import Modal from "./Modal";
 import "./PurchaseReceiptDialog.css";
 
@@ -54,9 +56,12 @@ export default function PurchaseReceiptDialog({ saleId, initialReceipt = null, o
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [printFeedback, setPrintFeedback] = useState("");
   const printer = useBluetoothPrinter();
-  const bluetoothReady = printer.status === "connected";
+  const exportSettings = getReceiptExportSettings();
+  const isP83 = exportSettings.printer === "p83";
+  const bluetoothReady = !isP83 && printer.status === "connected";
   const path = `/sales/${saleId}/receipt`;
 
   useEffect(() => {
@@ -94,6 +99,20 @@ export default function PurchaseReceiptDialog({ saleId, initialReceipt = null, o
       setPrinting(false);
     }
   };
+  const exportPdf = async () => {
+    setExporting(true);
+    setError("");
+    setPrintFeedback("");
+    try {
+      const file = await buildReceiptPdf(receipt, exportSettings.format);
+      downloadReceiptPdf(file, `okvion-receipt-${receipt.saleId}.pdf`);
+      if (isP83) setPrintFeedback("Откройте скачанный PDF в XLife Pro через печать документов.");
+    } catch (failure) {
+      setError(failure.message || "Не удалось подготовить PDF.");
+    } finally {
+      setExporting(false);
+    }
+  };
   const canSend = receipt && ["failed", "pending"].includes(receipt.delivery);
   return createPortal(<>
     <Modal title="Подтверждение покупки" legacyLight={false} zIndex={75} onClose={onClose}
@@ -101,7 +120,10 @@ export default function PurchaseReceiptDialog({ saleId, initialReceipt = null, o
         {canSend && <button type="button" className="purchase-receipt-send" disabled={sending} onClick={send}>
           <Send size={16} />{sending ? "Отправляем…" : "Отправить в программу"}
         </button>}
-        <button type="button" className={bluetoothReady ? "purchase-receipt-send" : "workspace-primary"} disabled={printing} onClick={() => window.print()}><Printer size={16} />Печать / PDF</button>
+        <button type="button" className={isP83 || bluetoothReady ? "purchase-receipt-send" : "workspace-primary"} disabled={printing || exporting} onClick={() => window.print()}><Printer size={16} />Печать / PDF</button>
+        <button type="button" className={isP83 ? "workspace-primary" : "purchase-receipt-send"} disabled={exporting || printing} onClick={exportPdf}>
+          <Download size={16} />{exporting ? "Готовим PDF…" : "Скачать PDF"}
+        </button>
         {bluetoothReady && <button type="button" className="workspace-primary" disabled={printer.printing || printing} onClick={printBluetooth}>
           <Bluetooth size={16} />{printing ? "Отправляем…" : "Печать по Bluetooth"}
         </button>}

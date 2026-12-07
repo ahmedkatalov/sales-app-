@@ -118,7 +118,7 @@ export default function ReceiptSettings({ dataAccountId }) {
                 <Printer size={19} aria-hidden="true" />
                 <div>
                   <strong>Подтверждение покупки</strong>
-                  <p>После оплаты откроется подтверждение. Печатайте через подключённый Bluetooth-принтер или меню печати телефона.</p>
+                  <p>После оплаты откроется подтверждение. В нём доступны печать и скачивание PDF.</p>
                 </div>
               </div>
             ) : (

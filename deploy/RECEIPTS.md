@@ -13,6 +13,10 @@
 
 Прямая печать поддерживает совместимые BLE-принтеры с ESC/POS и профилем 18F0 / 2AF1 в браузерах с Web Bluetooth. Через **Пробную печать через телефон** можно проверить обычное системное окно печати без продажи. В нём доступны принтеры, которые предоставляет телефон. [Web Bluetooth в Chrome](https://developer.chrome.com/docs/capabilities/bluetooth) · [AirPrint на iPhone и iPad](https://support.apple.com/ru-ru/109349)
 
+### Xprinter P83
+
+В настройках принтера выберите **Xprinter P83** и укажите бумагу. Для печати с телефона подключитесь к P83 внутри **XLife Pro**. В Okvion скачайте пробный PDF или нажмите **Скачать PDF** в подтверждении покупки. В XLife Pro откройте печать документов, выберите скачанный файл и установите тот же формат бумаги. [Инструкция и драйверы Xprinter](https://www.xprintertech.com/download/P83) · [Android](https://play.google.com/store/apps/details?id=com.yoyinprintera4.app) · [iPhone](https://apps.apple.com/ru/app/xlife-pro/id1585620114)
+
 ## Формат для шлюза
 
 Okvion Sales отправляет `POST` на настроенный публичный HTTPS-адрес. Запрос содержит заголовки `Content-Type: application/json` и `Idempotency-Key`. Если в настройках есть токен, запрос также содержит `Authorization: Bearer <token>`.
