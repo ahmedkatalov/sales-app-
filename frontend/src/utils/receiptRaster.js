@@ -90,22 +90,24 @@ function rasterCommands(context, width, height) {
   return result;
 }
 
-function* renderCanvases(layout, { width, maxHeight = MAX_HEIGHT, paginate = false }) {
+function* renderCanvases(layout, { width, maxHeight = MAX_HEIGHT, paginate = false, compact = false }) {
   const canvas = globalThis.document?.createElement("canvas");
   const context = canvas?.getContext("2d", { willReadFrequently: !paginate });
   if (!context) throw new Error("Этот браузер не смог подготовить чек. Используйте «Печать / PDF».");
 
   const printWidth = width - MARGIN * 2;
+  const verticalMargin = compact ? 8 : MARGIN;
+  const lineHeight = (style) => style.height - (compact ? 4 : 0);
   const pages = [];
   const lengthError = paginate ? "Чек слишком длинный для скачивания. Используйте «Печать / PDF»." : tooLong;
   let draw = [];
   let block = null;
-  let y = MARGIN;
+  let y = verticalMargin;
   const reserve = (height) => {
-    if (y + height + MARGIN <= maxHeight) return;
+    if (y + height + verticalMargin <= maxHeight) return;
     if (!paginate || pages.length >= 63) throw new Error(lengthError);
-    pages.push({ draw, height: y + MARGIN });
-    y = MARGIN;
+    pages.push({ draw, height: y + verticalMargin });
+    y = verticalMargin;
     draw = [];
   };
   const place = (height, paint) => {
@@ -130,12 +132,13 @@ function* renderCanvases(layout, { width, maxHeight = MAX_HEIGHT, paginate = fal
     const lines = block;
     block = null;
     const height = lines.reduce((total, line) => total + line.height, 0);
-    if (height <= maxHeight - 2 * MARGIN) reserve(height);
+    if (height <= maxHeight - 2 * verticalMargin) reserve(height);
     for (const line of lines) place(line.height, line.paint);
   };
   const space = (pixels) => {
-    if (paginate && !block && y + pixels + MARGIN > maxHeight) return;
-    place(pixels);
+    const height = compact ? Math.ceil(pixels / 2) : pixels;
+    if (paginate && !block && y + height + verticalMargin > maxHeight) return;
+    place(height);
   };
   const drawText = (value, style, align, top) => {
     context.font = style.css;
@@ -146,7 +149,7 @@ function* renderCanvases(layout, { width, maxHeight = MAX_HEIGHT, paginate = fal
   const text = (value, style = FONT.regular, align = "left") => {
     context.font = style.css;
     for (const line of wrapText(context, value, printWidth, lengthError)) {
-      place(style.height, (top) => drawText(line, style, align, top));
+      place(lineHeight(style), (top) => drawText(line, style, align, top));
     }
   };
   const pair = (label, amount, style = FONT.regular) => {
@@ -156,17 +159,18 @@ function* renderCanvases(layout, { width, maxHeight = MAX_HEIGHT, paginate = fal
       text(amount, style, "right");
       return;
     }
-    place(style.height, (top) => {
+    place(lineHeight(style), (top) => {
       drawText(label, style, "left", top);
       drawText(amount, style, "right", top);
     });
   };
   const rule = () => {
-    if (paginate && !block && y + 18 + MARGIN > maxHeight) return;
-    place(18, (top) => context.fillRect(MARGIN, top + 6, printWidth, 2));
+    const height = compact ? 10 : 18;
+    if (paginate && !block && y + height + verticalMargin > maxHeight) return;
+    place(height, (top) => context.fillRect(MARGIN, top + (compact ? 4 : 6), printWidth, 2));
   };
   layout({ text, pair, rule, space, keepTogether });
-  pages.push({ draw, height: y + MARGIN });
+  pages.push({ draw, height: y + verticalMargin });
 
   for (const page of pages) {
     canvas.width = width;

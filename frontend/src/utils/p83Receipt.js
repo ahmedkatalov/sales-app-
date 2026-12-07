@@ -73,17 +73,8 @@ function encodeCanvas(canvas, paper, name) {
   }
 
   if (extended) packets.push(command(0x00, [0, 80, 0]));
-  if (twoRows) packets.push(command(0x00, [3, 0, 0]));
-  packets.push(command(0x0e, [1], BUFFERED_COMMAND));
-
-  // Standard models advance the paper in a separate buffer for manual tearing.
-  if (!twoRows) {
-    packets.push(
-      command(0x0e, [5], BUFFERED_COMMAND),
-      command(0x00, [3, 0, 0]),
-      command(0x0e, [1], BUFFERED_COMMAND),
-    );
-  }
+  // Keep the final feed in the same job as the receipt.
+  packets.push(command(0x00, [3, 0, 0]), command(0x0e, [1], BUFFERED_COMMAND));
   return packets;
 }
 
@@ -93,7 +84,7 @@ function getPaper(format) {
 }
 
 function rasterOptions(paper) {
-  return { width: paper.printWidth * RENDER_DOTS_PER_MM };
+  return { width: paper.printWidth * RENDER_DOTS_PER_MM, compact: true };
 }
 
 export function encodeP83Receipt(receipt, format, deviceName) {
