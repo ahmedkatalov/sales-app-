@@ -136,28 +136,73 @@ function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspac
   };
   const deleteDialog = (entity, target) => open({ kind: 'delete', entity, target, description: entity === 'account' ? 'Логин будет удалён. Пользователь больше не сможет войти с этим логином.' : entity === 'employee' ? 'Профиль исчезнет из списка продавцов. Для новых продаж его больше нельзя будет выбрать.' : entity === 'card' ? 'Карта исчезнет из выбора для новых операций. Название карты в прошлых операциях сохранится.' : 'Дополнительный доступ пользователя к этой точке будет убран.' });
 
+  const displayName = (isOwner && savedOwnerName) || session?.username || 'Аккаунт';
+  const pointName = workspace?.name || 'Основная точка';
+  const sellerName = profile?.name || 'Продавец не выбран';
   return <div className="profile-page">
     <WorkspaceHeading icon={Settings} title="Настройки"
-        actions={<>
-            {isManager && (active === 'overview' || active === 'settings') && <button type="button" className="pr-primary" onClick={() => changeTab('printer')}><Printer size={16} />Принтер и чеки</button>}
-            <button type="button" className="pr-button" disabled={loading} onClick={refresh}><RefreshCw size={16} className={loading ? 'pr-spin' : ''} />Обновить</button>
-            <button type="button" className="pr-button" onClick={() => open({ kind: 'logout' })}><LogOut size={16} />Выйти</button>
-        </>}
-      />
-    {active !== 'overview' && <div className="pr-context"><span className="pr-avatar"><Store size={20} /></span><div><small>Текущая точка</small><strong>{workspace?.name || 'Основная точка'}</strong></div><span className="pr-badge"><ShieldCheck size={13} />{profileRole(session?.role)}</span><span className="pr-context-profile"><UserRound size={15} />{profile?.name || 'Продавец не выбран'}</span></div>}
-    <div className="pr-layout"><aside className="pr-sidebar"><nav aria-label="Разделы настроек">{tabs.map(([id, label, Icon]) => <button key={id} type="button" aria-pressed={active === id} onClick={() => changeTab(id)}><span><Icon size={18} /></span><span><strong>{label}</strong></span><ChevronRight size={14} /></button>)}</nav>
-      <label className="pr-mobile-sections">
-        <span>Раздел настроек</span>
-        <select value={active} onChange={event => changeTab(event.target.value)}>
+      actions={<>
+        {isManager && (active === 'overview' || active === 'settings') && (
+          <button type="button" className="pr-primary workspace-primary" onClick={() => changeTab('printer')}>
+            <Printer size={17} />Принтер и чеки
+          </button>
+        )}
+        <button type="button" className="pr-button" title="Обновить" aria-label="Обновить" disabled={loading} onClick={refresh}>
+          <RefreshCw size={17} className={loading ? 'pr-spin' : ''} /><span>Обновить</span>
+        </button>
+        <button type="button" className="pr-button" title="Выйти" aria-label="Выйти" onClick={() => open({ kind: 'logout' })}>
+          <LogOut size={17} /><span>Выйти</span>
+        </button>
+      </>}
+    />
+    <div className="pr-layout">
+      <aside className="pr-sidebar">
+        <nav aria-label="Разделы настроек">
+          {tabs.map(([id, label, Icon]) => (
+            <button key={id} type="button" data-section={id} aria-pressed={active === id} onClick={() => changeTab(id)}>
+              <Icon size={18} /><strong>{label}</strong><ChevronRight size={14} />
+            </button>
+          ))}
+        </nav>
+        <select className="pr-mobile-sections" aria-label="Раздел настроек" value={active} onChange={event => changeTab(event.target.value)}>
           {tabs.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
-      </label>
-      <Link className="pr-appearance-link" to={preview ? '/design-preview.html?page=appearance' : '/appearance'}><Palette size={18} /><span><strong>Оформление</strong></span><ArrowRight size={15} /></Link></aside>
-      <div className="pr-content" key={active}>{success && <ProfileSuccess text={success} />}
+        <div className="pr-shortcuts">
+          {isManager && active === 'overview' && <>
+            <button type="button" aria-label="Настройки точки" onClick={() => changeTab('settings')}><Settings2 size={18} />Точка</button>
+            <button type="button" onClick={() => changeTab('ai')}><Bot size={18} />ИИ и модели</button>
+          </>}
+          <Link className="pr-appearance-link" title="Оформление" aria-label="Оформление" to={preview ? '/design-preview.html?page=appearance' : '/appearance'}>
+            <Palette size={18} /><span>Оформление</span><ArrowRight size={15} />
+          </Link>
+        </div>
+      </aside>
+      <div className="pr-content" key={active}>
+        {active !== 'overview' && <div className="pr-context">
+          <span className="pr-avatar"><Store size={20} /></span>
+          <div><strong>{pointName}</strong><small>{profileRole(session?.role)}</small></div>
+          <span className="pr-context-profile"><UserRound size={15} />{sellerName}</span>
+        </div>}
+        {success && <ProfileSuccess text={success} />}
         {active === 'overview' && <>
-          <section className="pr-overview-hero"><div className="pr-identity"><span className="pr-identity-avatar">{profileInitials(isOwner ? savedOwnerName || session?.username : session?.username)}</span><div><h2>{(isOwner ? savedOwnerName : '') || session?.username || 'Аккаунт'}</h2>{isOwner && savedOwnerName && savedOwnerName !== session?.username && <p>{session?.username}</p>}<span className="pr-badge"><ShieldCheck size={12} />{profileRole(session?.role)}</span></div></div><div className="pr-identity-detail"><span>Рабочая точка</span><strong>{workspace?.name || 'Основная точка'}</strong><small>{workspace?.isMain ? 'Основная точка' : 'Филиал'}</small><small>{profile?.name || 'Продавец не выбран'}</small></div></section>
-          <div className="pr-metrics workspace-metrics">{[...(isOwner ? [[points, 'Точек', Building2, 'branches']] : []), [users, 'Логинов', KeyRound, 'accounts'], [employees, 'Продавцов в точке', Users, 'employees'], [cards, 'Карт в точке', CreditCard, 'cards']].filter(([, , , id]) => tabs.some(t => t[0] === id)).map(([r, label, Icon, id]) => <button key={label} type="button" onClick={() => changeTab(id)}><span>{label}<Icon size={16} /></span><strong>{r.error ? '—' : r.data ? id === 'accounts' ? currentUsers.length : r.data.length : '…'}</strong>{r.error && <small role="status">Не удалось загрузить</small>}</button>)}</div>
-          <Panel title={isOwner ? 'Профиль владельца' : 'Ваш профиль'} icon={UserRound} >{isOwner ? <form onSubmit={async e => { e.preventDefault(); if (savingOwner.current || !ownerName.trim()) return; savingOwner.current = true; setOwnerBusy(true); setOwnerError(''); try { const result = await put('/account', { name: ownerName.trim() }, { dataAccountId }); if (!result?.ok) throw new Error('Сервер не подтвердил сохранение.'); if (!mounted.current) return; if (!preview) { const s = getSession(); if (s) { setSession({ ...s, ownerName: ownerName.trim() }); } } setSavedOwnerName(ownerName.trim()); setSuccess('Имя владельца сохранено.'); } catch (err) { if (mounted.current) setOwnerError(err.message || 'Не удалось сохранить имя.'); } finally { savingOwner.current = false; if (mounted.current) setOwnerBusy(false); } }}><fieldset disabled={ownerBusy}><label className="pr-label">Имя владельца<input value={ownerName} onChange={e => setOwnerName(e.target.value)} maxLength={60} required placeholder="Как к вам обращаться" /></label><button type="submit" className="pr-primary" disabled={!ownerName.trim() || ownerName.trim() === savedOwnerName}>{ownerBusy ? 'Сохраняю…' : 'Сохранить имя'}</button></fieldset>{ownerError && <p className="pr-field-error" role="alert">{ownerError}</p>}</form> : <dl className="pr-account-info"><div><dt>Логин</dt><dd>{session?.username}</dd></div><div><dt>Роль</dt><dd>{profileRole(session?.role)}</dd></div></dl>}</Panel>
+          <section className="pr-overview-hero">
+            <div className="pr-identity">
+              <span className="pr-identity-avatar" aria-hidden="true">{profileInitials(displayName)}</span>
+              <div>
+                <h2>{displayName}</h2>
+                <p><ShieldCheck size={15} />{profileRole(session?.role)}</p>
+                {isOwner && savedOwnerName && savedOwnerName !== session?.username && <small>{session?.username}</small>}
+              </div>
+            </div>
+            <div className="pr-identity-detail">
+              <div><Store size={18} /><div><small>{workspace?.isMain ? 'Основная точка' : 'Филиал'}</small><strong>{pointName}</strong></div></div>
+              <button type="button" onClick={() => changeTab('employees')}>
+                <UserRound size={18} /><span><small>За кассой</small><strong>{sellerName}</strong></span><ChevronRight size={16} />
+              </button>
+            </div>
+          </section>
+          <div className="pr-metrics workspace-metrics">{[...(isOwner ? [[points, 'Точки', Building2, 'branches']] : []), [users, 'Логины', KeyRound, 'accounts'], [employees, 'Продавцы', Users, 'employees'], [cards, 'Карты', CreditCard, 'cards']].filter(([, , , id]) => tabs.some(t => t[0] === id)).map(([r, label, Icon, id]) => <button key={label} type="button" onClick={() => changeTab(id)}><span>{label}<Icon size={16} /></span><strong>{r.error ? '—' : r.data ? id === 'accounts' ? currentUsers.length : r.data.length : '…'}</strong>{r.error && <small role="status">Не удалось загрузить</small>}</button>)}</div>
+          <Panel className="pr-owner-panel" title={isOwner ? 'Профиль владельца' : 'Ваш профиль'} icon={UserRound} >{isOwner ? <form onSubmit={async e => { e.preventDefault(); if (savingOwner.current || !ownerName.trim()) return; savingOwner.current = true; setOwnerBusy(true); setOwnerError(''); try { const result = await put('/account', { name: ownerName.trim() }, { dataAccountId }); if (!result?.ok) throw new Error('Сервер не подтвердил сохранение.'); if (!mounted.current) return; if (!preview) { const s = getSession(); if (s) { setSession({ ...s, ownerName: ownerName.trim() }); } } setSavedOwnerName(ownerName.trim()); setSuccess('Имя владельца сохранено.'); } catch (err) { if (mounted.current) setOwnerError(err.message || 'Не удалось сохранить имя.'); } finally { savingOwner.current = false; if (mounted.current) setOwnerBusy(false); } }}><fieldset disabled={ownerBusy}><label className="pr-label">Имя владельца<input value={ownerName} onChange={e => setOwnerName(e.target.value)} maxLength={60} required placeholder="Как к вам обращаться" /></label><button type="submit" className="pr-primary" disabled={!ownerName.trim() || ownerName.trim() === savedOwnerName}>{ownerBusy ? 'Сохраняю…' : 'Сохранить имя'}</button></fieldset>{ownerError && <p className="pr-field-error" role="alert">{ownerError}</p>}</form> : <dl className="pr-account-info"><div><dt>Логин</dt><dd>{session?.username}</dd></div><div><dt>Роль</dt><dd>{profileRole(session?.role)}</dd></div></dl>}</Panel>
           <div className="pr-install"><InstallAppCard /></div>
         </>}
         {active === 'settings' && isManager && <ProfileSettings dataAccountId={dataAccountId} preview={preview} onRotate={run => open({ kind: 'rotate', run })} />}
@@ -165,7 +210,7 @@ function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspac
           <Panel title="Принтер на этом устройстве" icon={Printer}><PrinterConnection /></Panel>
           <ReceiptSettings dataAccountId={dataAccountId} />
         </div>}
-        {active === 'ai' && isManager && <AISettings dataAccountId={dataAccountId} />}
+        {active === 'ai' && isManager && <AISettings key={dataAccountId} dataAccountId={dataAccountId} />}
         {active === 'branches' && isOwner && <Panel title="Точки и филиалы" desc="У каждой точки свои товары, склад, продавцы и продажи. Выберите точку для работы." action={actions('Новая точка', 'workspace', points.ready)}><Resource resource={points}><Search value={query} onChange={setQuery} label="Найти точку" /><div className="pr-record-list">{filteredPoints.map(w => <button type="button" key={w.id} className={`pr-point-card ${idEqual(w.id, workspace?.id) ? 'is-active' : ''}`} aria-pressed={idEqual(w.id, workspace?.id)} onClick={() => switchPoint(w)}><span className="pr-avatar"><Building2 size={19} aria-hidden="true" /></span><span className="pr-record-info"><strong>{w.name}</strong><small>{w.isMain ? 'Основная точка' : 'Филиал'} · {users.error ? 'Логины недоступны' : users.data ? `Логинов: ${userCount(w.id)}` : 'Загрузка логинов…'}</small></span>{idEqual(w.id, workspace?.id) ? <span className="pr-badge"><Check size={14} />Выбрана</span> : <ArrowRight size={16} aria-hidden="true" />}</button>)}</div>{!filteredPoints.length && noResults}</Resource></Panel>}
         {active === 'accounts' && isManager && <Panel title="Логины для входа" desc="Логин определяет точку и роль. Под ним можно создать несколько профилей продавцов." action={actions('Создать логин', 'account', users.ready && (!isOwner || points.ready))}><Resource resource={users}><div className="pr-list-toolbar"><Search value={query} onChange={setQuery} label="Найти логин" /><select aria-label="Роль логина" value={roleFilter} onChange={e => setRoleFilter(e.target.value)}><option value="all">Все роли</option><option value="worker">Кассиры</option><option value="branch_admin">Администраторы</option></select>{isOwner && <select aria-label="Точка логина" value={pointFilter} onChange={e => setPointFilter(e.target.value)}><option value="all">Все точки</option>{points.data?.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select>}</div><div className="pr-entity-list">{filteredUsers.map(u => <article key={u.id}><span className="pr-avatar"><KeyRound size={19} /></span><div className="pr-entity-info"><h3>{u.username}</h3><p>{u.workspaceName}<span className="pr-badge">{profileRole(u.role)}</span></p></div><div className="pr-entity-actions"><button type="button" className="pr-button" disabled={!users.ready || !u.dataAccountId} onClick={() => open({ kind: 'manage', target: u })}><Users size={14} />Продавцы</button><button type="button" className="pr-icon-button pr-delete" disabled={!users.ready} aria-label={`Удалить логин «${u.username}»`} onClick={() => deleteDialog('account', u)}><Trash2 size={15} /></button></div></article>)}</div>{!filteredUsers.length && (currentUsers.length ? noResults : <Empty icon={KeyRound} title="Логинов пока нет" desc="Создайте отдельный вход для сотрудника и выберите его роль." />)}</Resource></Panel>}
         {active === 'employees' && <Panel title="Продавцы" desc="Выберите, чьё имя попадёт в новые чеки. Профиль продавца и логин для входа — разные настройки." action={isManager && actions('Добавить продавца', 'employee', employees.ready)}><Resource resource={employees}><Search value={query} onChange={setQuery} label="Найти продавца" /><div className="pr-record-list">{filteredEmployees.map(e => { const selected = idEqual(e.id, profile?.id); return <article key={e.id} className={`pr-employee-card ${selected ? 'is-active' : ''}`}><span className="pr-avatar">{profileInitials(e.name)}</span><div className="pr-record-info"><h3>{e.name}</h3><small>{e.hasPassword && <LockKeyhole size={13} aria-hidden="true" />}{e.hasPassword ? 'Вход с паролем' : 'Без пароля продавца'}</small></div><div className="pr-record-actions"><button type="button" className="pr-button" disabled={selected || !employees.ready} onClick={() => e.hasPassword ? open({ kind: 'verify', target: e }) : chooseProfile(e)}>{selected ? 'Выбран' : 'Выбрать за кассу'}<ArrowRight size={14} /></button>{isManager && <button type="button" className="pr-icon-button pr-delete" disabled={!employees.ready} aria-label={`Удалить продавца «${e.name}»`} onClick={() => deleteDialog('employee', e)}><Trash2 size={15} /></button>}</div></article>; })}</div>{!filteredEmployees.length && (employees.data?.length ? noResults : <Empty icon={Users} title="Добавьте первого продавца" desc="Его имя будет отображаться в чеках и отчётах по продажам." />)}</Resource></Panel>}

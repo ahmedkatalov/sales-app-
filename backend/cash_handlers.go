@@ -1,6 +1,8 @@
 package main
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -12,40 +14,36 @@ import (
 // открываешь смену с разменом → система копит продажи налом и ручные внесения/изъятия →
 // на закрытии вводишь фактически пересчитанные деньги → видно недостачу/излишек.
 
-// computeShiftCash считает движение наличных за смену:
-// продажи налом + ручные внесения − изъятия − расходы, оплаченные из кассы.
-func computeShiftCash(accID, shiftID int, openedAt, closedAt string) (cashSales, cashIn, cashOut, cashExpenses, ownerCash, debtCash float64) {
-	// Верхняя граница окна: закрытая смена — момент закрытия; открытая — «сейчас»
-	// (иначе задатированные будущей датой платежи попали бы в текущую кассу).
-	upper := strings.TrimSpace(closedAt)
-	if upper == "" {
-		upper = time.Now().Format(time.RFC3339)
+// cashEntryTime ставит операции текущего рабочего дня в текущую смену.
+// Для старых записей выбираем время в пределах указанного рабочего дня.
+func cashEntryTime(accID int, date string) (string, error) {
+	date = strings.TrimSpace(date)
+	if date == "" {
+		return time.Now().Format(time.RFC3339), nil
 	}
-	// Сравниваем через datetime(): строки RFC3339 c разными смещениями (например
-	// «…Z» у задатированных платежей и «…+03:00» у time.Now()) лексикографически
-	// НЕ упорядочены по моменту времени — datetime() приводит их к единому UTC.
-	inWindow := "datetime(created_at) >= datetime(?) AND datetime(created_at) <= datetime(?)"
+	d, err := time.ParseInLocation(time.DateOnly, date, time.Local)
+	if err != nil {
+		return "", errors.New("Укажите дату в формате ГГГГ-ММ-ДД")
+	}
+	start := dayStartHour(accID)
+	now := time.Now()
+	today := now.Add(-time.Duration(start) * time.Hour).Format(time.DateOnly)
+	if date > today {
+		return "", errors.New("Нельзя записать операцию за будущий рабочий день")
+	}
+	if date == today {
+		return now.Format(time.RFC3339), nil
+	}
+	return time.Date(d.Year(), d.Month(), d.Day(), max(start, 12), 0, 0, 0, time.Local).Format(time.RFC3339), nil
+}
 
-	_ = db.QueryRow(`SELECT IFNULL(SUM(total),0) FROM sales WHERE account_id=? AND payment_type='cash' AND `+inWindow, accID, openedAt, upper).Scan(&cashSales)
-
-	_ = db.QueryRow(`SELECT IFNULL(SUM(amount),0) FROM cash_movements WHERE account_id=? AND shift_id=? AND type='in'`, accID, shiftID).Scan(&cashIn)
-	_ = db.QueryRow(`SELECT IFNULL(SUM(amount),0) FROM cash_movements WHERE account_id=? AND shift_id=? AND type='out'`, accID, shiftID).Scan(&cashOut)
-
-	// Расходы, оплаченные ИЗ КАССЫ за период смены — тоже уменьшают ожидаемую наличность.
-	// (Расходы 'owner'/'card' кассу не трогают.)
-	_ = db.QueryRow(`SELECT IFNULL(SUM(amount),0) FROM global_expenses WHERE account_id=? AND IFNULL(payment_source,'cash')='cash' AND `+inWindow, accID, openedAt, upper).Scan(&cashExpenses)
-
-	// Расчёты с владельцем за период смены: вклад +нал, возврат/изъятие −нал.
-	_ = db.QueryRow(`SELECT IFNULL(SUM(CASE WHEN kind='contribution' THEN amount ELSE -amount END),0) FROM owner_ledger WHERE account_id=? AND `+inWindow, accID, openedAt, upper).Scan(&ownerCash)
-
-	// Погашения долгов наличными за период смены — физически кладутся в кассу.
-	// (У debt_payments нет shift_id, поэтому фильтруем по окну дат, как расходы.)
-	_ = db.QueryRow(`SELECT IFNULL(SUM(amount),0) FROM debt_payments WHERE account_id=? AND method='cash' AND `+inWindow, accID, openedAt, upper).Scan(&debtCash)
-	return
+func validCashAmount(amount float64) bool {
+	return amount >= 0 && amount <= maxSaleCents/100.0 && amount == roundMoney(amount)
 }
 
 type cashShiftView struct {
-	ID           int     `json:"id"`
+	ID           int `json:"id"`
+	saleStartID  int
 	Status       string  `json:"status"`
 	OpeningCash  float64 `json:"openingCash"`
 	OpenedBy     string  `json:"openedBy"`
@@ -64,26 +62,56 @@ type cashShiftView struct {
 	Note         string  `json:"note"`
 }
 
-func loadOpenShift(accID int) (*cashShiftView, bool) {
+// Один снимок данных для проверки кассы и закрытия смены. Внутри транзакции
+// читаем через tx. Ошибку расчёта нельзя подменять нулевым движением денег.
+// Складываем целые копейки. Старые платежи иногда содержат доли копейки,
+// округляем их так же, как при построении финансового отчёта.
+func readOpenShift(reader interface{ QueryRow(string, ...any) *sql.Row }, accID int, until string) (*cashShiftView, error) {
 	var s cashShiftView
-	err := db.QueryRow(`
-		SELECT id, status, opening_cash, IFNULL(opened_by,''), IFNULL(opened_at,''), IFNULL(note,'')
-		FROM cash_shifts WHERE account_id=? AND status='open' ORDER BY id DESC LIMIT 1
-	`, accID).Scan(&s.ID, &s.Status, &s.OpeningCash, &s.OpenedBy, &s.OpenedAt, &s.Note)
+	err := reader.QueryRow(`
+		SELECT sh.id, sh.status, sh.opening_cash, IFNULL(sh.opened_by,''), sh.opened_at, IFNULL(sh.note,''), sh.sale_start_id,
+			(SELECT IFNULL(SUM(ROUND(total*100)),0)/100.0 FROM sales
+			 WHERE account_id=sh.account_id AND payment_type='cash' AND id>sh.sale_start_id
+			 AND datetime(created_at) BETWEEN datetime(sh.opened_at) AND datetime(?2)),
+			(SELECT IFNULL(SUM(ROUND(ROUND(amount,2)*100)),0)/100.0 FROM cash_movements
+			 WHERE account_id=sh.account_id AND shift_id=sh.id AND type='in'),
+			(SELECT IFNULL(SUM(ROUND(ROUND(amount,2)*100)),0)/100.0 FROM cash_movements
+			 WHERE account_id=sh.account_id AND shift_id=sh.id AND type='out'),
+			(SELECT IFNULL(SUM(ROUND(ROUND(amount,2)*100)),0)/100.0 FROM global_expenses
+			 WHERE account_id=sh.account_id AND IFNULL(payment_source,'cash')='cash' AND id>sh.expense_start_id
+			 AND datetime(created_at) BETWEEN datetime(sh.opened_at) AND datetime(?2)),
+			(SELECT IFNULL(SUM(ROUND(ROUND(amount,2)*100) * CASE WHEN kind='contribution' THEN 1 ELSE -1 END),0)/100.0 FROM owner_ledger
+			 WHERE account_id=sh.account_id AND id>sh.owner_start_id
+			 AND datetime(created_at) BETWEEN datetime(sh.opened_at) AND datetime(?2)),
+			(SELECT IFNULL(SUM(ROUND(ROUND(amount,2)*100)),0)/100.0 FROM debt_payments
+			 WHERE account_id=sh.account_id AND IFNULL(method,'cash')='cash' AND id>sh.debt_payment_start_id
+			 AND datetime(created_at) BETWEEN datetime(sh.opened_at) AND datetime(?2))
+		FROM cash_shifts sh WHERE sh.account_id=?1 AND sh.status='open' ORDER BY sh.id DESC LIMIT 1
+	`, accID, until).Scan(&s.ID, &s.Status, &s.OpeningCash, &s.OpenedBy, &s.OpenedAt, &s.Note, &s.saleStartID,
+		&s.CashSales, &s.CashIn, &s.CashOut, &s.CashExpenses, &s.OwnerCash, &s.DebtCash)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
-	s.CashSales, s.CashIn, s.CashOut, s.CashExpenses, s.OwnerCash, s.DebtCash = computeShiftCash(accID, s.ID, s.OpenedAt, "")
-	s.Expected = s.OpeningCash + s.CashSales + s.CashIn + s.DebtCash - s.CashOut - s.CashExpenses + s.OwnerCash
-	return &s, true
+	s.OpeningCash = roundMoney(s.OpeningCash)
+	s.Expected = roundMoney(s.OpeningCash + s.CashSales + s.CashIn + s.DebtCash - s.CashOut - s.CashExpenses + s.OwnerCash)
+	return &s, nil
+}
+
+func loadOpenShift(accID int) (*cashShiftView, bool) {
+	s, err := readOpenShift(db, accID, time.Now().Format(time.RFC3339))
+	return s, err == nil
 }
 
 // GET /cash/shift/current — текущая открытая смена с живым расчётом ожидаемой наличности
 func getCurrentCashShift(c *gin.Context) {
 	accID := accountID(c)
-	s, ok := loadOpenShift(accID)
-	if !ok {
+	s, err := readOpenShift(db, accID, time.Now().Format(time.RFC3339))
+	if err == sql.ErrNoRows {
 		c.JSON(http.StatusOK, gin.H{"open": false})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"open": true, "shift": s})
@@ -94,10 +122,16 @@ func getCurrentCashShift(c *gin.Context) {
 // сегодняшний рабочий день, чтобы список не был пустым.
 func getShiftSales(c *gin.Context) {
 	accID := accountID(c)
-	if s, ok := loadOpenShift(accID); ok {
+	until := time.Now().Format(time.RFC3339)
+	s, err := readOpenShift(db, accID, until)
+	if err != nil && err != sql.ErrNoRows {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if s != nil {
 		sales, err := querySalesWhere(
-			[]string{"s.account_id = ?", "datetime(s.created_at) >= datetime(?)"},
-			[]any{accID, s.OpenedAt},
+			[]string{"s.account_id = ?", "s.id > ?", "datetime(s.created_at) BETWEEN datetime(?) AND datetime(?)"},
+			[]any{accID, s.saleStartID, s.OpenedAt, until},
 		)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -129,35 +163,83 @@ func openCashShift(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if _, ok := loadOpenShift(accID); ok {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Смена уже открыта. Сначала закрой текущую."})
+	if !validCashAmount(req.OpeningCash) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Укажите неотрицательный размен с точностью до копейки"})
 		return
 	}
-	if req.OpeningCash < 0 {
-		req.OpeningCash = 0
+	tx, err := db.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
+	defer tx.Rollback()
 	now := time.Now().Format(time.RFC3339)
-	res, err := db.Exec(`
-		INSERT INTO cash_shifts(account_id, status, opening_cash, opened_by, opened_at)
-		VALUES(?, 'open', ?, ?, ?)
+	// Все четыре журнала имеют AUTOINCREMENT. Верхние границы сохраняются
+	// одновременно с открытием. Старые смены с нулевыми ID работают по датам.
+	res, err := tx.Exec(`
+		INSERT INTO cash_shifts(account_id, status, opening_cash, opened_by, opened_at,
+			sale_start_id, expense_start_id, owner_start_id, debt_payment_start_id)
+		SELECT ?1, 'open', ?2, ?3, ?4,
+			(SELECT IFNULL(MAX(id),0) FROM sales WHERE account_id=?1),
+			(SELECT IFNULL(MAX(id),0) FROM global_expenses WHERE account_id=?1),
+			(SELECT IFNULL(MAX(id),0) FROM owner_ledger WHERE account_id=?1),
+			(SELECT IFNULL(MAX(id),0) FROM debt_payments WHERE account_id=?1)
+		WHERE NOT EXISTS (SELECT 1 FROM cash_shifts WHERE account_id=?1 AND status='open')
 	`, accID, req.OpeningCash, strings.TrimSpace(req.OpenedBy), now)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	id, _ := res.LastInsertId()
-	s, _ := loadOpenShift(accID)
-	c.JSON(http.StatusOK, gin.H{"open": true, "shift": s, "id": id})
+	if n, _ := res.RowsAffected(); n == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Смена уже открыта. Сначала закройте текущую."})
+		return
+	}
+	respondWithUpdatedShift(c, tx, accID)
+}
+
+func respondWithUpdatedShift(c *gin.Context, tx *sql.Tx, accID int) {
+	s, err := readOpenShift(tx, accID, time.Now().Format(time.RFC3339))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"open": true, "shift": s, "id": s.ID})
+}
+
+// Перед окончательным пересчётом или движением сверяем показания кассира.
+// Два устройства могут работать одновременно. Старые клиенты не присылают
+// идентификатор смены и ожидаемую сумму, для них сверяем только факт открытия.
+func shiftForUpdate(c *gin.Context, tx *sql.Tx, accID, shiftID int, expected *float64, now string) *cashShiftView {
+	s, err := readOpenShift(tx, accID, now)
+	if err != nil && err != sql.ErrNoRows {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return nil
+	}
+	if s == nil || (shiftID != 0 && shiftID != s.ID) {
+		c.JSON(http.StatusConflict, gin.H{"error": "Смена закрыта или изменилась. Обновите кассу."})
+		return nil
+	}
+	if expected != nil && *expected != s.Expected {
+		c.JSON(http.StatusConflict, gin.H{"error": "Сумма в кассе изменилась. Обновите кассу и сверьте остаток."})
+		return nil
+	}
+	return s
 }
 
 // POST /cash/movement — ручное внесение/изъятие наличных в текущую смену
 func addCashMovement(c *gin.Context) {
 	accID := accountID(c)
 	var req struct {
-		Type   string  `json:"type"` // in | out
-		Amount float64 `json:"amount"`
-		Note   string  `json:"note"`
-		By     string  `json:"by"`
+		ShiftID      int      `json:"shiftId"`
+		ExpectedCash *float64 `json:"expectedCash"`
+		Type         string   `json:"type"` // in | out
+		Amount       float64  `json:"amount"`
+		Note         string   `json:"note"`
+		By           string   `json:"by"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -167,75 +249,86 @@ func addCashMovement(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Тип должен быть in или out"})
 		return
 	}
-	if req.Amount <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Сумма должна быть больше нуля"})
+	if req.Amount <= 0 || !validCashAmount(req.Amount) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Укажите сумму больше нуля с точностью до копейки"})
 		return
 	}
-	s, ok := loadOpenShift(accID)
-	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Нет открытой смены. Сначала открой кассу."})
+	tx, err := db.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	defer tx.Rollback()
 	now := time.Now().Format(time.RFC3339)
-	if _, err := db.Exec(`
+	s := shiftForUpdate(c, tx, accID, req.ShiftID, req.ExpectedCash, now)
+	if s == nil {
+		return
+	}
+	if _, err := tx.Exec(`
 		INSERT INTO cash_movements(account_id, shift_id, type, amount, note, created_by, created_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?)
 	`, accID, s.ID, req.Type, req.Amount, strings.TrimSpace(req.Note), strings.TrimSpace(req.By), now); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	updated, _ := loadOpenShift(accID)
-	c.JSON(http.StatusOK, gin.H{"open": true, "shift": updated})
+	respondWithUpdatedShift(c, tx, accID)
 }
 
 // POST /cash/shift/close — закрыть смену с фактическим пересчётом наличных
 func closeCashShift(c *gin.Context) {
 	accID := accountID(c)
 	var req struct {
-		CountedCash float64 `json:"countedCash"`
-		ClosedBy    string  `json:"closedBy"`
-		Note        string  `json:"note"`
+		ShiftID      int      `json:"shiftId"`
+		ExpectedCash *float64 `json:"expectedCash"`
+		CountedCash  *float64 `json:"countedCash"`
+		ClosedBy     string   `json:"closedBy"`
+		Note         string   `json:"note"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	s, ok := loadOpenShift(accID)
-	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Нет открытой смены"})
+	if req.CountedCash == nil || !validCashAmount(*req.CountedCash) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Укажите пересчитанную сумму от нуля с точностью до копейки"})
 		return
 	}
-	if req.CountedCash < 0 {
-		req.CountedCash = 0
+	tx, err := db.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
+	defer tx.Rollback()
 	now := time.Now().Format(time.RFC3339)
-	// Фиксируем итоги на момент закрытия
-	cashSales, cashIn, cashOut, cashExpenses, ownerCash, debtCash := computeShiftCash(accID, s.ID, s.OpenedAt, now)
-	expected := s.OpeningCash + cashSales + cashIn + debtCash - cashOut - cashExpenses + ownerCash
-	difference := req.CountedCash - expected
-
-	if _, err := db.Exec(`
+	s := shiftForUpdate(c, tx, accID, req.ShiftID, req.ExpectedCash, now)
+	if s == nil {
+		return
+	}
+	difference := roundMoney(*req.CountedCash - s.Expected)
+	if _, err := tx.Exec(`
 		UPDATE cash_shifts SET
 			status='closed', closed_by=?, closed_at=?,
 			cash_sales=?, cash_in=?, cash_out=?, cash_expenses=?, owner_cash=?, debt_cash=?, expected_cash=?, counted_cash=?, difference=?, note=?
-		WHERE id=? AND account_id=?
-	`, strings.TrimSpace(req.ClosedBy), now, cashSales, cashIn, cashOut, cashExpenses, ownerCash, debtCash, expected, req.CountedCash, difference,
+		WHERE id=? AND account_id=? AND status='open'
+	`, strings.TrimSpace(req.ClosedBy), now, s.CashSales, s.CashIn, s.CashOut, s.CashExpenses, s.OwnerCash, s.DebtCash, s.Expected, *req.CountedCash, difference,
 		strings.TrimSpace(req.Note), s.ID, accID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"open":         false,
-		"expectedCash": expected,
-		"countedCash":  req.CountedCash,
+		"expectedCash": s.Expected,
+		"countedCash":  *req.CountedCash,
 		"difference":   difference,
-		"cashSales":    cashSales,
-		"cashIn":       cashIn,
-		"cashOut":      cashOut,
-		"cashExpenses": cashExpenses,
-		"ownerCash":    ownerCash,
-		"debtCash":     debtCash,
+		"cashSales":    s.CashSales,
+		"cashIn":       s.CashIn,
+		"cashOut":      s.CashOut,
+		"cashExpenses": s.CashExpenses,
+		"ownerCash":    s.OwnerCash,
+		"debtCash":     s.DebtCash,
 		"openingCash":  s.OpeningCash,
 	})
 }
@@ -256,10 +349,16 @@ func listCashShifts(c *gin.Context) {
 	list := []cashShiftView{}
 	for rows.Next() {
 		var s cashShiftView
-		if rows.Scan(&s.ID, &s.Status, &s.OpeningCash, &s.OpenedBy, &s.OpenedAt, &s.ClosedBy, &s.ClosedAt,
-			&s.CashSales, &s.CashIn, &s.CashOut, &s.CashExpenses, &s.OwnerCash, &s.DebtCash, &s.Expected, &s.Counted, &s.Difference, &s.Note) == nil {
-			list = append(list, s)
+		if err := rows.Scan(&s.ID, &s.Status, &s.OpeningCash, &s.OpenedBy, &s.OpenedAt, &s.ClosedBy, &s.ClosedAt,
+			&s.CashSales, &s.CashIn, &s.CashOut, &s.CashExpenses, &s.OwnerCash, &s.DebtCash, &s.Expected, &s.Counted, &s.Difference, &s.Note); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
 		}
+		list = append(list, s)
+	}
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
 	c.JSON(http.StatusOK, list)
 }

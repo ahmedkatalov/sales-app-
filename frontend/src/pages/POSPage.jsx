@@ -8,35 +8,47 @@ import Modal from "../components/Modal";
 import PendingPaymentsModal from "../components/PendingPaymentsModal";
 import PrinterConnection from "../components/PrinterConnection";
 import PurchaseReceiptDialog from "../components/PurchaseReceiptDialog";
-import { asArray, formatMoney, money, num, businessISO, prettyName } from "../utils/format";
+import { asArray, formatMoney, num, businessISO, prettyName } from "../utils/format";
+import { canReplaceCart, cashPayment, checkoutTotals, lineTotal, newClientRef, onlineCartItems, parseCash, saveCheckout } from "../utils/checkout";
 import { UNIT_LABELS, getWarehouseUnitCost } from "../utils/menu";
 import { useIngredientSuggest } from "../hooks/useIngredientSuggest";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import useDialogFocus from "../utils/useDialogFocus";
 import { useReceiptPrinter } from "../utils/receiptPrinter";
 import {
-  AlertTriangle, ArrowRight, Banknote, Check, ChevronLeft, ChevronRight, ClipboardList,
-  Clock, Clock3, Coffee, CreditCard, Croissant, CupSoda, HandCoins, LayoutGrid, Lightbulb,
+  AlertTriangle, ArrowRight, Banknote, Beef, CakeSlice, Check, Cherry, ChevronDown, ChevronLeft, ChevronRight, ClipboardList,
+  Clock, Clock3, Coffee, CookingPot, CreditCard, Croissant, CupSoda, EggFried, HandCoins, IceCreamCone, LayoutGrid, Leaf, Lightbulb,
   MapPin, MessageSquare, Minus, Package, PenLine, Plus, Printer, Receipt, ReceiptText, Search, Settings, Trash2, UserRound,
-  Utensils, Wallet, X,
+  Pizza, Salad, Sandwich, Soup, Utensils, Wallet, X,
 } from "lucide-react";
 
 // Бизнес-дата на N дней назад (0 = сегодня) с учётом времени открытия точки.
 // Вне компонента — eslint (react-hooks/purity) не любит Date.now/new Date в теле.
 const businessDayISO = (daysAgo = 0) => businessISO(new Date(Date.now() - daysAgo * 86400000));
 const receiptDrawerQuery = "(max-width: 900px), (max-width: 1100px) and (orientation: portrait)";
-const lineTotal = (item) => money(item.price) * money(item.qty);
+const lineKey = item => item.lineKey ?? item.productId;
 const categoryIcons = [
-  [/кофе|эспрессо|капучино|латте/i, Coffee],
-  [/выпечк|круассан|десерт|пекарн/i, Croissant],
-  [/напитк|лимонад|фреш|сок|тоник|коктейл/i, CupSoda],
-  [/завтрак|салат|закуск|горяч|кухня/i, Utensils],
+  [/кофе|эспрессо|капучино|латте|классика/i, Coffee, "warm"],
+  [/выпечк|круассан|пекарн|хлеб/i, Croissant, "warm"],
+  [/десерт|торт|пирожн|сладк/i, CakeSlice, "berry"],
+  [/морожен|айс[ -]?крим/i, IceCreamCone, "cool"],
+  [/фреш|сок|смузи|фрукт|ягод/i, Cherry, "berry"],
+  [/чай|матча|трав/i, Leaf, "green"],
+  [/напитк|лимонад|тоник|коктейл|холодн/i, CupSoda, "cool"],
+  [/завтрак|яичниц|омлет/i, EggFried, "warm"],
+  [/пицц/i, Pizza, "warm"],
+  [/сендвич|с[эе]ндвич|бургер|тост/i, Sandwich, "warm"],
+  [/мясо|стейк|гриль/i, Beef, "berry"],
+  [/салат|овощ/i, Salad, "green"],
+  [/суп|бульон/i, Soup, "green"],
+  [/горяч|второе/i, CookingPot, "warm"],
+  [/закуск|кухня|еда/i, Utensils],
 ];
 
 function categoryIcon(name, section) {
-  return categoryIcons.find(([pattern]) => pattern.test(name))?.[1]
-    ?? categoryIcons.find(([pattern]) => pattern.test(section))?.[1]
-    ?? LayoutGrid;
+  return categoryIcons.find(([pattern]) => pattern.test(name))
+    ?? categoryIcons.find(([pattern]) => pattern.test(section))
+    ?? [null, LayoutGrid];
 }
 
 const RECIPE_UNITS = [
@@ -248,10 +260,11 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [selectedSectionId, setSelectedSectionId] = useState("all");
   const [openedCategory, setOpenedCategory] = useState(null);
   const [search, setSearch] = useState("");
+  const [categoriesExpanded, setCategoriesExpanded] = useState(true);
   const menuScrollRef = useRef(null);
   useLayoutEffect(() => {
     if (menuScrollRef.current) menuScrollRef.current.scrollTop = 0;
-  }, [selectedSectionId, openedCategory?.id, search]);
+  }, [selectedSectionId, openedCategory?.id, search, categoriesExpanded]);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const receiptDrawer = useMediaQuery(receiptDrawerQuery);
   const receiptRef = useRef(null);
@@ -271,7 +284,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [customForm, setCustomForm] = useState({ name: "", price: "", qty: "1" });
   const [submitting, setSubmitting] = useState(false); // защита от двойного проведения продажи
   const submittingRef = useRef(false); // синхронный ref-гвард: state обновляется асинхронно, между двумя быстрыми тапами disabled не успевает проставиться
-  const saleClientRef = useRef(""); // идемпотентность: стабильный ключ попытки продажи (тот же при ретрае после таймаута), сбрасывается после успеха
+  const saleClientRef = useRef(null); // идемпотентность: стабильный ключ попытки продажи (тот же при ретрае после таймаута), сбрасывается после успеха
   const [paymentType, setPaymentType] = useState("cash");
   const [paidAmount, setPaidAmount] = useState("");
   const [cardId, setCardId] = useState("");
@@ -336,11 +349,19 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
     });
   };
 
+  const [shiftUnavailable, setShiftUnavailable] = useState(false);
+  const shiftLoadSequence = useRef(0);
   const loadCashShift = async () => {
+    const sequence = ++shiftLoadSequence.current;
     try {
       const r = await get("/cash/shift/current");
-      setCashShift(r?.open ? r.shift : null);
-    } catch { /* ignore */ }
+      if (sequence !== shiftLoadSequence.current) return;
+      if (typeof r?.open !== "boolean" || (r.open && !r.shift?.id)) throw new Error("Нет данных смены");
+      setCashShift(r.open ? r.shift : null);
+      setShiftUnavailable(false);
+    } catch {
+      if (sequence === shiftLoadSequence.current) setShiftUnavailable(true);
+    }
   };
   useEffect(() => { loadCashShift(); }, []);
 
@@ -350,9 +371,12 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   // «Проверить кассу»: обновляем цифры и открываем окно (актуально даже если
   // продажи шли на другом устройстве — не доверяем устаревшему состоянию).
   // Заодно тянем «за сегодня» — сколько работник наработал за день.
-  const openCashCheck = async () => {
+  const [shiftWarning, setShiftWarning] = useState("");
+  const openCashCheck = async (warning = "") => {
+    setShiftWarning(typeof warning === "string" ? warning : "");
     setCashCheckModal(true);
     setCashCheckLoading(true);
+    setTodayStats(null);
     const today = businessISO();
     const statsPromise = get(`/sales/stats?from=${today}&to=${today}`).catch(() => null);
     try {
@@ -370,6 +394,17 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [receiptsSales, setReceiptsSales] = useState([]);
   const [printerModal, setPrinterModal] = useState(false);
   const printer = useReceiptPrinter();
+  const canConnectPrinter = !printer.systemPrint && printer.active.supported && !printer.connected && !printer.connecting;
+  const connectPrinterLabel = printer.needsPermission ? "Разрешить принтер" : "Подключить принтер";
+  const openPrinterControl = async () => {
+    if (!canConnectPrinter) {
+      setPrinterModal(true);
+      return;
+    }
+    if (await printer.connect()) return;
+    const message = printer.getSnapshot().error;
+    if (message) window.notify?.(message, "error");
+  };
   const [receiptIssuing, setReceiptIssuing] = useState(false);
   const [purchaseReceipt, setPurchaseReceipt] = useState(null);
   const loadReceipts = async (day) => {
@@ -405,7 +440,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   }, []);
   useEffect(() => {
     refreshPendingCount();
-    const onChange = () => refreshPendingCount();
+    const onChange = () => { refreshPendingCount(); loadCashShift(); };
     window.addEventListener("sales-pending-change", onChange);
     return () => window.removeEventListener("sales-pending-change", onChange);
   }, [refreshPendingCount]);
@@ -557,18 +592,23 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   // чтобы списался склад и посчиталась себестоимость), помечаем заказ «в работе».
   const acceptOrder = async (o) => {
     const menu = Array.isArray(products) ? products : [];
-    const byName = (nm) => menu.find((p) => String(p.name || "").trim().toLowerCase() === String(nm || "").trim().toLowerCase());
-    const items = (Array.isArray(o.items) ? o.items : []).map((it, i) => {
-      const m = byName(it.name);
-      const qty = Math.max(1, Math.floor(num(it.qty) || 1));
-      return m
-        ? { productId: m.id, name: m.name, type: m.typeName || m.type, qty, price: num(it.price) || num(m.price), cost: num(m.cost) }
-        : { productId: -(i + 1), name: it.name, type: "Заказ с сайта", qty, price: num(it.price), cost: 0, custom: true };
-    });
+    if (!canReplaceCart(saleClientRef)) return;
+    if (cart.length && !saleClientRef.current && !window.confirm("Заменить текущую корзину заказом с сайта?")) return;
+    const items = onlineCartItems(o, menu);
     if (!items.length) { window.notify?.("В заказе нет позиций", "error"); return; }
+    const { total: basketTotal, valid: orderValid } = checkoutTotals(items);
+    if (!orderValid || !items.length) { window.notify?.("Проверьте количество и цены в заказе", "error"); return; }
+    if (basketTotal !== num(o.total) && !window.confirm(`На сайте указано ${formatMoney(o.total)} ₽, по позициям выходит ${formatMoney(basketTotal)} ₽. Загрузить позиции и проверить сумму в кассе?`)) return;
+    try {
+      await post(`/online-orders/${o.id}/status`, { status: "accepted" });
+    } catch (e) {
+      window.notify?.(e.message, "error");
+      refreshOrders();
+      return;
+    }
+    resetCartDetails();
     setCart(items);
     setActiveOnlineOrderId(o.id);
-    try { await post(`/online-orders/${o.id}/status`, { status: "accepted" }); } catch { /* ignore */ }
     setOrdersModal(false);
     await refreshOrders();
     window.notify?.("Заказ загружен в кассу — проверьте и пробейте", "success");
@@ -576,8 +616,10 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
 
   const rejectOrder = async (o) => {
     if (!window.confirm(`Отклонить заказ${o.customerName ? ` от ${o.customerName}` : ""}?`)) return;
-    try { await post(`/online-orders/${o.id}/status`, { status: "rejected" }); } catch { /* ignore */ }
-    if (activeOnlineOrderId === o.id) setActiveOnlineOrderId(null);
+    if (activeOnlineOrderId === o.id && !canReplaceCart(saleClientRef)) return;
+    try { await post(`/online-orders/${o.id}/status`, { status: "rejected" }); }
+    catch (e) { window.notify?.(e.message, "error"); refreshOrders(); return; }
+    if (activeOnlineOrderId === o.id) { setCart([]); resetCartDetails(); }
     await refreshOrders();
   };
 
@@ -588,28 +630,44 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const runShift = async (fn) => {
     if (shiftBusyRef.current) return;
     shiftBusyRef.current = true;
+    shiftLoadSequence.current++;
+    setError("");
     setShiftBusy(true);
     try { await fn(); }
-    catch (e) { setError(e.message); }
+    catch (e) {
+      if (e.status === 409) {
+        // Другой кассир изменил или уже закрыл смену. Не переносим сумму в новую.
+        setShiftModal(null);
+        setShiftInput("");
+        setShiftNote("");
+        await openCashCheck(e.message);
+      } else setError(e.message);
+    }
     finally { shiftBusyRef.current = false; setShiftBusy(false); }
   };
+  const shiftAmount = parseCash(shiftInput);
+  const shiftAmountValid = Number.isFinite(shiftAmount);
+  const shiftDifference = cashPayment(cashShift?.expectedCash, shiftInput).change;
   const addShiftMovement = async (type) => {
+    if (!shiftAmountValid || shiftAmount <= 0 || !cashShift?.id) return;
     await runShift(async () => {
-      const r = await post("/cash/movement", { type, amount: num(shiftInput), note: shiftNote, by: currentProfile?.name || "" });
+      const r = await post("/cash/movement", { type, shiftId: cashShift.id, expectedCash: cashShift.expectedCash, amount: shiftAmount, note: shiftNote, by: currentProfile?.name || "" });
       setCashShift(r?.shift || null);
       setShiftModal(null); setShiftInput(""); setShiftNote("");
     });
   };
   const openShift = async () => {
+    if (!shiftAmountValid) return;
     await runShift(async () => {
-      const r = await post("/cash/shift/open", { openingCash: num(shiftInput), openedBy: currentProfile?.name || activeWorkerName || "" });
+      const r = await post("/cash/shift/open", { openingCash: shiftAmount, openedBy: currentProfile?.name || activeWorkerName || "" });
       setCashShift(r?.shift || null);
       setShiftModal(null); setShiftInput(""); setShiftNote("");
     });
   };
   const closeShift = async () => {
+    if (!shiftAmountValid || !cashShift?.id) return;
     await runShift(async () => {
-      const r = await post("/cash/shift/close", { countedCash: num(shiftInput), closedBy: currentProfile?.name || "", note: shiftNote });
+      const r = await post("/cash/shift/close", { shiftId: cashShift.id, expectedCash: cashShift.expectedCash, countedCash: shiftAmount, closedBy: currentProfile?.name || "", note: shiftNote });
       setShiftResult(r);
       setCashShift(null);
       setShiftModal(null); setShiftInput(""); setShiftNote("");
@@ -710,7 +768,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const sectionNames = new Map(safe_sections.map(section => [String(section.id), prettyName(section.name)]));
   const showCategoryOverview = !openedCategory && !search.trim();
   const categoryNames = new Map(safe_categories.map((category) => [String(category.id), prettyName(category.name)]));
-  const cartQuantities = new Map(safe_cart.map((item) => [item.productId, item.qty]));
+  const cartQuantities = new Map();
+  for (const item of safe_cart) cartQuantities.set(item.productId, (cartQuantities.get(item.productId) || 0) + item.qty);
   const cartItemCount = safe_cart.reduce((count, item) => count + num(item.qty), 0);
   const extraProducts = useMemo(
     () => (Array.isArray(products) ? products : []).filter((product) => product.isExtra && !product.hidden),
@@ -718,18 +777,10 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   );
 
   const existingItems = asArray(pendingOrder?.items);
-  const addedSubtotal = safe_cart.reduce((sum, item) => sum + lineTotal(item), 0);
-  const existingSubtotal = editingOrder
-    ? num(pendingOrder.subtotal ?? existingItems.reduce((sum, item) => sum + lineTotal(item), 0))
-    : 0;
-  const subtotal = existingSubtotal + addedSubtotal;
-  // Скидка 0..100% — как жёстко клампит бэкенд (sales_handlers.go), иначе итог
-  // на экране расходится с записанной суммой продажи (напр. отрицательная скидка).
-  const discountPct = Math.min(100, Math.max(0, num(editingOrder ? pendingOrder.discountPercent : discount)));
-  const discountAmount = (subtotal * discountPct) / 100;
-  const total = Math.max(0, subtotal - discountAmount);
-  const change =
-    paymentType === "cash" && paidAmount !== "" ? num(paidAmount) - total : 0;
+  const { subtotal, discountPct, discountAmount, total, valid, validDiscount } = checkoutTotals(
+    [...existingItems, ...safe_cart], editingOrder ? pendingOrder.discountPercent : discount
+  );
+  const { received, validAmount, change, insufficient } = cashPayment(total, paidAmount);
 
   const debtSuggestions = useMemo(() => {
     const custs = Array.isArray(debtCustomers) ? debtCustomers : [];
@@ -778,7 +829,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       if (data && data.displayName) setAiSuggestion(data);
     } catch { setAiSuggestion(null); }
     finally { setAiSuggestionLoading(false); }
-  }, [warehouseItems, aiAdvisorEnabled]);
+  }, [warehouseItems, aiAdvisorEnabled, setAiSuggestion, setAiSuggestionLoading]);
 
   const applyAiSuggestion = () => {
     if (!aiSuggestion) return;
@@ -818,11 +869,11 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const addToCart = (p) => {
     if (additionsLocked) return;
     setDraftItems((prev) => {
-      const exists = prev.find((i) => i.productId === p.id);
+      const exists = prev.find(i => i.productId === p.id && Number(i.price) === Number(p.price));
 
       if (exists) {
         return prev.map((i) =>
-          i.productId === p.id ? { ...i, qty: i.qty + 1 } : i
+          i === exists ? { ...i, qty: i.qty + 1 } : i
         );
       }
 
@@ -845,11 +896,11 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const addCustomItem = () => {
     if (additionsLocked) return;
     const name = customForm.name.trim();
-    const price = num(customForm.price);
-    const qty = Math.max(1, Math.floor(num(customForm.qty) || 1));
+    const price = parseCash(customForm.price);
+    const qty = num(customForm.qty);
     if (!name) return setError("Введите название позиции");
     if (!Number.isFinite(price) || price <= 0) return setError("Введите цену больше нуля");
-    if (!Number.isFinite(qty)) return setError("Введите количество");
+    if (!Number.isSafeInteger(qty) || qty < 1) return setError("Укажите целое количество больше нуля");
     setDraftItems((prev) => [
       ...prev,
       { productId: -(Date.now() + Math.floor(Math.random() * 1000)), name, type: "Доп. позиция", qty, price, cost: 0, custom: true },
@@ -859,29 +910,38 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
     setError("");
   };
 
-  const decreaseCartItem = (id) => {
-    if (additionsLocked) return;
-    setDraftItems((prev) =>
-      prev
-        .map((x) => (x.productId === id ? { ...x, qty: x.qty - 1 } : x))
-        .filter((x) => x.qty > 0)
-    );
-  };
-
-  const increaseCartItem = (id) => {
-    if (additionsLocked) return;
-    setDraftItems((prev) =>
-      prev.map((x) => (x.productId === id ? { ...x, qty: x.qty + 1 } : x))
-    );
-  };
-
-  const clearCart = () => {
-    if (additionsLocked || !window.confirm(editingOrder ? "Убрать все новые позиции?" : `Очистить чек (${safe_cart.length} поз.)?`)) return;
-    setDraftItems([]);
-    if (editingOrder) return;
+  const resetCartDetails = () => {
+    saleClientRef.current = null;
+    setActiveOnlineOrderId(null);
     setDiscount("");
     setPaidAmount("");
     setCardId("");
+    setDebtName("");
+    setPaymentType("cash");
+  };
+
+  const reduceLine = (entry, remove = false) => {
+    if (additionsLocked) return;
+    if (!editingOrder && safe_cart.length === 1 && (remove || entry.qty <= 1)) {
+      if (!canReplaceCart(saleClientRef)) return;
+      resetCartDetails();
+    }
+    setDraftItems(prev => prev.map(item => lineKey(item) === lineKey(entry)
+      ? { ...item, qty: remove ? 0 : item.qty - 1 } : item).filter(item => item.qty > 0));
+  };
+
+  const increaseCartItem = (entry) => {
+    if (additionsLocked) return;
+    setDraftItems(prev => prev.map(item => lineKey(item) === lineKey(entry) ? { ...item, qty: item.qty + 1 } : item));
+  };
+
+  const clearCart = () => {
+    if (additionsLocked) return;
+    if (!editingOrder && saleClientRef.current) {
+      if (!canReplaceCart(saleClientRef)) return;
+    } else if (!window.confirm(editingOrder ? "Убрать все новые позиции?" : `Очистить чек (${safe_cart.length} поз.)?`)) return;
+    setDraftItems([]);
+    if (!editingOrder) resetCartDetails();
   };
 
   const createSection = async () => {
@@ -1001,6 +1061,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
     employeeId: currentProfile?.id ? Number(currentProfile.id) : 0,
     employeeName: activeWorkerName,
     sellerName: activeWorkerName,
+    onlineOrderId: activeOnlineOrderId || 0,
     discountPercent: discountPct,
     items: draftPayload(),
     ...override,
@@ -1045,7 +1106,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
     if (!editingOrder || !safe_cart.length || submittingRef.current) return;
     const payload = additionRequestRef.current || {
       items: draftPayload(),
-      clientRef: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      clientRef: newClientRef(),
     };
     additionRequestRef.current = payload;
     submittingRef.current = true;
@@ -1072,17 +1133,12 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const resetSale = async () => {
     setMobileCartOpen(false);
     setCart([]);
-    setDiscount("");
-    setPaidAmount("");
-    setCardId("");
-    setDebtName("");
-    setPaymentType("cash");
+    resetCartDetails();
     setPaymentModal(false);
     // Меню уже в состоянии и во время продажи не меняется — НЕ перезагружаем всё
     // (раньше здесь был полный load() из ~6 эндпоинтов, включая N+1 /menu-products,
     // после КАЖДОГО чека — он подвешивал кнопку оплаты). Обновляем только кассовую
     // смену (ящик меняется на нал), fire-and-forget, + сигнал «ожидание оплаты».
-    loadCashShift().catch(() => {});
     window.dispatchEvent(new Event("sales-pending-change"));
   };
 
@@ -1109,8 +1165,9 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const submitSale = async (mode) => {
     setError("");
 
-    if (!safe_cart.length) return setError("Добавьте товары в чек");
-    if (mode === "cash" && paidAmount !== "" && (!Number.isFinite(num(paidAmount)) || num(paidAmount) < total - 0.005)) {
+    if (!safe_cart.length || !valid) return setError("Проверьте состав и скидку чека");
+    if (mode === "cash" && !validAmount) return setError("Введите корректную сумму");
+    if (mode === "cash" && insufficient) {
       return setError("Полученная сумма меньше суммы чека");
     }
     if (mode === "transfer" && !cardId) return setError("Выберите карту");
@@ -1120,34 +1177,20 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      if (mode === "pending") {
-        await post("/pending-sales", salePayload());
-        await resetSale();
-        window.notify?.("Чек отложен — он в разделе «Отложенные»", "success");
-        return;
-      }
-
-      if (!saleClientRef.current) {
-        saleClientRef.current = crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      }
-      const completed = await post("/sales", salePayload({
+      const pending = mode === "pending";
+      const payload = pending ? salePayload() : salePayload({
         cardId: mode === "transfer" ? Number(cardId) : 0,
         paymentType: mode,
-        cashGiven: mode === "cash" ? (paidAmount === "" ? total : num(paidAmount)) : 0,
+        cashGiven: mode === "cash" ? received : 0,
         customerName: mode === "debt" ? debtName.trim() : "",
-        clientRef: saleClientRef.current,
-      }));
+      });
+      const completed = await saveCheckout(post, saleClientRef, pending ? "/pending-sales" : "/sales", payload);
 
-      saleClientRef.current = ""; // успех — следующий чек получит новый ключ
       // Если пробили заказ с сайта — закрываем его (уходит из «Заказов»).
-      if (activeOnlineOrderId) {
-        try { await post(`/online-orders/${activeOnlineOrderId}/status`, { status: "done" }); } catch { /* ignore */ }
-        setActiveOnlineOrderId(null);
-        refreshOrders();
-      }
+      if (activeOnlineOrderId) refreshOrders();
       await resetSale();
       if (completed?.receipt) setPurchaseReceipt({ saleId: completed.receipt.saleId, initialReceipt: completed.receipt });
-      window.notify?.(mode === "debt" ? "Долг сохранён" : "Продажа сохранена", "success");
+      window.notify?.(pending ? "Чек отложен в раздел «К оплате»" : mode === "debt" ? "Долг сохранён" : "Продажа сохранена", "success");
     } catch (e) {
       setError(e?.message || "Не удалось провести продажу. Попробуйте снова.");
     } finally {
@@ -1186,9 +1229,9 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const checkoutLabel = editingOrder
     ? (submitting ? "Сохраняем…" : retryAddition ? "Повторить сохранение" : "Сохранить дополнение")
     : "Перейти к оплате";
-  const checkoutDisabled = !safe_cart.length || submitting;
+  const checkoutDisabled = !safe_cart.length || submitting || !valid;
   const receiptLabel = editingOrder ? "Дополнения" : "Чек";
-  const addedTotal = addedSubtotal * (1 - discountPct / 100);
+  const addedTotal = editingOrder ? total - num(pendingOrder.total) : 0;
   const errorBanner = error && (
     <div className="pos-error" role="alert">
       <AlertTriangle size={17} /><span>{error}</span>
@@ -1207,20 +1250,27 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                 <ChevronLeft size={21} />
               </button>
               <h1>{editingOrder ? `Дополнить чек №${pendingOrder.id}` : "Касса"}</h1>
-              {!editingOrder && <button type="button" onClick={openCashCheck} className={`pos-shift-status ${cashShift ? "is-open" : ""}`}>
-                <span />{cashShift ? "Смена открыта" : "Смена не открыта"}
+              {!editingOrder && <button type="button" onClick={openCashCheck} className={`pos-shift-status ${cashShift && !shiftUnavailable ? "is-open" : ""}`}>
+                <span />{shiftUnavailable ? "Проверить смену" : cashShift ? "Смена открыта" : "Смена не открыта"}
               </button>}
             </div>
             {!editingOrder && <div className="pos-header-tools">
-              <button type="button" className="pos-icon-button pos-printer-button" onClick={() => setPrinterModal(true)}
-                aria-label={`Настройки принтера. ${printer.stateLabel}`}
-                title={printer.connected && printer.active.deviceName ? `${printer.active.deviceName} · ${printer.stateLabel}` : printer.stateLabel}
-                data-printer-state={printer.state} aria-haspopup="dialog">
-                <Printer size={18} aria-hidden="true" />
-                <span aria-live="polite">{printer.stateLabel}</span>
-                {!printer.systemPrint && <i aria-hidden="true" />}
-              </button>
-              <button type="button" onClick={openCashCheck} className="pos-header-cash"><Wallet size={17} /><span>Наличные<strong>{cashShift ? `${formatMoney(cashShift.expectedCash)} ₽` : "Открыть смену"}</strong></span></button>
+              <div className="pos-printer-tools">
+                <button type="button" className="pos-icon-button pos-printer-button" onClick={openPrinterControl}
+                  aria-label={canConnectPrinter ? connectPrinterLabel : `Настройки принтера. ${printer.stateLabel}`}
+                  title={canConnectPrinter ? connectPrinterLabel : printer.active.deviceName || printer.stateLabel}
+                  data-printer-state={printer.state} data-printer-connect={canConnectPrinter}
+                  aria-haspopup={canConnectPrinter ? undefined : "dialog"}>
+                  <Printer size={18} aria-hidden="true" />
+                  <span aria-live="polite">{canConnectPrinter ? connectPrinterLabel : printer.stateLabel}</span>
+                  {!printer.systemPrint && <i aria-hidden="true" />}
+                </button>
+                {canConnectPrinter && <button type="button" className="pos-icon-button" onClick={() => setPrinterModal(true)}
+                  aria-label="Настройки принтера" title="Настройки принтера" aria-haspopup="dialog">
+                  <Settings size={16} aria-hidden="true" />
+                </button>}
+              </div>
+              <button type="button" onClick={openCashCheck} className="pos-header-cash"><Wallet size={17} /><span>Наличные<strong>{shiftUnavailable ? "Обновить" : cashShift ? `${formatMoney(cashShift.expectedCash)} ₽` : "Открыть смену"}</strong></span></button>
               <div className="pos-seller">
                 <UserRound size={18} aria-hidden="true" />
                 <div>
@@ -1237,11 +1287,11 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
           </header>
 
           {!editingOrder && <nav className="pos-operations" aria-label="Операции кассы">
-            <button type="button" onClick={() => setPendingModal({})}><Clock3 size={17} />Отложенные{pendingCount > 0 && <b>{pendingCount}</b>}</button>
-            <button type="button" onClick={openOrders}><ClipboardList size={17} />Заказы с сайта{ordersCount > 0 && <b>{ordersCount}</b>}</button>
+            <button type="button" onClick={() => setPendingModal({})}><Clock3 size={17} /><span className="pos-operation-pending">Отложенные</span><span className="pos-operation-queue">К оплате</span>{pendingCount > 0 && <b>{pendingCount}</b>}</button>
+            <button type="button" onClick={openOrders}><ClipboardList size={17} /><span>Заказы<span className="pos-operation-detail"> с сайта</span></span>{ordersCount > 0 && <b>{ordersCount}</b>}</button>
             <button type="button" onClick={openReceipts}><ReceiptText size={17} />Чеки</button>
-            <button type="button" onClick={openCardModal}><CreditCard size={17} />Счета для перевода</button>
-            <button type="button" onClick={openCashCheck} className="pos-operation-shift"><Wallet size={17} />Управление сменой</button>
+            <button type="button" onClick={openCardModal}><CreditCard size={17} /><span>Счета<span className="pos-operation-detail"> для перевода</span></span></button>
+            <button type="button" onClick={openCashCheck} className="pos-operation-shift"><Wallet size={17} /><span className="pos-operation-detail">Управление сменой</span><span className="pos-operation-short">Смена</span></button>
           </nav>}
         </div>
         {!drawerOpen && !paymentModal && !customModal && errorBanner}
@@ -1251,7 +1301,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             <div className="pos-menu-controls">
               <label className="pos-search">
                 <Search size={19} />
-                <input aria-label="Поиск товаров" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={openedCategory ? "Найти товар в категории…" : "Найти товар по всему меню…"} />
+                <input aria-label="Поиск товаров" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={openedCategory ? "Поиск в категории…" : "Поиск по меню…"} />
                 {search && <button type="button" onClick={() => setSearch("")} aria-label="Очистить поиск"><X size={17} /></button>}
               </label>
               <div className="pos-sections" role="group" aria-label="Раздел меню">
@@ -1264,7 +1314,11 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             <div className="pos-menu-heading">
               <div className="pos-menu-context">
                 {openedCategory && <button type="button" className="pos-back-categories" onClick={() => { setOpenedCategory(null); setSearch(""); }} aria-label="Назад к категориям"><ChevronLeft size={18} /><span>Категории</span></button>}
-                <div><h2>{openedCategory ? prettyName(openedCategory.name) : search.trim() ? "Результаты поиска" : "Категории"}</h2><span>{showCategoryOverview ? `${visibleCategories.length} катег.` : `${displayProducts.length} поз.`}</span></div>
+                {showCategoryOverview && visibleCategories.length ? (
+                  <h2><button className="pos-category-toggle" type="button" aria-expanded={categoriesExpanded} onClick={() => setCategoriesExpanded(value => !value)}>
+                    Категории <span>{visibleCategories.length}</span><ChevronDown size={16} aria-hidden="true" />
+                  </button></h2>
+                ) : <div><h2>{openedCategory ? prettyName(openedCategory.name) : search.trim() ? "Результаты поиска" : "Товары"}</h2><span>{displayProducts.length} поз.</span></div>}
               </div>
               {!editingOrder && !isWorkspaceUser && <button type="button" onClick={() => setMenuToolsOpen((value) => !value)} aria-expanded={menuToolsOpen} className="pos-icon-button" aria-label="Управление меню" title="Управление меню"><Settings size={18} /></button>}
             </div>
@@ -1358,46 +1412,65 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                 <div className="pos-product-grid" role="status" aria-label="Загрузка меню">{Array.from({ length: 8 }, (_, index) => <div key={index} className="pos-product-skeleton animate-pulse" />)}</div>
               ) : menuLoadError ? (
                 <div className="pos-menu-empty"><AlertTriangle size={30} /><h3>Не удалось загрузить меню</h3><p>{menuLoadError}</p><button type="button" className="pos-button" onClick={() => load().catch((e) => setError(e.message))}>Попробовать снова</button></div>
-              ) : showCategoryOverview ? (
-                visibleCategories.length ? <div className="pos-category-grid" aria-label="Категории меню">
-                  {visibleCategories.map((category) => {
-                    const name = prettyName(category.name);
-                    const section = sectionNames.get(String(category.typeId)) || prettyName(category.typeName || category.type);
-                    const Icon = categoryIcon(name, section);
-                    return (
-                      <button type="button" key={category.id} className="pos-category-card" onClick={() => { setOpenedCategory(category); setSearch(""); }} aria-label={`Открыть категорию ${name}`}>
-                        <span className="pos-category-icon" aria-hidden="true"><Icon size={22} /></span>
-                        <span className="pos-category-copy">
-                          <strong>{name}</strong>
-                          <small>{[selectedSectionId === "all" && section, `${categoryCounts.get(String(category.id)) || 0} поз.`].filter(Boolean).join(" · ")}</small>
-                        </span>
-                        <ChevronRight size={16} aria-hidden="true" />
-                      </button>
-                    );
-                  })}
-                </div> : <div className="pos-menu-empty"><LayoutGrid size={32} /><h3>В этом разделе пока нет категорий</h3><p>Создайте категорию в управлении меню или выберите другой раздел.</p><button type="button" className="pos-button" onClick={() => setSelectedSectionId("all")}>Все разделы</button></div>
-              ) : displayProducts.length ? (
-                <div className="pos-product-grid">
-                  {displayProducts.map((product) => {
-                    const quantity = cartQuantities.get(product.id) || 0;
-                    return (
-                      <button type="button" key={product.id} disabled={additionsLocked} onClick={() => addToCart(product)} className={`pos-product ${quantity ? "is-in-cart" : ""}`} aria-label={`Добавить ${prettyName(product.name)} · ${formatMoney(product.price)} ₽`}>
-                        <strong>{prettyName(product.name)}</strong>
-                        {!openedCategory && <span className="pos-product-category">{categoryNames.get(String(product.categoryId)) || "Без категории"}</span>}
-                        <div className="pos-product-bottom">
-                          <span className="pos-product-price">{formatMoney(product.price)}<small>₽</small></span>
-                          {quantity > 0
-                            ? <span className="pos-product-quantity" aria-label={`В чеке ${quantity} шт.`}>×{quantity}</span>
-                            : <span className="pos-product-add" aria-hidden="true"><Plus size={17} /></span>}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
               ) : (
-                <div className="pos-menu-empty"><Package size={32} /><h3>{search.trim() ? "Товар не найден" : "В этой категории пока нет товаров"}</h3><p>{search.trim() ? "Попробуйте другое название или вернитесь к категориям." : "Добавьте товары в меню, чтобы начать продажи."}</p><button type="button" onClick={() => { setSearch(""); setOpenedCategory(null); }} className="pos-button">К категориям</button></div>
+                <>
+                  {showCategoryOverview && categoriesExpanded && visibleCategories.length > 0 && <div className="pos-category-grid" aria-label="Категории меню">
+                    {visibleCategories.map((category) => {
+                      const name = prettyName(category.name);
+                      const section = sectionNames.get(String(category.typeId)) || prettyName(category.typeName || category.type);
+                      const [, Icon, tone] = categoryIcon(name, section);
+                      return (
+                        <button type="button" key={category.id} className="pos-category-card" onClick={() => { setOpenedCategory(category); setSearch(""); }} aria-label={`Открыть категорию ${name}`}>
+                          <span className="pos-category-icon" data-tone={tone} aria-hidden="true"><Icon size={22} /></span>
+                          <span className="pos-category-copy">
+                            <strong>{name}</strong>
+                            <small>{[selectedSectionId === "all" && section, `${categoryCounts.get(String(category.id)) || 0} поз.`].filter(Boolean).join(" · ")}</small>
+                          </span>
+                          <ChevronRight size={16} aria-hidden="true" />
+                        </button>
+                      );
+                    })}
+                  </div>}
+                  {extraProducts.length > 0 && (
+                    <section className="pos-extras" aria-label="Дополнения к заказу">
+                      <h3>Дополнения</h3>
+                      <div>{extraProducts.map(product => (
+                        <button type="button" key={product.id} disabled={additionsLocked} onClick={() => addToCart(product)}>
+                          <Plus size={14} /><span>{prettyName(product.name)}</span><strong>{formatMoney(product.price)} ₽</strong>
+                        </button>
+                      ))}</div>
+                    </section>
+                  )}
+                  {displayProducts.length > 0 ? (
+                    <>
+                      {showCategoryOverview && visibleCategories.length > 0 && <h3 className="pos-products-heading">Товары <span>{displayProducts.length}</span></h3>}
+                      <div className="pos-product-grid">
+                        {displayProducts.map((product) => {
+                          const quantity = cartQuantities.get(product.id) || 0;
+                          return (
+                            <button type="button" key={product.id} disabled={additionsLocked} onClick={() => addToCart(product)} className={`pos-product ${quantity ? "is-in-cart" : ""}`} aria-label={`Добавить ${prettyName(product.name)} · ${formatMoney(product.price)} ₽`}>
+                              <strong>{prettyName(product.name)}</strong>
+                              {!openedCategory && <span className="pos-product-category">{categoryNames.get(String(product.categoryId)) || "Без категории"}</span>}
+                              <div className="pos-product-bottom">
+                                <span className="pos-product-price">{formatMoney(product.price)}<small>₽</small></span>
+                                {quantity > 0
+                                  ? <span className="pos-product-quantity" aria-label={`В чеке ${quantity} шт.`}>×{quantity}</span>
+                                  : <span className="pos-product-add" aria-hidden="true"><Plus size={17} /></span>}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : (!showCategoryOverview || !visibleCategories.length || !categoriesExpanded) && (
+                    <div className="pos-menu-empty">
+                      <Package size={32} />
+                      <h3>{search.trim() ? "Товар не найден" : openedCategory ? "В этой категории пока нет товаров" : "В этом разделе пока нет товаров"}</h3>
+                      <button type="button" onClick={() => { setSearch(""); setOpenedCategory(null); setSelectedSectionId("all"); setCategoriesExpanded(true); }} className="pos-button">Всё меню</button>
+                    </div>
+                  )}
+                </>
               )}
-              {extraProducts.length > 0 && <section className="pos-extras" aria-label="Дополнения к заказу"><h3>Добавить к заказу</h3><div>{extraProducts.map((product) => <button type="button" key={product.id} disabled={additionsLocked} onClick={() => addToCart(product)}><Plus size={14} /><span>{prettyName(product.name)}</span><strong>{formatMoney(product.price)} ₽</strong></button>)}</div></section>}
             </div>
           </section>
 
@@ -1435,15 +1508,15 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                 </details>
               )}
               {safe_cart.length ? safe_cart.map((item) => (
-                <div className="pos-cart-line" key={item.productId}>
+                <div className="pos-cart-line" key={lineKey(item)}>
                   <strong className="pos-cart-line-name">{prettyName(item.name)}</strong>
                   <span className="pos-cart-unit-price">{formatMoney(item.price)}&nbsp;₽/шт.</span>
                   <div className="pos-quantity-control">
-                    <button type="button" disabled={additionsLocked} onClick={() => decreaseCartItem(item.productId)} aria-label={`Уменьшить количество ${prettyName(item.name)}`}>
+                    <button type="button" disabled={additionsLocked} onClick={() => reduceLine(item)} aria-label={`Уменьшить количество ${prettyName(item.name)}`}>
                       <Minus size={15} />
                     </button>
                     <strong>{item.qty}</strong>
-                    <button type="button" disabled={additionsLocked} onClick={() => increaseCartItem(item.productId)} aria-label={`Увеличить количество ${prettyName(item.name)}`}>
+                    <button type="button" disabled={additionsLocked} onClick={() => increaseCartItem(item)} aria-label={`Увеличить количество ${prettyName(item.name)}`}>
                       <Plus size={15} />
                     </button>
                   </div>
@@ -1452,7 +1525,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                     type="button"
                     className="pos-cart-line-remove"
                     disabled={additionsLocked}
-                    onClick={() => setDraftItems((items) => items.filter((entry) => entry.productId !== item.productId))}
+                    onClick={() => reduceLine(item, true)}
                     aria-label={`Убрать ${prettyName(item.name)} из чека`}
                   >
                     <X size={16} aria-hidden="true" />
@@ -1461,8 +1534,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
               )) : (
                 <div className="pos-cart-empty">
                   <span className="pos-empty-icon"><ReceiptText size={26} aria-hidden="true" /></span>
-                  <h3>{editingOrder ? "Выберите новые позиции" : "Начните новый заказ"}</h3>
-                  <p>Нажмите на товар в меню.</p>
+                  <h3>{editingOrder ? "Выберите новые позиции" : "Чек пока пуст"}</h3>
+                  <p>Выберите товар в меню</p>
                 </div>
               )}
             </div>
@@ -1487,7 +1560,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                     aria-label="Скидка на чек в процентах"
                     value={discount}
                     onChange={(e) => setDiscount(e.target.value)}
-                    onBlur={() => { if (discount !== "") setDiscount(String(discountPct)); }}
+                    aria-invalid={!validDiscount}
+                    onBlur={() => { if (discount !== "" && validDiscount) setDiscount(String(discountPct)); }}
                     inputMode="decimal"
                     placeholder="0"
                     disabled={!safe_cart.length}
@@ -1495,14 +1569,15 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                   <span>%</span>
                 </div>
               </div>}
+              {!valid && <p className="pos-dialog-loss text-sm" role="alert">{validDiscount ? "Проверьте цены и количество" : "Введите скидку от 0 до 100%"}</p>}
               {editingOrder ? (
                 <dl className="pos-checkout-breakdown">
-                  <div><dt>Новые позиции{discountPct > 0 ? ` со скидкой ${discountPct}%` : ""}</dt><dd>+{formatMoney(addedTotal)} ₽</dd></div>
+                  <div><dt>Новые позиции{discountPct > 0 ? ` со скидкой ${formatMoney(discountPct)}%` : ""}</dt><dd>+{formatMoney(addedTotal)} ₽</dd></div>
                 </dl>
               ) : discountAmount > 0 && (
                 <dl className="pos-checkout-breakdown">
                   <div><dt>Сумма товаров</dt><dd>{formatMoney(subtotal)} ₽</dd></div>
-                  <div><dt>Скидка {discountPct}%</dt><dd>−{formatMoney(discountAmount)} ₽</dd></div>
+                  <div><dt>Скидка {formatMoney(discountPct)}%</dt><dd>−{formatMoney(discountAmount)} ₽</dd></div>
                 </dl>
               )}
               <div className="pos-checkout-total">
@@ -1514,9 +1589,9 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             </div>
           </aside>
         </div>
-        <div className="pos-mobile-checkout">
+        <div className={`pos-mobile-checkout${safe_cart.length && !editingOrder ? " has-items" : ""}`}>
           <button type="button" className="pos-pay-button pos-dock-receipt" onClick={() => setMobileCartOpen(true)}>
-            <ReceiptText size={19} /><span>{receiptLabel} · {cartItemCount} шт.</span><strong>{formatMoney(total)} ₽</strong><ChevronRight size={18} />
+            <ReceiptText size={19} /><span>{receiptLabel}<span className="pos-dock-count"> · {cartItemCount} шт.</span></span><strong>{formatMoney(total)} ₽</strong><ChevronRight size={18} />
           </button>
           <button type="button" className="pos-pay-button pos-primary pos-dock-action" onClick={checkoutAction} disabled={checkoutDisabled}>
             <span>{editingOrder ? checkoutLabel : "К оплате"}</span><ArrowRight size={18} />
@@ -1605,6 +1680,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       {cashCheckModal && (
         <Modal title="Проверить кассу" section="Наличные" onClose={() => setCashCheckModal(false)} legacyLight={false}>
           <div className="space-y-4">
+            {shiftWarning && <p className="pos-error" role="alert">{shiftWarning}</p>}
             {/* Работа за сегодня: продаж, выручка, сколько нала принесли продажи за день */}
             <div className="pos-dialog-surface p-4">
               <div className="flex items-center justify-between">
@@ -1614,20 +1690,26 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
               <div className="pos-dialog-dividers mt-2.5 grid grid-cols-3">
                 <div className="min-w-0 px-2 py-1.5">
                   <p className="text-xs font-medium pos-dialog-muted">Продаж</p>
-                  <p className="pos-dialog-metric mt-0.5">{num(todayStats?.salesCount)}</p>
+                  <p className="pos-dialog-metric mt-0.5">{todayStats ? num(todayStats.salesCount) : "—"}</p>
                 </div>
                 <div className="min-w-0 px-2 py-1.5">
                   <p className="text-xs font-medium pos-dialog-muted">Выручка</p>
-                  <p className="pos-dialog-metric mt-0.5">{formatMoney(num(todayStats?.totalRevenue))}</p>
+                  <p className="pos-dialog-metric mt-0.5">{todayStats ? formatMoney(todayStats.totalRevenue) : "—"}</p>
                 </div>
                 <div className="min-w-0 px-2 py-1.5">
                   <p className="text-xs font-medium pos-dialog-muted">Наличными</p>
-                  <p className="pos-dialog-metric mt-0.5">{formatMoney(num(todayStats?.cashTotal))}</p>
+                  <p className="pos-dialog-metric mt-0.5">{todayStats ? formatMoney(todayStats.cashTotal) : "—"}</p>
                 </div>
               </div>
+              {!cashCheckLoading && !todayStats && <p className="pos-dialog-loss mt-2 text-sm" role="alert">Итоги дня недоступны. Откройте проверку кассы ещё раз.</p>}
             </div>
 
-          {cashShift ? (
+          {cashCheckLoading ? <p role="status">Проверяю кассу…</p> : shiftUnavailable ? (
+            <div className="space-y-3">
+              <p className="pos-dialog-loss" role="alert">Не удалось проверить смену. Проверьте соединение.</p>
+              <button type="button" className="pos-dialog-button w-full" onClick={openCashCheck}>Повторить</button>
+            </div>
+          ) : cashShift ? (
             <div className="space-y-4">
               {/* Главное число: сколько наличных должно быть в кассе прямо сейчас */}
               <div className="pos-dialog-inset p-5 text-center sm:p-6">
@@ -1725,17 +1807,17 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
         <Modal title="Открыть смену" section="Касса" onClose={() => setShiftModal(null)} legacyLight={false}>
           {error && <div className="pos-error" role="alert"><AlertTriangle size={17} /><span>{error}</span></div>}
           <p className="mb-4 text-sm pos-dialog-muted">
-            Введите размен — наличные, которые уже лежат в кассе на начало смены. Дальше система прибавит продажи налом и внесения.
+            Пересчитайте наличные перед открытием смены. Если касса пуста, введите 0.
           </p>
-          <input type="number" value={shiftInput} autoFocus inputMode="decimal" onChange={(e) => setShiftInput(e.target.value)}
+          <input type="text" value={shiftInput} autoFocus inputMode="decimal" onChange={(e) => setShiftInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); openShift(); } }}
-            placeholder="Размен, сумма"
+            placeholder="Размен в ₽, без размена — 0"
             className="pos-dialog-input w-full px-4 py-4" />
           <p className="mt-2 text-[11px] font-medium pos-dialog-muted">Открывает: {currentProfile?.name || activeWorkerName}</p>
           <div className="mt-6 flex gap-3">
             <button type="button" onClick={() => setShiftModal(null)}
               className="pos-dialog-button flex-1 px-5 py-3.5">Отмена</button>
-            <button type="button" onClick={openShift} disabled={shiftBusy}
+            <button type="button" onClick={openShift} disabled={shiftBusy || !shiftAmountValid}
               className="pos-dialog-action flex-1 px-5 py-3.5 disabled:cursor-not-allowed disabled:opacity-60">
               {shiftBusy ? "Открываю…" : "Открыть смену"}
             </button>
@@ -1918,13 +2000,13 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
           <p className="mb-4 text-sm pos-dialog-muted">
             {shiftModal === "in" ? "Деньги, которые вы кладёте в кассу (не продажа)." : "Деньги, которые вы забираете из кассы (выплата, инкассация, такси и т.п.)."}
           </p>
-          <input type="number" value={shiftInput} autoFocus onChange={(e) => setShiftInput(e.target.value)}
+          <input type="text" inputMode="decimal" value={shiftInput} autoFocus onChange={(e) => setShiftInput(e.target.value)}
             placeholder="Сумма, ₽" className="pos-dialog-input w-full px-4 py-3" />
           <input type="text" value={shiftNote} onChange={(e) => setShiftNote(e.target.value)}
             placeholder="Комментарий (за что)" className="pos-dialog-input mt-3 w-full px-4 py-3" />
           <div className="mt-6 flex gap-3">
             <button type="button" onClick={() => setShiftModal(null)} className="pos-dialog-button flex-1">Отмена</button>
-            <button type="button" onClick={() => addShiftMovement(shiftModal)} disabled={shiftBusy} className="pos-dialog-action flex-1 disabled:cursor-not-allowed disabled:opacity-60">{shiftBusy ? "…" : shiftModal === "in" ? "Внести" : "Изъять"}</button>
+            <button type="button" onClick={() => addShiftMovement(shiftModal)} disabled={shiftBusy || !shiftAmountValid || shiftAmount <= 0} className="pos-dialog-action flex-1 disabled:cursor-not-allowed disabled:opacity-60">{shiftBusy ? "…" : shiftModal === "in" ? "Внести" : "Изъять"}</button>
           </div>
         </Modal>
       )}
@@ -1935,7 +2017,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
           <div className="mb-4 flex items-start gap-2.5 pos-dialog-inset p-3.5">
             <AlertTriangle size={18} strokeWidth={1.7} className="mt-0.5 shrink-0 pos-dialog-review" />
             <p className="text-[13px] font-medium leading-5 pos-dialog-review">
-              Вы закрываете смену. Касса обнулится: чтобы продолжить продавать, потом откройте новую смену с разменом. Отменить закрытие нельзя.
+              Проверьте фактический остаток перед закрытием. Отменить закрытие смены нельзя.
             </p>
           </div>
           <div className="pos-dialog-surface p-4">
@@ -1943,19 +2025,19 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
               <span className="text-sm pos-dialog-muted">По программе должно быть</span>
               <b className="text-xl font-semibold">{formatMoney(cashShift.expectedCash)}</b>
             </div>
-            <div className="mt-1 text-[11px] pos-dialog-muted">размен {formatMoney(cashShift.openingCash)} + налом {formatMoney(cashShift.cashSales)} + внесено {formatMoney(cashShift.cashIn)} − изъято {formatMoney(cashShift.cashOut)}{cashShift.cashExpenses > 0 ? <> − расходы {formatMoney(cashShift.cashExpenses)}</> : null}{cashShift.ownerCash ? <> {cashShift.ownerCash > 0 ? "+ владелец " : "− владельцу "}{formatMoney(Math.abs(cashShift.ownerCash))}</> : null}</div>
+            <div className="mt-1 text-[11px] pos-dialog-muted">размен {formatMoney(cashShift.openingCash)} + налом {formatMoney(cashShift.cashSales)}{cashShift.debtCash > 0 && <> + погашения {formatMoney(cashShift.debtCash)}</>} + внесено {formatMoney(cashShift.cashIn)} − изъято {formatMoney(cashShift.cashOut)}{cashShift.cashExpenses > 0 ? <> − расходы {formatMoney(cashShift.cashExpenses)}</> : null}{cashShift.ownerCash ? <> {cashShift.ownerCash > 0 ? "+ владелец " : "− владельцу "}{formatMoney(Math.abs(cashShift.ownerCash))}</> : null}</div>
           </div>
           <p className="mb-2 mt-4 text-sm font-medium pos-dialog-muted">Пересчитайте деньги в кассе и впишите фактическую сумму:</p>
-          <input type="number" value={shiftInput} autoFocus onChange={(e) => setShiftInput(e.target.value)}
+          <input type="text" inputMode="decimal" value={shiftInput} autoFocus onChange={(e) => setShiftInput(e.target.value)}
             placeholder="Фактически в кассе, ₽" className="pos-dialog-input w-full px-4 py-3" />
-          {shiftInput !== "" && (
-            <p className={`mt-2 text-sm font-semibold ${num(shiftInput) - cashShift.expectedCash < -0.005 ? "pos-dialog-loss" : num(shiftInput) - cashShift.expectedCash > 0.005 ? "pos-dialog-review" : "pos-dialog-matched"}`}>
-              {(() => { const d = num(shiftInput) - cashShift.expectedCash; if (Math.abs(d) < 0.005) return <><Check size={14} className="inline"/> Сходится</>; return d < 0 ? `Недостача ${formatMoney(-d)}` : `Излишек ${formatMoney(d)}`; })()}
+          {shiftAmountValid && (
+            <p className={`mt-2 text-sm font-semibold ${shiftDifference < -0.005 ? "pos-dialog-loss" : shiftDifference > 0.005 ? "pos-dialog-review" : "pos-dialog-matched"}`}>
+              {(() => { const d = shiftDifference; if (Math.abs(d) < 0.005) return <><Check size={14} className="inline"/> Сходится</>; return d < 0 ? `Недостача ${formatMoney(-d)}` : `Излишек ${formatMoney(d)}`; })()}
             </p>
           )}
           <div className="mt-6 flex gap-3">
             <button type="button" onClick={() => setShiftModal(null)} className="pos-dialog-button flex-1">Отмена</button>
-            <button type="button" onClick={closeShift} disabled={shiftBusy} className="pos-dialog-action flex-1 disabled:cursor-not-allowed disabled:opacity-60">{shiftBusy ? "…" : "Да, закрыть смену"}</button>
+            <button type="button" onClick={closeShift} disabled={shiftBusy || !shiftAmountValid} className="pos-dialog-action flex-1 disabled:cursor-not-allowed disabled:opacity-60">{shiftBusy ? "…" : "Да, закрыть смену"}</button>
           </div>
         </Modal>
       )}
@@ -1967,6 +2049,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             <div className="flex justify-between pos-dialog-muted"><span>Продажи налом</span><b>{formatMoney(shiftResult.cashSales)}</b></div>
             <div className="flex justify-between pos-dialog-muted"><span>Внесено</span><b>{formatMoney(shiftResult.cashIn)}</b></div>
             <div className="flex justify-between pos-dialog-muted"><span>Изъято</span><b>−{formatMoney(shiftResult.cashOut)}</b></div>
+            {shiftResult.debtCash > 0 && <div className="flex justify-between pos-dialog-muted"><span>Погашения наличными</span><b>+{formatMoney(shiftResult.debtCash)}</b></div>}
+            {!!shiftResult.ownerCash && <div className="flex justify-between pos-dialog-muted"><span>Расчёты с владельцем</span><b>{shiftResult.ownerCash > 0 ? "+" : ""}{formatMoney(shiftResult.ownerCash)}</b></div>}
             {shiftResult.cashExpenses > 0 && (
               <div className="flex justify-between pos-dialog-muted"><span>Расходы из кассы</span><b>−{formatMoney(shiftResult.cashExpenses)}</b></div>
             )}
@@ -2031,7 +2115,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
               <button
                 type="button"
                 className="pos-pay-button pos-primary"
-                disabled={submitting || !safe_cart.length || (paymentType === "cash" && paidAmount !== "" && change < -0.005)}
+                disabled={submitting || !safe_cart.length || !valid || (paymentType === "cash" && (!validAmount || insufficient))}
                 onClick={() => submitSale(paymentType)}
               >
                 {submitting ? "Сохраняем…"
@@ -2047,12 +2131,12 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
               <span className="pos-eyebrow">К оплате</span>
               <strong>{formatMoney(total)}<small>₽</small></strong>
               <p>{cartItemCount} шт. · {activeWorkerName}</p>
-              {discountAmount > 0 && <p>Скидка {discountPct}% · −{formatMoney(discountAmount)} ₽</p>}
+              {discountAmount > 0 && <p>Скидка {formatMoney(discountPct)}% · −{formatMoney(discountAmount)} ₽</p>}
               <div className="pos-payment-items">
                 {safe_cart.map((item) => (
-                  <div key={item.productId}>
+                  <div key={lineKey(item)}>
                     <span>{prettyName(item.name)}<small> × {item.qty}</small></span>
-                    <b>{formatMoney(money(item.price) * money(item.qty))}</b>
+                    <b>{formatMoney(lineTotal(item))}&nbsp;₽</b>
                   </div>
                 ))}
               </div>
@@ -2099,6 +2183,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                   </div>
                   {paidAmount === "" ? (
                     <p className="pos-payment-help">Пустое поле означает оплату без сдачи.</p>
+                  ) : !validAmount ? (
+                    <p className="pos-dialog-loss text-sm" role="alert">Введите сумму с точностью до копеек</p>
                   ) : (
                     <div className={`pos-change ${change < 0 ? "is-short" : ""}`} aria-live="polite">
                       <span>{change < 0 ? "Не хватает" : "Сдача клиенту"}</span>

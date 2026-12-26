@@ -38,7 +38,7 @@ export default function ThemeToggle({ variant = "icon", compact = false, classNa
       onClick={handleToggle}
       aria-label={label}
       title={label}
-      className={`flex shrink-0 items-center justify-center border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text)] focus:outline-none focus:ring-4 focus:ring-blue-500/20 ${compact ? "size-8 rounded-lg" : "h-11 w-11 rounded-xl"} ${className}`}
+      className={`flex shrink-0 items-center justify-center border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ui-focus)] ${compact ? "size-8 rounded-lg" : "h-11 w-11 rounded-xl"} ${className}`}
     >
       <Icon size={compact ? 16 : 18} strokeWidth={2.4} />
     </button>

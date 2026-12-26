@@ -31,7 +31,7 @@ func TestDeleteWorkspaceDataTxScoping(t *testing.T) {
 	tdb.SetMaxOpenConns(1)
 
 	acctTables := []string{
-		"expenses", "pending_sale_reservations", "pending_sales", "stock_batches",
+		"expenses", "pending_sale_reservations", "pending_sales", "pending_sale_requests", "online_orders", "stock_batches",
 		"warehouse_movements", "product_recipes", "warehouse_items", "menu_products",
 		"product_categories", "product_types", "debts", "debt_customers", "debt_payments",
 		"cash_movements", "cash_shifts", "global_expenses", "employees", "cards",

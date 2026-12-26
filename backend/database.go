@@ -220,6 +220,15 @@ func createTables() {
 		created_at TEXT
 	);
 
+	-- Ключ создания остаётся после оплаты или отмены, чтобы повтор запроса
+	-- после потери связи не открыл закрытый чек и не списал склад второй раз.
+	CREATE TABLE IF NOT EXISTS pending_sale_requests (
+		account_id INTEGER NOT NULL,
+		client_ref TEXT NOT NULL,
+		pending_sale_id INTEGER NOT NULL,
+		PRIMARY KEY (account_id, client_ref)
+	);
+
 	CREATE TABLE IF NOT EXISTS pending_sale_reservations (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pending_sale_id INTEGER NOT NULL,
@@ -488,6 +497,7 @@ func createTables() {
 		// чтобы при отмене закупки списался и товар, и связанный расход.
 		`ALTER TABLE stock_batches ADD COLUMN purchase_ref TEXT DEFAULT ''`,
 		`ALTER TABLE global_expenses ADD COLUMN purchase_ref TEXT DEFAULT ''`,
+		`CREATE INDEX IF NOT EXISTS idx_stock_batches_item ON stock_batches(account_id, warehouse_item_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_batches_ref ON stock_batches(account_id, purchase_ref)`,
 		// Погашение долгов клиентов: отдельный журнал платежей (частичные, с датой,
 		// нал/перевод). Долг гасится платежами; строки debts НЕ переводятся в 'paid',
@@ -505,6 +515,12 @@ func createTables() {
 		`CREATE INDEX IF NOT EXISTS idx_debt_payments_acc ON debt_payments(account_id, customer_id)`,
 		// Наличные погашения долгов в открытой смене увеличивают ожидаемую наличность.
 		`ALTER TABLE cash_shifts ADD COLUMN debt_cash REAL DEFAULT 0`,
+		// Время операций хранится с точностью до секунды. Запоминаем последние
+		// ID при открытии, чтобы дважды не учитывать деньги при быстрой пересменке.
+		`ALTER TABLE cash_shifts ADD COLUMN sale_start_id INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE cash_shifts ADD COLUMN expense_start_id INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE cash_shifts ADD COLUMN owner_start_id INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE cash_shifts ADD COLUMN debt_payment_start_id INTEGER NOT NULL DEFAULT 0`,
 		// «Убрать погашенных» прячет клиента из списка долгов, НЕ удаляя платежи
 		// (иначе из кассы/финотчёта пропали бы реальные приходы наличных).
 		`ALTER TABLE debt_customers ADD COLUMN archived INTEGER DEFAULT 0`,
@@ -535,6 +551,8 @@ func createTables() {
 			created_at TEXT,
 			updated_at TEXT
 		)`,
+		`ALTER TABLE online_orders ADD COLUMN pending_sale_id INTEGER NOT NULL DEFAULT 0`,
+		`CREATE INDEX IF NOT EXISTS idx_online_orders_pending ON online_orders(account_id,pending_sale_id) WHERE pending_sale_id>0`,
 		`CREATE INDEX IF NOT EXISTS idx_online_orders_acc_status ON online_orders(account_id, status)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_online_orders_ext ON online_orders(account_id, external_id) WHERE external_id != ''`,
 		// Ключ приёма заказов с сайта — по нему публичный эндпоинт понимает, в какую
@@ -543,6 +561,8 @@ func createTables() {
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_account_intake_key ON account_settings(order_intake_key) WHERE order_intake_key != ''`,
 		// Старое подключение остаётся резервным для компаний без своей настройки.
 		`CREATE TABLE IF NOT EXISTS ai_settings (id INTEGER PRIMARY KEY, api_key TEXT DEFAULT '', model TEXT DEFAULT '', base_url TEXT DEFAULT '', updated_at TEXT DEFAULT '')`,
+		aiUsageSchema,
+		aiLimitsSchema,
 		`CREATE TABLE IF NOT EXISTS ai_account_settings (
 			owner_account_id INTEGER PRIMARY KEY,
 			api_key TEXT NOT NULL DEFAULT '',

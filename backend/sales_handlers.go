@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -15,170 +16,124 @@ import (
 )
 
 type saleReader interface {
-	Query(string, ...any) (*sql.Rows, error)
 	QueryRow(string, ...any) *sql.Row
 }
 
-func recipeCostForSale(reader saleReader, productID, accID int) float64 {
-	var total float64
-	_ = reader.QueryRow(`
-		SELECT IFNULL(SUM(r.quantity * w.unit_cost), 0)
-		FROM product_recipes r
-		JOIN warehouse_items w ON w.id = r.warehouse_item_id AND w.account_id = r.account_id
-		WHERE r.product_id = ? AND r.account_id = ?
-	`, productID, accID).Scan(&total)
-	return total
-}
-
-func resolveSaleItemProduct(reader saleReader, item SaleItem, accID int) SaleItem {
-	if item.ProductID <= 0 && item.ProductIDSnake > 0 {
-		item.ProductID = item.ProductIDSnake
-	}
-
-	if item.ProductID <= 0 && item.Type != "Доп. позиция" && strings.TrimSpace(item.Name) != "" {
-		_ = reader.QueryRow(`
-			SELECT id, IFNULL(cost, 0), IFNULL(type, '')
-			FROM menu_products
-			WHERE account_id = ? AND lower(name) = lower(?)
-			ORDER BY id DESC
-			LIMIT 1
-		`, accID, item.Name).Scan(&item.ProductID, &item.Cost, &item.Type)
-	}
-
-	if item.ProductID > 0 {
-		var cost float64
-		var productType string
-		var isExtra int
-		err := reader.QueryRow(`
-			SELECT IFNULL(cost, 0), IFNULL(type, ''), IFNULL(is_extra, 0)
-			FROM menu_products
-			WHERE id = ? AND account_id = ?
-		`, item.ProductID, accID).Scan(&cost, &productType, &isExtra)
-		if err == nil {
-			item.Cost = cost
-			item.IsExtra = isExtra == 1
-			if strings.TrimSpace(item.Type) == "" {
-				item.Type = productType
+// Проверяем новые позиции внутри той же транзакции, которая меняет склад.
+// Цена фиксируется на кассе при добавлении, состав и себестоимость берём из
+// меню текущей точки. Старые строки отложенного чека остаются неизменными.
+func prepareNewItemsTx(tx *sql.Tx, account int, items []SaleItem) error {
+	for i := range items {
+		item := &items[i]
+		item.Name = strings.TrimSpace(item.Name)
+		if item.ProductID <= 0 && item.ProductIDSnake > 0 {
+			item.ProductID = item.ProductIDSnake
+		}
+		if item.ProductID <= 0 && item.Type != "Доп. позиция" && item.Type != "Заказ с сайта" && item.Name != "" {
+			err := tx.QueryRow("SELECT id FROM menu_products WHERE account_id=? AND lower(name)=lower(?) AND IFNULL(hidden,0)=0 ORDER BY id DESC LIMIT 1", account, item.Name).Scan(&item.ProductID)
+			if err != nil && err != sql.ErrNoRows {
+				return err
 			}
 		}
-
-		recipeCost := recipeCostForSale(reader, item.ProductID, accID)
-		if recipeCost > 0 {
-			item.Cost = recipeCost
+		if item.ProductID > 0 {
+			var extra int
+			err := tx.QueryRow(`SELECT name, IFNULL(type,''), IFNULL(cost,0), IFNULL(is_extra,0)
+				FROM menu_products WHERE id = ? AND account_id = ? AND IFNULL(hidden,0) = 0`,
+				item.ProductID, account).Scan(&item.Name, &item.Type, &item.Cost, &extra)
+			if errors.Is(err, sql.ErrNoRows) {
+				return errors.New("Товар недоступен в этой точке. Обновите меню и проверьте чек")
+			}
+			if err != nil {
+				return err
+			}
+			item.IsExtra = extra == 1
+		} else {
+			item.ProductID, item.ProductIDSnake = 0, 0
+			item.Cost, item.IsExtra = 0, false
+			if item.Type == "" {
+				item.Type = "Доп. позиция"
+			}
+		}
+		if strings.TrimSpace(item.Name) == "" {
+			return errors.New("Укажите название позиции")
 		}
 	}
-
-	return item
+	return nil
 }
 
 func recalculateSaleTotals(req *Sale) error {
 	if req.AccountID <= 0 || len(req.Items) == 0 {
 		return errors.New("Добавьте позиции в чек")
 	}
-
-	subtotal := 0.0
+	var subtotal int64
 	for i := range req.Items {
-		if req.Items[i].Qty <= 0 {
+		item := &req.Items[i]
+		if !(item.Qty > 0) || math.IsInf(item.Qty, 0) {
 			return errors.New("Количество позиции должно быть больше нуля")
 		}
-		if req.Items[i].Price < 0 {
+		if item.Price < 0 {
 			return errors.New("Цена позиции не может быть отрицательной")
 		}
-		req.Items[i].Total = req.Items[i].Qty * req.Items[i].Price
-		subtotal += req.Items[i].Total
+		line := decimalProduct(item.Price, item.Qty, 100)
+		if line > maxSaleCents-subtotal {
+			return errors.New("Сумма чека слишком большая")
+		}
+		item.Total = float64(line) / 100
+		subtotal += line
 	}
-	if math.IsInf(subtotal, 0) || math.IsNaN(subtotal) {
-		return errors.New("Сумма чека слишком большая")
+	if !(req.DiscountPercent >= 0 && req.DiscountPercent <= 100) {
+		return errors.New("Скидка должна быть от 0 до 100%")
 	}
-
-	// Скидка в процентах применяется ко всему чеку, в том числе к добавленным позициям.
-	req.DiscountPercent = math.Max(0, math.Min(100, req.DiscountPercent))
-	req.Subtotal = subtotal
-	req.DiscountAmount = subtotal * (req.DiscountPercent / 100)
-	req.Total = math.Max(0, subtotal-req.DiscountAmount)
-	if req.PaymentType == "cash" {
-		req.ChangeAmount = req.CashGiven - req.Total
-	} else {
-		req.ChangeAmount = 0
-	}
+	// Скидку округляем один раз на весь чек. Сумма строк, скидка и итог
+	// выражаются целым количеством копеек, включая дополнения к заказу.
+	req.Subtotal = float64(subtotal) / 100
+	discount := decimalProduct(req.Subtotal, req.DiscountPercent, 1)
+	req.DiscountAmount = float64(discount) / 100
+	req.Total = float64(subtotal-discount) / 100
+	req.ChangeAmount = 0
+	allocateSaleRevenue(req)
 	return nil
 }
 
-func prepareSale(req *Sale, checkStock bool) (map[int]float64, error) {
-	return prepareSaleWith(db, req, checkStock)
-}
-
-func prepareSaleWith(reader saleReader, req *Sale, checkStock bool) (map[int]float64, error) {
-	if err := recalculateSaleTotals(req); err != nil {
-		return nil, err
+func setSalePaymentTx(tx *sql.Tx, req *Sale, cash *float64) error {
+	req.CashGiven, req.ChangeAmount = 0, 0
+	if req.PaymentType != "transfer" {
+		req.CardID = 0
 	}
-	for i := range req.Items {
-		req.Items[i] = resolveSaleItemProduct(reader, req.Items[i], req.AccountID)
-	}
-	// Ожидающие чеки уже резервируют остатки. Повторная проверка блокировала бы их оплату.
-	if !checkStock {
-		return nil, nil
-	}
-	stockNeeds := map[int]float64{}
-	for _, item := range req.Items {
-		if item.ProductID <= 0 {
-			continue
-		}
-		rows, err := reader.Query(`SELECT warehouse_item_id, quantity FROM product_recipes WHERE product_id = ? AND account_id = ?`, item.ProductID, req.AccountID)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var warehouseItemID int
-			var recipeQty float64
-			if err := rows.Scan(&warehouseItemID, &recipeQty); err != nil {
-				rows.Close()
-				return nil, err
+	switch req.PaymentType {
+	case "cash":
+		req.CashGiven = req.Total
+		if cash != nil {
+			if !validCashAmount(*cash) {
+				return errors.New("Проверьте полученную сумму")
 			}
-			if warehouseItemID <= 0 { // несвязанный (виртуальный) ингредиент — не списываем до привязки к складу
-				continue
-			}
-			stockNeeds[warehouseItemID] += recipeQty * item.Qty
+			req.CashGiven = *cash
 		}
-		rows.Close()
-	}
-
-	for warehouseItemID, needQty := range stockNeeds {
-		var name, unit string
-		var available float64
-		err := reader.QueryRow(`SELECT name, unit, quantity FROM warehouse_items WHERE id = ? AND account_id = ?`, warehouseItemID, req.AccountID).Scan(&name, &unit, &available)
+		if req.CashGiven < req.Total {
+			return errors.New("Полученная сумма меньше суммы чека")
+		}
+		req.ChangeAmount = roundMoney(req.CashGiven - req.Total)
+	case "transfer":
+		var ok bool
+		err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM cards WHERE id=? AND account_id=? AND IFNULL(archived,0)=0)", req.CardID, req.AccountID).Scan(&ok)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if available+0.000001 < needQty {
-			return nil, &stockError{name: name, unit: unit, need: needQty, available: available}
+		if !ok {
+			return errors.New("Выберите действующий счёт этой точки для перевода")
 		}
+	case "debt":
+		req.CustomerName = strings.TrimSpace(req.CustomerName)
+		if req.CustomerName == "" {
+			return errors.New("Введите имя клиента для долга")
+		}
+		if req.Total <= 0 {
+			return errors.New("Сумма долга должна быть больше нуля")
+		}
+	default:
+		return errors.New("Выберите способ оплаты")
 	}
-	return stockNeeds, nil
-}
-
-type stockError struct {
-	name, unit      string
-	need, available float64
-}
-
-func (e *stockError) Error() string {
-	return "Недостаточно на складе: " + e.name + ". Нужно " + strconv.FormatFloat(e.need, 'f', 2, 64) + " " + e.unit + ", есть " + strconv.FormatFloat(e.available, 'f', 2, 64) + " " + e.unit
-}
-
-func saveSale(req *Sale) error {
-	if _, err := prepareSale(req, true); err != nil {
-		return err
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := saveSaleInTx(tx, req, time.Now().Format(time.RFC3339), nil); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }
 
 func saveSaleInTx(tx *sql.Tx, req *Sale, now string, reservedLineCosts map[int]float64) error {
@@ -186,7 +141,14 @@ func saveSaleInTx(tx *sql.Tx, req *Sale, now string, reservedLineCosts map[int]f
 	if err != nil {
 		return err
 	}
-	saleID, _ := res.LastInsertId()
+	saleID, err := res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	month, err := saleLedgerMonth(tx, req.AccountID, now)
+	if err != nil {
+		return err
+	}
 
 	for i := range req.Items {
 		item := req.Items[i]
@@ -196,17 +158,15 @@ func saveSaleInTx(tx *sql.Tx, req *Sale, now string, reservedLineCosts map[int]f
 			if wasReserved {
 				// Зарезервировано при создании отложенного чека — склад уже списан,
 				// берём стоимость из резерва (без повторного списания).
-				if reservedCost > 0 {
-					actualUnitCost = reservedCost / item.Qty
-				}
+				actualUnitCost = reservedCost / item.Qty
 			} else {
 				// Прямая продажа ИЛИ товар не был зарезервирован (рецепт привязан/добавлен
 				// уже ПОСЛЕ создания чека) — списываем склад сейчас, иначе остаток не уменьшится.
-				fifoCost, err := consumeRecipeFIFOForSaleItemTx(tx, req.AccountID, item.ProductID, item.Qty, "Продажа", "Продажа #"+strconv.FormatInt(saleID, 10)+" · "+item.Name, "sale", now)
+				fifoCost, consumed, err := consumeRecipeFIFOForSaleItemTx(tx, req.AccountID, item.ProductID, item.Qty, "Продажа", "Продажа #"+strconv.FormatInt(saleID, 10)+" · "+item.Name, "sale", now)
 				if err != nil {
 					return err
 				}
-				if fifoCost > 0 {
+				if consumed {
 					actualUnitCost = fifoCost / item.Qty
 				}
 			}
@@ -218,25 +178,32 @@ func saveSaleInTx(tx *sql.Tx, req *Sale, now string, reservedLineCosts map[int]f
 		if err != nil {
 			return err
 		}
-		discountFactor := 1.0 - req.DiscountPercent/100.0
-		if err := increaseMonthItemTx(tx, req.AccountID, item, discountFactor, now); err != nil {
+		if err := increaseMonthItemTx(tx, req.AccountID, item, month, now); err != nil {
 			return err
 		}
 	}
 
 	req.ID = int(saleID)
 	req.CreatedAt = now
+	if req.PaymentType == "debt" {
+		customerID, err := ensureDebtCustomerTx(tx, req.AccountID, req.CustomerName, now)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO debts(account_id, customer_id, sale_id, amount, status, created_at, paid_at) VALUES(?, ?, ?, ?, 'open', ?, '')`, req.AccountID, customerID, req.ID, req.Total, now)
+		return err
+	}
 	return nil
 }
 
-func consumeRecipeFIFOForSaleItemTx(tx *sql.Tx, accID int, productID int, saleQty float64, reason string, note string, movementType string, createdAt string) (float64, error) {
+func consumeRecipeFIFOForSaleItemTx(tx *sql.Tx, accID int, productID int, saleQty float64, reason string, note string, movementType string, createdAt string) (float64, bool, error) {
 	type recipeNeed struct {
 		WarehouseItemID int
 		Quantity        float64
 	}
 	rows, err := tx.Query(`SELECT warehouse_item_id, quantity FROM product_recipes WHERE product_id = ? AND account_id = ? ORDER BY id`, productID, accID)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 
 	needs := []recipeNeed{}
@@ -245,89 +212,99 @@ func consumeRecipeFIFOForSaleItemTx(tx *sql.Tx, accID int, productID int, saleQt
 		var recipeQty float64
 		if err := rows.Scan(&warehouseItemID, &recipeQty); err != nil {
 			rows.Close()
-			return 0, err
+			return 0, false, err
 		}
 		needQty := recipeQty * saleQty
+		if math.IsInf(needQty, 0) || math.IsNaN(needQty) {
+			rows.Close()
+			return 0, false, errors.New("Количество позиции слишком большое")
+		}
 		if needQty > 0 && warehouseItemID > 0 { // несвязанный ингредиент не списываем
 			needs = append(needs, recipeNeed{WarehouseItemID: warehouseItemID, Quantity: needQty})
 		}
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return 0, err
+		return 0, false, err
 	}
 	if err := rows.Close(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 
 	totalCost := 0.0
 	for _, need := range needs {
 		cost, err := consumeWarehouseFIFOTx(tx, accID, need.WarehouseItemID, need.Quantity, reason, note, movementType, createdAt)
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		totalCost += cost
 	}
-	return totalCost, nil
+	return totalCost, len(needs) > 0, nil
 }
 
 func createSale(c *gin.Context) {
-	var req Sale
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	// Отсутствие cashGiven означает точную оплату, явно переданный ноль —
+	// ноль рублей. Касса и раздел «К оплате» используют одно правило.
+	var input struct {
+		Sale
+		Received *float64 `json:"cashGiven"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Проверьте данные продажи"})
 		return
 	}
+	req := input.Sale
 	req.AccountID = accountID(c)
-	// Идемпотентность: если фронт прислал client_ref и продажа с ним уже есть —
-	// возвращаем её, не создавая дубль (защита от ретрая после таймаута/двойного тапа).
-	if ref := strings.TrimSpace(req.ClientRef); ref != "" {
-		var existingID int
-		if err := db.QueryRow(`SELECT id FROM sales WHERE account_id = ? AND client_ref = ?`, req.AccountID, ref).Scan(&existingID); err == nil && existingID > 0 {
-			req.ID = existingID
-			respondWithPaidSale(c, req, false)
-			return
-		}
-	}
-	if req.PaymentType == "debt" && strings.TrimSpace(req.CustomerName) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Введите имя клиента для долга"})
-		return
-	}
-	if req.PaymentType == "transfer" && req.CardID == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Выбери карту"})
-		return
-	}
-	// checkStock=false: продажу НЕ блокируем из-за нехватки склада — она пробивается всегда,
-	// а нехватка уходит в минус на складе (видно как предупреждение). См. consumeWarehouseFIFOTx.
-	if _, err := prepareSale(&req, false); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	tx, err := db.Begin()
+	req.ClientRef = strings.TrimSpace(req.ClientRef)
+	tx, err := db.BeginTx(c.Request.Context(), nil)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось открыть продажу"})
 		return
 	}
 	defer tx.Rollback()
+	if req.ClientRef != "" {
+		var id int
+		err := tx.QueryRow("SELECT id FROM sales WHERE account_id=? AND client_ref=?", req.AccountID, req.ClientRef).Scan(&id)
+		if err == nil {
+			// Повтор после таймаута возвращает реальный сохранённый чек,
+			// без списания товара и без повторной отправки на ККТ.
+			tx.Rollback()
+			list, err := querySalesWhere([]string{"s.account_id=?", "s.id=?"}, []any{req.AccountID, id})
+			if err != nil || len(list) != 1 {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось загрузить сохранённую продажу"})
+				return
+			}
+			list[0].ClientRef = req.ClientRef
+			respondWithPaidSale(c, list[0], false)
+			return
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось проверить продажу"})
+			return
+		}
+	}
+	if err := prepareNewItemsTx(tx, req.AccountID, req.Items); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := recalculateSaleTotals(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := setSalePaymentTx(tx, &req, input.Received); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	now := time.Now().Format(time.RFC3339)
+	if !claimOnlineOrder(c, tx, req, 0, now) {
+		return
+	}
 	if err := saveSaleInTx(tx, &req, now, nil); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if req.PaymentType == "debt" {
-		customerID, err := ensureDebtCustomerTx(tx, req.AccountID, req.CustomerName, now)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		_, err = tx.Exec(`INSERT INTO debts(account_id, customer_id, sale_id, amount, status, created_at, paid_at) VALUES(?, ?, ?, ?, 'open', ?, '')`, req.AccountID, customerID, req.ID, req.Total, req.CreatedAt)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-	}
 	if err := tx.Commit(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось подтвердить продажу"})
 		return
 	}
 	respondWithPaidSale(c, req, true)
@@ -449,19 +426,40 @@ func createPendingSale(c *gin.Context) {
 		return
 	}
 	req.AccountID = accountID(c)
-	// checkStock=false: отложенный чек тоже не блокируем из-за нехватки склада (уйдёт в минус).
-	if _, err := prepareSale(&req, false); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	tx, err := db.Begin()
+	req.ClientRef = strings.TrimSpace(req.ClientRef)
+	tx, err := db.BeginTx(c.Request.Context(), nil)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось открыть чек"})
 		return
 	}
 	defer tx.Rollback()
-
+	if req.ClientRef != "" {
+		var id int
+		err := tx.QueryRow("SELECT pending_sale_id FROM pending_sale_requests WHERE account_id=? AND client_ref=?", req.AccountID, req.ClientRef).Scan(&id)
+		if err == nil {
+			order, err := loadPendingSaleTx(tx, id, req.AccountID)
+			if errors.Is(err, sql.ErrNoRows) {
+				c.JSON(http.StatusConflict, gin.H{"error": "Этот чек уже оплачен или отменён"})
+			} else if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось загрузить сохранённый чек"})
+			} else {
+				c.JSON(http.StatusOK, order)
+			}
+			return
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось проверить отложенный чек"})
+			return
+		}
+	}
+	if err := prepareNewItemsTx(tx, req.AccountID, req.Items); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := recalculateSaleTotals(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	b, _ := json.Marshal(req.Items)
 	now := time.Now().Format(time.RFC3339)
 	res, err := tx.Exec(`INSERT INTO pending_sales(account_id, employee_id, seller_name, subtotal, discount_percent, discount_amount, total, items_json, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`, req.AccountID, req.EmployeeID, req.EmployeeName, req.Subtotal, req.DiscountPercent, req.DiscountAmount, req.Total, string(b), now)
@@ -469,7 +467,17 @@ func createPendingSale(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	id, _ := res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err == nil && req.ClientRef != "" {
+		_, err = tx.Exec("INSERT INTO pending_sale_requests(account_id,client_ref,pending_sale_id) VALUES(?,?,?)", req.AccountID, req.ClientRef, id)
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось сохранить отложенный чек"})
+		return
+	}
+	if !claimOnlineOrder(c, tx, req, id, now) {
+		return
+	}
 	if err := reservePendingSaleItemsTx(tx, id, req, 0, now); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -507,7 +515,10 @@ func scanPendingSale(row interface{ Scan(...any) error }) (PendingSale, error) {
 		}
 	}
 	sale.Revision = len(sale.additions)
-	return sale, nil
+	// Для открытых до обновления чеков сразу показываем ту же округлённую
+	// сумму, что будет рассчитана при оплате.
+	err = recalculateSaleTotals(&sale.Sale)
+	return sale, err
 }
 
 func getPendingSales(c *gin.Context) {
@@ -581,39 +592,9 @@ func appendPendingSaleItems(c *gin.Context) {
 	}
 
 	additions := Sale{AccountID: accID, Items: input.Items}
-	for i := range additions.Items {
-		item := &additions.Items[i]
-		if item.ProductID == 0 && item.ProductIDSnake > 0 {
-			item.ProductID = item.ProductIDSnake
-		}
-		if item.ProductID > 0 {
-			// Проверяем, что позиция доступна в меню этой точки. Цена фиксируется
-			// в момент добавления в кассе, предыдущие строки остаются по своим ценам.
-			var extra int
-			err := tx.QueryRow(`SELECT name, IFNULL(type, ''), IFNULL(cost, 0), IFNULL(is_extra, 0)
-				FROM menu_products WHERE id = ? AND account_id = ? AND IFNULL(hidden, 0) = 0`,
-				item.ProductID, accID).Scan(&item.Name, &item.Type, &item.Cost, &extra)
-			if errors.Is(err, sql.ErrNoRows) {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "Один из товаров больше не доступен. Уберите его из дополнения."})
-				return
-			}
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось проверить товар"})
-				return
-			}
-			item.IsExtra = extra == 1
-		} else {
-			item.ProductID = 0
-			item.ProductIDSnake = 0
-			item.Name = strings.TrimSpace(item.Name)
-			item.Type = "Доп. позиция"
-			item.Cost = 0
-			item.IsExtra = false
-		}
-		if item.Name == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Укажите название позиции"})
-			return
-		}
+	if err := prepareNewItemsTx(tx, accID, additions.Items); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
 	}
 	itemStart := len(order.Items)
 	order.Items = append(order.Items, additions.Items...)
@@ -695,28 +676,13 @@ func confirmPendingSale(c *gin.Context) {
 	if req.PaymentType == "" {
 		req.PaymentType = "cash"
 	}
-	if req.PaymentType == "transfer" && req.CardID == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Выберите карту"})
-		return
-	}
-	if req.PaymentType == "debt" && strings.TrimSpace(req.CustomerName) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Введите имя клиента для долга"})
-		return
-	}
-	if _, err := prepareSaleWith(tx, &req, false); err != nil {
+	if err := recalculateSaleTotals(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if req.PaymentType == "cash" {
-		req.CashGiven = req.Total
-		if payment.CashGiven != nil {
-			req.CashGiven = *payment.CashGiven
-		}
-		if req.CashGiven+0.005 < req.Total || req.CashGiven < 0 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Полученная сумма меньше суммы чека"})
-			return
-		}
-		req.ChangeAmount = math.Max(0, req.CashGiven-req.Total)
+	if err := setSalePaymentTx(tx, &req, payment.CashGiven); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
 	}
 
 	// Идемпотентность: сначала «забираем» отложенный чек его удалением. Транзакции
@@ -740,20 +706,13 @@ func confirmPendingSale(c *gin.Context) {
 		return
 	}
 	now := time.Now().Format(time.RFC3339)
+	if err := finishPendingOnlineOrder(tx, accID, id, "done"); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось завершить заказ с сайта"})
+		return
+	}
 	if err := saveSaleInTx(tx, &req, now, reservedCosts); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
-	}
-	if req.PaymentType == "debt" {
-		customerID, err := ensureDebtCustomerTx(tx, req.AccountID, req.CustomerName, now)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		if _, err := tx.Exec(`INSERT INTO debts(account_id, customer_id, sale_id, amount, status, created_at, paid_at) VALUES(?, ?, ?, ?, 'open', ?, '')`, req.AccountID, customerID, req.ID, req.Total, req.CreatedAt); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
 	}
 	if _, err := tx.Exec(`DELETE FROM pending_sale_reservations WHERE pending_sale_id = ? AND account_id = ?`, id, accID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -776,6 +735,10 @@ func deletePendingSale(c *gin.Context) {
 	}
 	defer tx.Rollback()
 
+	if err := finishPendingOnlineOrder(tx, accID, id, "accepted"); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось вернуть заказ в список"})
+		return
+	}
 	if err := releasePendingSaleReservationsTx(tx, id, accID, time.Now().Format(time.RFC3339)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -837,36 +800,46 @@ func querySalesWhere(where []string, args []any) ([]Sale, error) {
 	// Закрываем rows до вложенных запросов: при SetMaxOpenConns(1) открытый rows
 	// держит единственное соединение и вызвал бы дедлок.
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 
 	// Батч позиций вместо N+1: одним запросом тянем позиции всех продаж (через
 	// подзапрос по тому же WHERE) и группируем по sale_id.
 	if len(list) > 0 {
 		itemsBySale := map[int][]SaleItem{}
-		irows, ierr := db.Query(`
-			SELECT si.sale_id, si.product_id, si.name, si.type, si.qty, si.price, IFNULL(si.cost,0), si.total, IFNULL(si.is_extra,0)
+		irows, err := db.Query(`
+			SELECT si.sale_id, IFNULL(si.product_id,0), IFNULL(si.name,''), IFNULL(si.type,''), si.qty, si.price,
+			       IFNULL(si.cost,0), IFNULL(si.total,si.qty*si.price), IFNULL(si.is_extra,0)
 			FROM sale_items si
 			WHERE si.sale_id IN (SELECT s.id FROM sales s WHERE `+strings.Join(where, " AND ")+`)
 			ORDER BY si.id
 		`, args...)
-		if ierr == nil {
-			for irows.Next() {
-				var sid, isExtra int
-				var item SaleItem
-				if irows.Scan(&sid, &item.ProductID, &item.Name, &item.Type, &item.Qty, &item.Price, &item.Cost, &item.Total, &isExtra) == nil {
-					item.IsExtra = isExtra == 1
-					itemsBySale[sid] = append(itemsBySale[sid], item)
-				}
+		if err != nil {
+			return nil, err
+		}
+		defer irows.Close()
+		for irows.Next() {
+			var sid, isExtra int
+			var item SaleItem
+			if err := irows.Scan(&sid, &item.ProductID, &item.Name, &item.Type, &item.Qty, &item.Price, &item.Cost, &item.Total, &isExtra); err != nil {
+				return nil, err
 			}
-			irows.Close()
+			item.IsExtra = isExtra == 1
+			itemsBySale[sid] = append(itemsBySale[sid], item)
+		}
+		if err := irows.Err(); err != nil {
+			return nil, err
 		}
 		for i := range list {
 			list[i].Items = itemsBySale[list[i].ID]
+			allocateSaleRevenue(&list[i])
 		}
 	}
 	return list, nil
 }
 
-func getSales(c *gin.Context) {
+func salesFilter(c *gin.Context) ([]string, []any) {
 	accountID := accountID(c)
 	off := dayOffset(accountID) // рабочий день точки (ночные продажи → верный день)
 	from := c.Query("from")
@@ -885,6 +858,11 @@ func getSales(c *gin.Context) {
 		args = append(args, to)
 	}
 
+	return where, args
+}
+
+func getSales(c *gin.Context) {
+	where, args := salesFilter(c)
 	list, err := querySalesWhere(where, args)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -894,154 +872,122 @@ func getSales(c *gin.Context) {
 	c.JSON(http.StatusOK, list)
 }
 
+type productSales struct {
+	Name    string  `json:"name"`
+	Qty     float64 `json:"qty"`
+	Revenue float64 `json:"revenue"`
+}
+
+func topSales(products map[string]*productSales, limit int, byRevenue bool) []productSales {
+	result := make([]productSales, 0, len(products))
+	for _, p := range products {
+		row := *p
+		row.Revenue = roundMoney(row.Revenue)
+		result = append(result, row)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		a, b := result[i], result[j]
+		if byRevenue && a.Revenue != b.Revenue {
+			return a.Revenue > b.Revenue
+		}
+		if a.Qty != b.Qty {
+			return a.Qty > b.Qty
+		}
+		if a.Revenue != b.Revenue {
+			return a.Revenue > b.Revenue
+		}
+		return a.Name < b.Name
+	})
+	if len(result) > limit {
+		result = result[:limit]
+	}
+	return result
+}
+
+// Один снимок базы для всей сводки. Читаем по одному чеку, чтобы распределить
+// скидку тем же способом, что в помесячном отчёте и карточках товаров.
 func getSalesStats(c *gin.Context) {
-	accountID := accountID(c)
-	off := dayOffset(accountID) // рабочий день точки (ночные продажи → верный день)
-	from := c.Query("from")
-	to := c.Query("to")
-
-	where := []string{"account_id = ?"}
-	args := []any{accountID}
-
-	if from != "" {
-		where = append(where, "date(created_at, 'localtime'"+off+") >= date(?)")
-		args = append(args, from)
-	}
-
-	if to != "" {
-		where = append(where, "date(created_at, 'localtime'"+off+") <= date(?)")
-		args = append(args, to)
-	}
-
-	stats := gin.H{
-		"totalRevenue":  0,
-		"totalDiscount": 0,
-		"salesCount":    0,
-		"cashTotal":     0,
-		"transferTotal": 0,
-		"totalCost":     0,
-		"cleanProfit":   0,
-		"topProducts":   []gin.H{},
-	}
-
-	query := `
-		SELECT
-			IFNULL(SUM(total), 0),
-			IFNULL(SUM(discount_amount), 0),
-			COUNT(*),
-			IFNULL(SUM(CASE WHEN payment_type = 'cash' THEN total ELSE 0 END), 0),
-			IFNULL(SUM(CASE WHEN payment_type = 'transfer' THEN total ELSE 0 END), 0)
-		FROM sales
-		WHERE ` + strings.Join(where, " AND ")
-
-	var totalRevenue, totalDiscount, cashTotal, transferTotal float64
-	var salesCount int
-
-	if err := db.QueryRow(query, args...).Scan(&totalRevenue, &totalDiscount, &salesCount, &cashTotal, &transferTotal); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	stats["totalRevenue"] = totalRevenue
-	stats["totalDiscount"] = totalDiscount
-	stats["salesCount"] = salesCount
-	stats["cashTotal"] = cashTotal
-	stats["transferTotal"] = transferTotal
-
-	costWhere := []string{"s.account_id = ?"}
-	costArgs := []any{accountID}
-	if from != "" {
-		costWhere = append(costWhere, "date(s.created_at, 'localtime'"+off+") >= date(?)")
-		costArgs = append(costArgs, from)
-	}
-	if to != "" {
-		costWhere = append(costWhere, "date(s.created_at, 'localtime'"+off+") <= date(?)")
-		costArgs = append(costArgs, to)
-	}
-
-	var totalCost float64
-	_ = db.QueryRow(`
-		SELECT IFNULL(SUM(IFNULL(si.cost, IFNULL(mp.cost, 0)) * si.qty), 0)
-		FROM sale_items si
-		JOIN sales s ON s.id = si.sale_id
-		LEFT JOIN menu_products mp ON mp.id = si.product_id AND mp.account_id = s.account_id
-		WHERE `+strings.Join(costWhere, " AND "), costArgs...).Scan(&totalCost)
-
-	stats["totalCost"] = totalCost
-	stats["cleanProfit"] = totalRevenue - totalCost
-
-	itemWhere := []string{"s.account_id = ?"}
-	itemArgs := []any{accountID}
-
-	if from != "" {
-		itemWhere = append(itemWhere, "date(s.created_at, 'localtime'"+off+") >= date(?)")
-		itemArgs = append(itemArgs, from)
-	}
-
-	if to != "" {
-		itemWhere = append(itemWhere, "date(s.created_at, 'localtime'"+off+") <= date(?)")
-		itemArgs = append(itemArgs, to)
-	}
-
-	// Обычные товары — БЕЗ доп. товаров (они учитываются отдельно)
+	where, args := salesFilter(c)
 	rows, err := db.Query(`
-		SELECT si.name, IFNULL(SUM(si.qty), 0), IFNULL(SUM(si.total), 0)
-		FROM sale_items si
-		JOIN sales s ON s.id = si.sale_id
-		WHERE `+strings.Join(itemWhere, " AND ")+` AND IFNULL(si.is_extra, 0) = 0
-		GROUP BY si.name
-		ORDER BY SUM(si.qty) DESC, SUM(si.total) DESC
-		LIMIT 10
-	`, itemArgs...)
+		SELECT s.id, s.payment_type, s.subtotal, s.discount_amount, s.total,
+		       IFNULL(si.id,0), IFNULL(si.name,''), IFNULL(si.qty,0), IFNULL(si.cost,0),
+		       COALESCE(si.total,si.price*si.qty,0), IFNULL(si.is_extra,0)
+		FROM sales s LEFT JOIN sale_items si ON si.sale_id=s.id
+		WHERE `+strings.Join(where, " AND ")+`
+		ORDER BY s.id, si.id`, args...)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось загрузить продажи"})
 		return
 	}
 	defer rows.Close()
-
-	topProducts := []gin.H{}
-	for rows.Next() {
-		var name string
-		var qty float64
-		var revenue float64
-		if err := rows.Scan(&name, &qty, &revenue); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	var sale Sale
+	var revenue, discount, cash, transfer, debt, cost, extraRevenue, extraQty float64
+	var count int
+	products, extras := map[string]*productSales{}, map[string]*productSales{}
+	addReceipt := func() {
+		if sale.ID == 0 {
 			return
 		}
-		topProducts = append(topProducts, gin.H{"name": name, "qty": qty, "revenue": revenue})
-	}
-	rows.Close()
-
-	// ── Доп. товары — отдельный список и отдельная сумма дохода ──
-	extraRows, err := db.Query(`
-		SELECT si.name, IFNULL(SUM(si.qty), 0), IFNULL(SUM(si.total), 0)
-		FROM sale_items si
-		JOIN sales s ON s.id = si.sale_id
-		WHERE `+strings.Join(itemWhere, " AND ")+` AND IFNULL(si.is_extra, 0) = 1
-		GROUP BY si.name
-		ORDER BY SUM(si.total) DESC, SUM(si.qty) DESC
-		LIMIT 20
-	`, itemArgs...)
-	extraItems := []gin.H{}
-	var extraRevenue, extraQty float64
-	if err == nil {
-		defer extraRows.Close()
-		for extraRows.Next() {
-			var name string
-			var qty, revenue float64
-			if extraRows.Scan(&name, &qty, &revenue) == nil {
-				extraItems = append(extraItems, gin.H{"name": name, "qty": qty, "revenue": revenue})
-				extraRevenue += revenue
-				extraQty += qty
+		count++
+		total := roundMoney(sale.Total)
+		revenue += total
+		discount += roundMoney(sale.DiscountAmount)
+		switch sale.PaymentType {
+		case "cash":
+			cash += total
+		case "transfer":
+			transfer += total
+		case "debt":
+			debt += total
+		}
+		allocateSaleRevenue(&sale)
+		for _, item := range sale.Items {
+			cost += item.Cost * item.Qty
+			group := products
+			if item.IsExtra {
+				group = extras
+				extraRevenue += item.NetTotal
+				extraQty += item.Qty
 			}
+			if group[item.Name] == nil {
+				group[item.Name] = &productSales{Name: item.Name}
+			}
+			group[item.Name].Qty += item.Qty
+			group[item.Name].Revenue += item.NetTotal
 		}
 	}
-	stats["extraItems"] = extraItems
-	stats["extraRevenue"] = extraRevenue
-	stats["extraQty"] = extraQty
-
-	stats["topProducts"] = topProducts
-	c.JSON(http.StatusOK, stats)
+	for rows.Next() {
+		var header Sale
+		var item SaleItem
+		var itemID int
+		if err := rows.Scan(&header.ID, &header.PaymentType, &header.Subtotal, &header.DiscountAmount, &header.Total,
+			&itemID, &item.Name, &item.Qty, &item.Cost, &item.Total, &item.IsExtra); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось прочитать позиции продажи"})
+			return
+		}
+		if header.ID != sale.ID {
+			addReceipt()
+			header.Items = sale.Items[:0]
+			sale = header
+		}
+		if itemID != 0 {
+			sale.Items = append(sale.Items, item)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось прочитать продажи"})
+		return
+	}
+	addReceipt()
+	revenue, cost = roundMoney(revenue), roundMoney(cost)
+	grossProfit := roundMoney(revenue - cost)
+	c.JSON(http.StatusOK, gin.H{
+		"totalRevenue": revenue, "totalDiscount": roundMoney(discount), "salesCount": count,
+		"cashTotal": roundMoney(cash), "transferTotal": roundMoney(transfer), "debtTotal": roundMoney(debt),
+		"totalCost": cost, "grossProfit": grossProfit, "cleanProfit": grossProfit,
+		"topProducts": topSales(products, 10, false), "topRevenueProducts": topSales(products, 5, true),
+		"extraItems": topSales(extras, 20, true), "extraRevenue": roundMoney(extraRevenue), "extraQty": extraQty,
+	})
 }
 
 // GET /sales/daily?days=7 — дневные агрегаты (выручка/прибыль/чеки) за последние N дней
@@ -1062,59 +1008,31 @@ func getSalesDaily(c *gin.Context) {
 	}
 	back := fmt.Sprintf(",'-%d days'", days-1)
 
-	// revenue + count по дням
-	revByDay := map[string][2]float64{} // date -> [revenue, count]
 	rows, err := db.Query(`
-		SELECT date(created_at, 'localtime'`+off+`) d,
-		       IFNULL(SUM(total), 0),
-		       COUNT(*)
-		FROM sales
-		WHERE account_id = ? AND date(created_at, 'localtime'`+off+`) >= date('now','localtime'`+off+back+`)
-		GROUP BY d
-	`, accID)
+		SELECT date(s.created_at,'localtime'`+off+`) d, SUM(ROUND(s.total*100))/100.0,
+		       COUNT(*), SUM(IFNULL((SELECT SUM(si.cost*si.qty) FROM sale_items si WHERE si.sale_id=s.id),0))
+		FROM sales s
+		WHERE s.account_id=? AND date(s.created_at,'localtime'`+off+`) >= date('now','localtime'`+off+back+`)
+		GROUP BY d ORDER BY d`, accID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось загрузить продажи по дням"})
 		return
 	}
-	for rows.Next() {
-		var d string
-		var rev, cnt float64
-		if rows.Scan(&d, &rev, &cnt) == nil {
-			revByDay[d] = [2]float64{rev, cnt}
-		}
-	}
-	rows.Close()
-
-	// себестоимость по дням
-	costByDay := map[string]float64{}
-	crows, cerr := db.Query(`
-		SELECT date(s.created_at, 'localtime'`+off+`) d,
-		       IFNULL(SUM(IFNULL(si.cost, IFNULL(mp.cost, 0)) * si.qty), 0)
-		FROM sale_items si
-		JOIN sales s ON s.id = si.sale_id
-		LEFT JOIN menu_products mp ON mp.id = si.product_id AND mp.account_id = s.account_id
-		WHERE s.account_id = ? AND date(s.created_at, 'localtime'`+off+`) >= date('now','localtime'`+off+back+`)
-		GROUP BY d
-	`, accID)
-	if cerr == nil {
-		for crows.Next() {
-			var d string
-			var cost float64
-			if crows.Scan(&d, &cost) == nil {
-				costByDay[d] = cost
-			}
-		}
-		crows.Close()
-	}
-
+	defer rows.Close()
 	out := []gin.H{}
-	for d, rc := range revByDay {
-		out = append(out, gin.H{
-			"date":       d,
-			"revenue":    rc[0],
-			"salesCount": rc[1],
-			"profit":     rc[0] - costByDay[d],
-		})
+	for rows.Next() {
+		var day string
+		var count int
+		var revenue, cost float64
+		if err := rows.Scan(&day, &revenue, &count, &cost); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось прочитать итоги дня"})
+			return
+		}
+		out = append(out, gin.H{"date": day, "revenue": revenue, "salesCount": count, "profit": roundMoney(revenue - roundMoney(cost))})
+	}
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось прочитать продажи по дням"})
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"days": out})
 }

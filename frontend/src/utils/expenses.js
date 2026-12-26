@@ -1,4 +1,5 @@
-import { localISO, num } from "./format.js";
+import { businessISO, localISO, num } from "./format.js";
+import { parseCash } from "./checkout.js";
 
 export const HOUSEHOLD_TYPES = ["Уборка", "Коммуналка", "Зарплата", "Аренда", "Доставка", "Прочее"];
 export const BASE_PRODUCT_TYPE = "Общий продуктовый расход";
@@ -13,18 +14,19 @@ export const OPENING_FIELDS = [
   ["owedToOwner", "Долг перед владельцем"], ["inventoryValue", "Стоимость склада"],
   ["customerDebts", "Долги клиентов"], ["supplierDebts", "Долги поставщикам"],
 ];
-export const parseExpenseAmount = (value) => Number(String(value ?? "").trim().replace(/\s/g, "").replace(",", "."));
+export const parseExpenseAmount = parseCash;
 export const expenseSource = (expense) => Object.hasOwn(SOURCE_LABELS, expense.paymentSource) ? expense.paymentSource : "cash";
 export const expenseDay = (expense) => {
   const raw = String(expense.createdAt || "");
-  // A date without a time is already a calendar day. Timestamps use local time.
+  // A bare date already identifies a business day. Never shift it twice.
   if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
   const date = new Date(raw);
-  return Number.isFinite(date.getTime()) ? localISO(date) : "";
+  return Number.isFinite(date.getTime()) ? businessISO(date) : "";
 };
 export function expensePeriod(preset, now = new Date()) {
-  const year = now.getFullYear(), month = now.getMonth();
-  if (preset === "today") return { from: localISO(now), to: localISO(now) };
+  const today = businessISO(now);
+  const year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7)) - 1;
+  if (preset === "today") return { from: today, to: today };
   if (preset === "month") return { from: localISO(new Date(year, month, 1)), to: localISO(new Date(year, month + 1, 0)) };
   if (preset === "previous") return { from: localISO(new Date(year, month - 1, 1)), to: localISO(new Date(year, month, 0)) };
   return { from: "", to: "" };

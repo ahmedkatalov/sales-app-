@@ -1,3 +1,4 @@
+import { checkoutTotals, lineTotal } from "./utils/checkout";
 import { getProfilePreviewReceiptSettings } from './profile-preview-data';
 
 // Cash-register transactions in the preview exist only in this module's memory.
@@ -75,10 +76,9 @@ export function posPreviewResponse(url, options = {}) {
       const { clientRef, items } = JSON.parse(options.body || '{}');
       const reference = `${sale.id}:${clientRef}`;
       if (pendingAdditions.has(reference)) return json(sale);
-      const allItems = [...sale.items, ...items.map(item => ({ ...item, total: item.price * item.qty }))];
-      const subtotal = allItems.reduce((sum, item) => sum + item.total, 0);
-      const discountAmount = subtotal * (Number(sale.discountPercent) || 0) / 100;
-      const updated = { ...sale, items: allItems, subtotal, discountAmount, total: subtotal - discountAmount, revision: sale.revision + 1 };
+      const allItems = [...sale.items, ...items.map(item => ({ ...item, total: lineTotal(item) }))];
+      const { subtotal, discountAmount, total } = checkoutTotals(allItems, sale.discountPercent);
+      const updated = { ...sale, items: allItems, subtotal, discountAmount, total, revision: sale.revision + 1 };
       pending[index] = updated;
       pendingAdditions.add(reference);
       return json(updated);
@@ -99,10 +99,9 @@ export function posPreviewResponse(url, options = {}) {
   if (method === 'POST' && (path === '/sales' || path === '/pending-sales')) {
     const body = JSON.parse(options.body || '{}');
     if (path === '/sales' && clientRefs.has(body.clientRef)) return json(clientRefs.get(body.clientRef));
-    const subtotal = (body.items || []).reduce((sum, item) => sum + item.price * item.qty, 0);
-    const total = subtotal * (1 - Number(body.discountPercent || 0) / 100);
-    const items = (body.items || []).map(item => ({ ...item, total: item.price * item.qty }));
-    const receipt = { ...body, items, id: ++receiptId, subtotal, discountAmount: subtotal - total, total, revision: 0, changeAmount: body.paymentType === 'cash' ? body.cashGiven - total : 0, createdAt: new Date().toISOString() };
+    const { subtotal, discountAmount, total } = checkoutTotals(body.items || [], body.discountPercent);
+    const items = (body.items || []).map(item => ({ ...item, total: lineTotal(item) }));
+    const receipt = { ...body, items, id: ++receiptId, subtotal, discountAmount, total, revision: 0, changeAmount: body.paymentType === 'cash' ? body.cashGiven - total : 0, createdAt: new Date().toISOString() };
     if (path === '/pending-sales') pending.unshift(receipt);
     else {
       receipt.receipt = purchaseReceipt(receipt, settings, settings.mode === 'webhook' ? 'sent' : 'print');

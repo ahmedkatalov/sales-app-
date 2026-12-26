@@ -34,6 +34,8 @@ let autoReconnectEnabled = false;
 let reconnectTimer = null;
 const rememberedPrinters = readRememberedPrinters();
 const knownDevices = new Map();
+const requiredPermissions = new Map();
+const restoreAttempts = new Map();
 let snapshot = {
   supported: typeof bluetooth?.requestDevice === "function",
   autoReconnectSupported: typeof bluetooth?.getDevices === "function",
@@ -49,6 +51,15 @@ function subscribe(listener) {
   return () => listeners.delete(listener);
 }
 export const getBluetoothPrinterSnapshot = () => snapshot;
+
+export function getBluetoothPrinterRestoreState(model = selectedBluetoothModel()) {
+  const remembered = rememberedPrinters[model];
+  return {
+    remembered: Boolean(remembered),
+    paused: remembered?.autoReconnect === false,
+    needsPermission: requiredPermissions.has(model),
+  };
+}
 
 function update(changes) {
   snapshot = { ...snapshot, ...changes };
@@ -86,6 +97,7 @@ function saveRememberedPrinters() {
 function rememberPrinter(model, device) {
   if (!device.id) return;
   knownDevices.set(model, device);
+  requiredPermissions.delete(model);
   rememberedPrinters[model] = { id: device.id, autoReconnect: true };
   saveRememberedPrinters();
 }
@@ -98,7 +110,17 @@ function selectedBluetoothModel() {
 
 function canRestoreBluetoothPrinter(model) {
   return autoReconnectEnabled && snapshot.supported && model && model === selectedBluetoothModel() &&
-    rememberedPrinters[model]?.autoReconnect && !globalThis.document?.hidden;
+    rememberedPrinters[model]?.autoReconnect && requiredPermissions.get(model) !== "denied" &&
+    !globalThis.document?.hidden;
+}
+
+const isPermissionError = error => error?.name === "NotAllowedError" || error?.name === "SecurityError";
+
+function requireBluetoothPermission(model, reason) {
+  knownDevices.delete(model);
+  if (requiredPermissions.get(model) === reason) return;
+  requiredPermissions.set(model, reason);
+  update({});
 }
 
 function clearReconnectTimer() {
@@ -177,7 +199,7 @@ function onPrinterDisconnect(active) {
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       // One attempt after a dropped link. A second drop waits for a new foreground visit or a manual connection.
-      void restoreRememberedBluetoothPrinter(active.model, false);
+      void startBluetoothRestore(active.model, false);
     }, 750);
   }
 }
@@ -261,8 +283,9 @@ async function openPrinterConnection(model, selectDevice, retryOnDrop) {
       : "Не удалось подключиться к принтеру. Проверьте питание и повторите подключение.";
     if (!chosen && error?.name === "NotFoundError") {
       message = "";
-    } else if (error?.name === "NotAllowedError" || error?.name === "SecurityError") {
+    } else if (isPermissionError(error)) {
       message = "Разрешите браузеру доступ к Bluetooth.";
+      if (chosen && connection === active) requireBluetoothPermission(model, "denied");
     } else if (chosen && error?.name === "NotFoundError") {
       message = "Принтер не предоставил совместимый канал печати.";
     }
@@ -272,7 +295,19 @@ async function openPrinterConnection(model, selectDevice, retryOnDrop) {
 
 export function restoreBluetoothPrinter() {
   clearReconnectTimer();
-  return restoreRememberedBluetoothPrinter(selectedBluetoothModel(), true);
+  return startBluetoothRestore(selectedBluetoothModel(), true);
+}
+
+async function startBluetoothRestore(model, retryOnDrop) {
+  if (!canRestoreBluetoothPrinter(model)) return false;
+  if (restoreAttempts.has(model)) return restoreAttempts.get(model);
+  const promise = restoreRememberedBluetoothPrinter(model, retryOnDrop);
+  restoreAttempts.set(model, promise);
+  try {
+    return await promise;
+  } finally {
+    restoreAttempts.delete(model);
+  }
 }
 
 async function restoreRememberedBluetoothPrinter(model, retryOnDrop) {
@@ -283,12 +318,30 @@ async function restoreRememberedBluetoothPrinter(model, retryOnDrop) {
   if (snapshot.status === "connected" && connection?.model === model && connection.device.gatt.connected) return true;
 
   const id = rememberedPrinters[model].id;
-  const devices = typeof bluetooth.getDevices === "function"
-    ? await bluetooth.getDevices().catch(() => [])
-    : [knownDevices.get(model)];
+  const { device, reason } = await findRememberedBluetoothDevice(model, id);
   if (!canRestoreBluetoothPrinter(model) || rememberedPrinters[model].id !== id) return false;
-  const device = devices.find(item => item?.id === id);
-  return device ? connectToPrinter(model, () => device, retryOnDrop) : false;
+  if (!device) {
+    if (reason) requireBluetoothPermission(model, reason);
+    return false;
+  }
+  knownDevices.set(model, device);
+  if (requiredPermissions.delete(model)) update({});
+  return connectToPrinter(model, () => device, retryOnDrop);
+}
+
+async function findRememberedBluetoothDevice(model, id) {
+  const known = knownDevices.get(model);
+  if (typeof bluetooth.getDevices !== "function") return known?.id === id ? { device: known } : { reason: "missing" };
+  try {
+    const devices = await bluetooth.getDevices();
+    const device = devices.find(item => item.id === id);
+    // An empty match means the browser no longer grants access to the saved device.
+    return device ? { device } : { reason: "missing" };
+  } catch (error) {
+    if (isPermissionError(error)) return { reason: "denied" };
+    // A temporary enumeration failure can reuse a device already seen in this tab.
+    return { device: known?.id === id ? known : null };
+  }
 }
 
 export function setBluetoothPrinterAutoReconnect(enabled) {

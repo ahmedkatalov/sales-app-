@@ -1,5 +1,6 @@
 import {
-  connectBluetoothPrinter, disconnectBluetoothPrinter, getBluetoothPrinterSnapshot, sendBluetoothPrinterData, useBluetoothPrinter,
+  connectBluetoothPrinter, disconnectBluetoothPrinter, getBluetoothPrinterRestoreState, getBluetoothPrinterSnapshot,
+  sendBluetoothPrinterData, useBluetoothPrinter,
 } from "./bluetoothPrinter";
 import {
   connectP83UsbPrinter, disconnectP83UsbPrinter, getP83UsbPrinterSnapshot, sendP83UsbPrinterData, useP83UsbPrinter,
@@ -28,6 +29,9 @@ export function useReceiptPrinter() {
   const method = isUsb ? "USB" : "Bluetooth";
   const connected = !systemPrint && active.status === "connected" && active.model === mode.printer;
   const connecting = !systemPrint && active.status === "connecting";
+  const needsPermission = !systemPrint && (isUsb
+    ? active.reconnect?.model === mode.printer && active.reconnect.status === "permission-denied"
+    : getBluetoothPrinterRestoreState(mode.printer).needsPermission);
 
   let state = "disconnected";
   let stateLabel = "Не подключён";
@@ -46,7 +50,7 @@ export function useReceiptPrinter() {
   }
 
   return {
-    settings, mode, systemPrint, isP83, isUsb, method, active, connected, connecting, state, stateLabel,
+    settings, mode, systemPrint, isP83, isUsb, method, active, connected, connecting, needsPermission, state, stateLabel,
     busy: bluetooth.printing || usb.printing || bluetooth.status === "connecting" || usb.status === "connecting",
     getSnapshot: isUsb ? getP83UsbPrinterSnapshot : getBluetoothPrinterSnapshot,
     connect: (options) => isUsb ? connectP83UsbPrinter(mode.printer, options) : connectBluetoothPrinter(mode.printer, options),

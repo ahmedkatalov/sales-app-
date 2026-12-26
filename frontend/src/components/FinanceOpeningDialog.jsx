@@ -56,7 +56,7 @@ export default function FinanceOpeningDialog({ workspace, onClose, onSaved }) {
       {state.loading ? <div className="fin-modal-loading" role="status"><Loader2 size={27} className="animate-spin" />Загружаем сохранённые балансы…</div> : !form ? <div className="fin-modal-loading"><p>Балансы не загружены. Форма станет доступна после успешного обновления.</p><button type="button" className="fin-button" onClick={() => setAttempt((old) => old + 1)}><RefreshCw size={15} />Попробовать снова</button></div> : (
         <form onSubmit={submit}>
           <fieldset className="fin-form-fields" disabled={saving}>
-            <p className="fin-note">Укажите остатки на начало выбранного дня. Сохранение заменит стартовые балансы точки.</p>
+            <p className="fin-note">Укажите остатки на начало выбранного дня. Сохранение заменит стартовые балансы точки. Долги клиентов и стоимость склада используются только до появления первой карточки должника и первой складской позиции соответственно.</p>
             <label className="fin-field">Дата старта учёта<input type="date" value={form.asOfDate} onInput={(event) => change("asOfDate", event.currentTarget.value)} onChange={(event) => change("asOfDate", event.target.value)} required /></label>
             <div className="fin-opening-fields">
               {FINANCE_OPENING_FIELDS.map(([key, label]) => <label className="fin-field" key={key}>{label}, ₽<input inputMode="decimal" value={form[key]} onChange={(event) => change(key, event.target.value)} placeholder="0" /></label>)}

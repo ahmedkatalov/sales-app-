@@ -2,10 +2,12 @@ package main
 
 import (
 	"database/sql"
-	"github.com/gin-gonic/gin"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 func getSaleItems(saleID int) []SaleItem {
@@ -71,11 +73,26 @@ func increaseMonthItem(accountID int, item SaleItem) {
 	}
 }
 
-// increaseMonthItemTx копит продажи в помесячный леджер items, который читает «Аналитика».
-// Копим ДЕНЬГИ, а не «последнюю цену»: храним средневзвешенную ЧИСТУЮ цену и себестоимость,
-// поэтому price*qty = точная суммарная чистая выручка — учитывает и смену цены в течение
-// месяца, и скидку чека. discountFactor = 1 - скидка%/100 (0..1).
-func increaseMonthItemTx(tx *sql.Tx, accountID int, item SaleItem, discountFactor float64, now string) error {
+// Для всех строк одной продажи используем время чека и начало рабочего дня
+// точки. Настройки читаем через ту же транзакцию (у SQLite одно соединение).
+func saleLedgerMonth(tx *sql.Tx, accountID int, now string) (string, error) {
+	at, err := time.Parse(time.RFC3339, now)
+	if err != nil {
+		return "", err
+	}
+	var hour int
+	err = tx.QueryRow("SELECT IFNULL(day_start_hour,0) FROM account_settings WHERE account_id=?", accountID).Scan(&hour)
+	if err != nil && err != sql.ErrNoRows {
+		return "", err
+	}
+	if hour < 0 || hour > 23 {
+		hour = 0
+	}
+	return at.Local().Add(-time.Duration(hour) * time.Hour).Format("2006-01"), nil
+}
+
+// Средневзвешенная цена учитывает фактическую выручку строки после скидки.
+func increaseMonthItemTx(tx *sql.Tx, accountID int, item SaleItem, month, now string) error {
 	folderName := "Еда"
 	if normalizeType(item.Type) == "drink" {
 		folderName = "Напитки"
@@ -85,18 +102,12 @@ func increaseMonthItemTx(tx *sql.Tx, accountID int, item SaleItem, discountFacto
 	if err != nil {
 		return err
 	}
-	month := time.Now().Format("2006-01")
 	monthID, err := ensureMonthTx(tx, folderID, month, now)
 	if err != nil {
 		return err
 	}
 
-	if discountFactor < 0 {
-		discountFactor = 0
-	} else if discountFactor > 1 {
-		discountFactor = 1
-	}
-	netPrice := item.Price * discountFactor // чистая цена за единицу (после скидки чека)
+	netPrice := item.NetTotal / item.Qty
 
 	var itemID int
 	var oldQty, oldPrice, oldCost float64
@@ -283,12 +294,10 @@ func createGlobalExpense(c *gin.Context) {
 		return
 	}
 
-	if e.AccountID == 0 {
-		e.AccountID = accountID(c)
-	}
-
-	if e.Amount <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "amount required"})
+	e.AccountID = accountID(c)
+	e.Amount = roundMoney(e.Amount)
+	if e.Amount <= 0 || !validCashAmount(e.Amount) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Сумма расхода должна быть не меньше копейки"})
 		return
 	}
 
@@ -297,10 +306,11 @@ func createGlobalExpense(c *gin.Context) {
 		e.PaymentSource = "cash"
 	}
 
+	e.CreatedAt = time.Now().Format(time.RFC3339)
 	res, err := db.Exec(`
 		INSERT INTO global_expenses(account_id, employee_id, category, type, name, amount, comment, payment_source, purchase_ref, created_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, e.AccountID, e.EmployeeID, e.Category, e.Type, e.Name, e.Amount, e.Comment, e.PaymentSource, strings.TrimSpace(e.PurchaseRef), time.Now().Format(time.RFC3339))
+	`, e.AccountID, e.EmployeeID, e.Category, e.Type, e.Name, e.Amount, e.Comment, e.PaymentSource, strings.TrimSpace(e.PurchaseRef), e.CreatedAt)
 
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -383,6 +393,11 @@ func addExpense(c *gin.Context) {
 	if e.Amount == 0 {
 		e.Amount = e.Qty * e.Price
 	}
+	e.Amount = roundMoney(e.Amount)
+	if e.Amount <= 0 || !validCashAmount(e.Amount) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Сумма расхода должна быть не меньше копейки"})
+		return
+	}
 
 	res, err := db.Exec(`
 		INSERT INTO expenses(account_id, folder_id, month_id, category, type, sub_type, name, qty, price, amount, comment)
@@ -449,9 +464,7 @@ func createFolder(c *gin.Context) {
 		return
 	}
 
-	if f.AccountID == 0 {
-		f.AccountID = accountID(c)
-	}
+	f.AccountID = accountID(c)
 
 	f.Name = strings.TrimSpace(f.Name)
 	if f.Name == "" {
@@ -526,20 +539,38 @@ func createMonth(c *gin.Context) {
 		return
 	}
 
-	res, err := db.Exec(`
-		INSERT INTO months(folder_id, month, created_at)
-		VALUES(?, ?, ?)
-	`, req.FolderID, req.Month, time.Now().Format(time.RFC3339))
-
+	tx, err := db.Begin()
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "month already exists"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось создать месяц"})
 		return
 	}
-
-	newMonthID, _ := res.LastInsertId()
-
+	defer tx.Rollback()
+	res, err := tx.Exec(`
+		INSERT INTO months(folder_id, month, created_at)
+		VALUES(?, ?, ?) ON CONFLICT(folder_id,month) DO NOTHING
+	`, req.FolderID, req.Month, time.Now().Format(time.RFC3339))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось создать месяц"})
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Этот месяц уже существует"})
+		return
+	}
+	newMonthID, err := res.LastInsertId()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось создать месяц"})
+		return
+	}
 	if req.FromMonthID != 0 {
-		copyItems(req.FolderID, req.FromMonthID, int(newMonthID))
+		if err := copyItemsTx(tx, req.FolderID, req.FromMonthID, int(newMonthID), false); err != nil {
+			monthCopyError(c, err)
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось сохранить месяц"})
+		return
 	}
 
 	c.JSON(http.StatusOK, Month{
@@ -567,68 +598,67 @@ func copyItemsToMonth(c *gin.Context) {
 		return
 	}
 
-	// Скоуп: папка должна принадлежать аккаунту. DELETE и copyItems ниже фильтруются по
-	// folder_id = req.FolderID, поэтому проверки владения папкой достаточно.
 	if !folderOwnedBy(req.FolderID, accountID(c)) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Папка не найдена для этого аккаунта"})
 		return
 	}
-
-	if req.DeleteBefore {
-		_, err := db.Exec(`DELETE FROM items WHERE folder_id = ? AND month_id = ?`, req.FolderID, req.ToMonthID)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-	}
-
-	if err := copyItems(req.FolderID, req.FromMonthID, req.ToMonthID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	tx, err := db.Begin()
+	if err != nil {
+		monthCopyError(c, err)
 		return
 	}
-
+	defer tx.Rollback()
+	if err := copyItemsTx(tx, req.FolderID, req.FromMonthID, req.ToMonthID, req.DeleteBefore); err != nil {
+		monthCopyError(c, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		monthCopyError(c, err)
+		return
+	}
 	c.Status(http.StatusOK)
 }
 
-func copyItems(folderID int, fromMonthID int, toMonthID int) error {
-	rows, err := db.Query(`
-		SELECT name, cost, price
-		FROM items
-		WHERE folder_id = ? AND month_id = ?
-		ORDER BY id
-	`, folderID, fromMonthID)
+var errMonthSource = errors.New("Выберите два разных месяца из одной папки")
+var errEmptyMonth = errors.New("Нельзя заменить позиции данными из пустого месяца")
 
+func monthCopyError(c *gin.Context, err error) {
+	if errors.Is(err, errMonthSource) || errors.Is(err, errEmptyMonth) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось скопировать позиции месяца"})
+}
+
+// Проверка обоих месяцев, очистка и перенос должны завершиться вместе.
+// Переносим только справочник, количество продаж остаётся в исходном месяце.
+func copyItemsTx(tx *sql.Tx, folderID, fromMonthID, toMonthID int, replace bool) error {
+	var months int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM months WHERE folder_id=? AND id IN (?,?)`,
+		folderID, fromMonthID, toMonthID).Scan(&months); err != nil {
+		return err
+	}
+	if months != 2 {
+		return errMonthSource
+	}
+	if replace {
+		if _, err := tx.Exec(`DELETE FROM items WHERE folder_id=? AND month_id=?`, folderID, toMonthID); err != nil {
+			return err
+		}
+	}
+	res, err := tx.Exec(`
+		INSERT INTO items(folder_id, month_id, name, cost, price, qty)
+		SELECT folder_id, ?, name, cost, price, 0
+		FROM items WHERE folder_id=? AND month_id=? ORDER BY id
+	`, toMonthID, folderID, fromMonthID)
 	if err != nil {
 		return err
 	}
-
-	type itemRow struct {
-		name        string
-		cost, price float64
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if replace && n == 0 {
+		return errEmptyMonth
 	}
-	src := []itemRow{}
-	for rows.Next() {
-		var r itemRow
-		if err := rows.Scan(&r.name, &r.cost, &r.price); err != nil {
-			rows.Close()
-			return err
-		}
-		src = append(src, r)
-	}
-	// Закрываем rows до INSERT — иначе db.Exec внутри открытого rows
-	// заблокировал бы единственное соединение (SetMaxOpenConns(1)).
-	rows.Close()
-
-	for _, r := range src {
-		_, err = db.Exec(`
-			INSERT INTO items(folder_id, month_id, name, cost, price, qty)
-			VALUES(?, ?, ?, ?, ?, 0)
-		`, folderID, toMonthID, r.name, r.cost, r.price)
-		if err != nil {
-			return err
-		}
-	}
-
 	return nil
 }
 

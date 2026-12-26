@@ -1,0 +1,9 @@
+data/
+sales-app
+server
+.env*
+*.db
+*.db-shm
+*.db-wal
+*.log
+.DS_Store

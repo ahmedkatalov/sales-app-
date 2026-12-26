@@ -310,15 +310,24 @@ func createMenuProduct(c *gin.Context) {
 		return
 	}
 
+	if p.Price < 0 || p.Cost < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Цена и себестоимость не могут быть отрицательными"})
+		return
+	}
 	p.AccountID = accountID(c)
-
+	if p.CategoryID == 0 {
+		p.CategoryID = p.CategoryIDSnake
+	}
 	if p.CategoryID != 0 {
-		_ = db.QueryRow(`
+		if err := db.QueryRow(`
 			SELECT c.name, IFNULL(c.type_id, 0), IFNULL(t.name, c.type)
 			FROM product_categories c
 			LEFT JOIN product_types t ON t.id = c.type_id AND t.account_id = c.account_id
 			WHERE c.id = ? AND c.account_id = ?
-		`, p.CategoryID, p.AccountID).Scan(&p.Category, &p.TypeID, &p.TypeName)
+		`, p.CategoryID, p.AccountID).Scan(&p.Category, &p.TypeID, &p.TypeName); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Выберите категорию этой точки"})
+			return
+		}
 		p.Type = p.TypeName
 	}
 
@@ -470,7 +479,7 @@ func updateMenuProduct(c *gin.Context) {
 	// Скаляры защищаем так же, как recipe: частичный PUT без ключа НЕ должен
 	// обнулять name/price/cost/category/is_extra. Иначе быстрая правка (или
 	// старый фронт), приславшая только часть полей, запишет Go-нули: пустое имя
-	// ломает витрину кассы и resolveSaleItemProduct по имени, price=0 — товар
+	// ломает витрину кассы и поиск по имени, price=0 — товар
 	// продаётся бесплатно, cost=0 — заниженная себестоимость → завышенная прибыль.
 	_, nameProvided := rawFields["name"]
 	_, priceProvided := rawFields["price"]
@@ -507,15 +516,18 @@ func updateMenuProduct(c *gin.Context) {
 	var curName, curCategory, curType string
 	var curPrice, curCost float64
 	var curCategoryID, curIsExtra, curHidden int
-	_ = tx.QueryRow(`
+	if err := tx.QueryRow(`
 		SELECT name, price, IFNULL(cost, 0), IFNULL(category_id, 0),
 		       IFNULL(is_extra, 0), IFNULL(category, ''), IFNULL(type, ''), IFNULL(hidden, 0)
 		FROM menu_products WHERE id = ? AND account_id = ?
-	`, productID, accID).Scan(&curName, &curPrice, &curCost, &curCategoryID, &curIsExtra, &curCategory, &curType, &curHidden)
+	`, productID, accID).Scan(&curName, &curPrice, &curCost, &curCategoryID, &curIsExtra, &curCategory, &curType, &curHidden); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Товар не найден в этой точке"})
+		return
+	}
 
 	newName := curName
 	if nameProvided {
-		newName = p.Name
+		newName = strings.TrimSpace(p.Name)
 	}
 	newPrice := curPrice
 	if priceProvided {
@@ -525,6 +537,10 @@ func updateMenuProduct(c *gin.Context) {
 	if costProvided {
 		newCost = p.Cost
 	}
+	if newName == "" || newPrice < 0 || newCost < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Проверьте название, цену и себестоимость товара"})
+		return
+	}
 	newIsExtra := curIsExtra
 	if extraProvided {
 		newIsExtra = boolToInt(p.IsExtra)
@@ -532,6 +548,13 @@ func updateMenuProduct(c *gin.Context) {
 	newCategoryID := curCategoryID
 	if catProvided {
 		newCategoryID = catID
+		if catID != 0 {
+			var exists bool
+			if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM product_categories WHERE id=? AND account_id=?)", catID, accID).Scan(&exists); err != nil || !exists {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Выберите категорию этой точки"})
+				return
+			}
+		}
 	}
 	newHidden := curHidden
 	if hiddenProvided {

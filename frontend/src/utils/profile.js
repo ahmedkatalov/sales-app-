@@ -18,5 +18,9 @@ export function validateProfileSetting(path, value) {
   if (path === '/settings/business-day' && (!Number.isInteger(value.dayStartHour) || value.dayStartHour < 0 || value.dayStartHour > 23)) throw new Error('Не удалось прочитать начало рабочего дня.');
   if (path === '/online-orders/key' && (typeof value.key !== 'string' || !value.key)) throw new Error('Ключ не получен. Повторите загрузку.');
   if (path === '/settings/ai' && (typeof value.model !== 'string' || typeof value.baseUrl !== 'string' || typeof value.hasKey !== 'boolean')) throw new Error('Получены неполные настройки ИИ.');
+  if (path === '/settings/ai/limits' && ![value.dailyRub, value.monthlyRub].every(n => Number.isSafeInteger(n) && n >= 0)) throw new Error('Не удалось прочитать лимиты ИИ.');
+  if (path === '/settings/ai/usage' && (!Array.isArray(value.days) || !Array.isArray(value.models) ||
+    !Number.isFinite(Date.parse(value.date)) || [value.today, value.total, ...value.days, ...value.models].some(row =>
+      ![row?.calls, row?.totalTokens, row?.pricedCalls].every(n => Number.isSafeInteger(n) && n >= 0)))) throw new Error('Не удалось прочитать расходы на ИИ.');
   return value;
 }

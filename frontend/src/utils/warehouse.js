@@ -57,7 +57,7 @@ export function warehouseMovement(movement) {
   const reason = String(movement.reason || "");
   const quantity = Math.abs(num(movement.quantity));
   // Inventory gains and shortages are both stored as positive quantities.
-  const direction = !quantity ? 0 : type === "in" || type === "inventory" && /излиш/i.test(reason) ? 1 : ["out", "writeoff", "sale"].includes(type) || type === "inventory" && /недост/i.test(reason) ? -1 : 0;
-  const label = { in: "Приход", out: "Расход", writeoff: "Списание", sale: "Продажа", inventory: "Пересчёт", delete: "Удаление" }[type] || type || "Движение";
+  const direction = !quantity ? 0 : ["in", "release"].includes(type) || type === "inventory" && /излиш/i.test(reason) ? 1 : ["out", "writeoff", "sale", "reserve"].includes(type) || type === "inventory" && /недост/i.test(reason) ? -1 : 0;
+  const label = { in: "Приход", out: "Расход", writeoff: "Списание", sale: "Продажа", reserve: "Резерв", release: "Возврат из резерва", inventory: "Пересчёт", delete: "Удаление" }[type] || type || "Движение";
   return { type, direction, quantity, label };
 }

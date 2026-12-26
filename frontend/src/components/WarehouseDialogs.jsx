@@ -143,7 +143,7 @@ export function WarehouseDeleteDialog({ item, busy, error, onSave, onClose }) {
   return (
     <WarehouseDialog title="Удалить сырьё со склада?" section={item.name} busy={busy} error={error} onClose={onClose}>
       <form onSubmit={(event) => { event.preventDefault(); if (!busy) onSave(item.id, { reason, note: note.trim() }); }}>
-        <p className="wh-help">Позиция уйдёт из активного учёта. Название, остаток и причина сохранятся в истории удалений.</p>
+        <p className="wh-help">Позиция уйдёт из активного учёта. Название, остаток и причина сохранятся в истории удалений. В рецептах ингредиент останется без привязки. Если он в резерве, сначала закройте заказ.</p>
         <div className="wh-form-summary"><span>Остаток на момент удаления</span><strong>{qty(item.quantity)} {unitLabel(item.unit)}</strong></div>
         <label className="wh-field">Причина удаления<select value={reason} onChange={(event) => setReason(event.target.value)}>{["Дубль / ошибочно добавили", "Больше не используем", "Испорчено / списано полностью", "Перенесли в другой товар", "Другая причина"].map((value) => <option key={value}>{value}</option>)}</select></label>
         <label className="wh-field">Объяснение для истории <small>Необязательно</small><textarea value={note} onChange={(event) => setNote(event.target.value)} rows={2} /></label>

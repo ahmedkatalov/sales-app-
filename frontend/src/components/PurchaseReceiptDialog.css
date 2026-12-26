@@ -28,6 +28,13 @@
 .purchase-receipt-send:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 3px; }
 .purchase-receipt-print { display: none; }
 
+@media screen {
+  .purchase-receipt { background: var(--surface-2); }
+  .purchase-receipt header { text-align: center; overflow-wrap: anywhere; }
+  .purchase-receipt-items, .purchase-receipt-totals { border-block-start: 1px dashed var(--border); }
+  .purchase-receipt-items li { overflow-wrap: anywhere; }
+  .purchase-receipt-paid { font-size: 1.15rem; }
+}
 @media (max-width: 500px) {
   .purchase-receipt-actions > button { flex: 1 1 auto; }
   .purchase-receipt-actions > .workspace-primary { flex-basis: 100%; }

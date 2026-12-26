@@ -1,7 +1,8 @@
+import ReportPeriod from "../components/ReportPeriod";
 import "../components/ReportUI.css";
 import WorkspaceHeading from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowDownUp, Banknote, CalendarDays, CheckCircle2, ChevronDown, Download, FileSpreadsheet, Landmark, Loader2, MapPin, Printer, RefreshCw, TrendingUp, Wallet, X } from "lucide-react";
+import { AlertTriangle, ArrowDownUp, Banknote, CheckCircle2, ChevronDown, Download, FileSpreadsheet, Landmark, Loader2, MapPin, Printer, RefreshCw, TrendingUp, Wallet, X } from "lucide-react";
 import { get, getCurrentWorkspace, getSession } from "../api";
 import FinanceOpeningDialog from "../components/FinanceOpeningDialog";
 import { FinanceCash, FinanceLedger, FinanceOpening, FinanceOwner, FinancePosition, FinanceSplit, FinanceWaterfall } from "../components/FinancePanels";
@@ -14,8 +15,6 @@ import "./FinanceReportPage.css";
 function FinanceWorkspace({ workspace }) {
   const [presets] = useState(() => financePresets());
   const [period, setPeriod] = useState(() => ({ from: presets[0].from, to: presets[0].to }));
-  const [draft, setDraft] = useState(period);
-  const [periodOpen, setPeriodOpen] = useState(false);
   const [view, setView] = useState("overview");
   const [snapshot, setSnapshot] = useState(null);
   const [failure, setFailure] = useState(null);
@@ -30,7 +29,6 @@ function FinanceWorkspace({ workspace }) {
   const report = available ? snapshot.report : null;
   const error = failure?.key === key ? failure.message : "";
   const blocked = !available || loading || !!error;
-  const draftError = financePeriodError(draft);
   useEffect(() => { openingRef.current = opening; }, [opening]);
   const load = useCallback(async () => {
     const seq = ++seqRef.current;
@@ -54,8 +52,7 @@ function FinanceWorkspace({ workspace }) {
       document.removeEventListener("visibilitychange", visible);
     };
   }, [load]);
-  const choosePeriod = (next) => { setPeriod({ from: next.from, to: next.to }); setPeriodOpen(false); setActionError(""); setMessage(""); };
-  const changeDraft = (field, value) => setDraft((old) => ({ ...old, [field]: value }));
+  const choosePeriod = (next) => { setPeriod({ from: next.from, to: next.to }); setActionError(""); setMessage(""); };
   const exportCsv = () => {
     if (blocked) return;
     setActionError("");
@@ -73,25 +70,28 @@ function FinanceWorkspace({ workspace }) {
   const p = report?.pnl, c = report?.cash, position = report?.position;
   const grossMargin = p?.revenue > 0 ? p.grossProfit / p.revenue * 100 : null;
   const netMargin = p?.revenue > 0 ? p.netProfit / p.revenue * 100 : null;
-  const revenueParts = p ? [{ key: "cash", label: "Наличные", value: p.revenueCash, color: "var(--report-main)" }, { key: "card", label: "Переводы", value: p.revenueCard, color: "var(--report-secondary)" }, { key: "debt", label: "В долг", value: p.revenueDebt, color: "var(--report-expense)", note: "Включены в выручку, деньги ещё не получены" }] : [];
+  const revenueParts = p ? [{ key: "cash", label: "Наличные", value: p.revenueCash, color: "var(--report-main)" }, { key: "card", label: "Переводы", value: p.revenueCard, color: "var(--report-secondary)" }, { key: "debt", label: "В долг", value: p.revenueDebt, color: "var(--report-expense)", note: "Включены в выручку. Погашения учитываются отдельно." }] : [];
   const expenseParts = p ? [{ key: "cash", label: "Из кассы", value: p.expenseCash, color: "var(--report-main)" }, { key: "card", label: "С карты", value: p.expenseCard, color: "var(--report-secondary)" }, { key: "owner", label: "Личные владельца", value: p.expenseOwner, color: "var(--report-expense)", note: "Уменьшают прибыль, не расходуют наличные кассы" }] : [];
-  const metrics = [{ label: "Выручка", value: p?.revenue, hint: "После скидок · включая продажи в долг", Icon: Wallet, accent: true }, { label: "Чистая прибыль", value: p?.netProfit, hint: "Выручка − себестоимость − расходы", Icon: TrendingUp, tone: p?.netProfit < 0 ? "negative" : "positive" }, { label: "Движение наличных", value: c?.net, hint: "Приходы − выплаты за период", Icon: ArrowDownUp, tone: c?.net < 0 ? "negative" : undefined }, { label: "Остаток кассы", value: position?.cashNow, hint: "Расчётный · с учётом прежних периодов", Icon: Banknote }];
+  const metrics = [{ label: "Выручка", value: p?.revenue, hint: "С учётом скидок и долгов", Icon: Wallet, accent: true }, { label: "Чистая прибыль", value: p?.netProfit, hint: "Выручка − себестоимость − расходы", Icon: TrendingUp, tone: p?.netProfit < 0 ? "negative" : "positive" }, { label: "Движение наличных", value: c?.net, hint: "Приходы − выплаты за период", Icon: ArrowDownUp, tone: c?.net < 0 ? "negative" : undefined }, { label: "Остаток кассы", value: position?.cashNow, hint: "С учётом прошлых периодов", Icon: Banknote }];
   return (
     <div className="finance-page report-ui pb-nav sm:pb-10">
       <WorkspaceHeading icon={Landmark} title="Финансовый отчёт" context={<><MapPin size={13} />{workspace.name}</>}
         actions={<>
             <button type="button" className="fin-icon-button" aria-label="Обновить финансовый отчёт" disabled={loading} onClick={load}><RefreshCw size={17} className={loading ? "animate-spin" : ""} /></button>
-            <button type="button" className="fin-button" disabled={blocked} onClick={print}><Printer size={16} />Печать / PDF</button>
+            <button type="button" className="fin-button" disabled={blocked} onClick={print} aria-label="Печать / PDF" title="Печать / PDF"><Printer size={16} /><span>Печать / PDF</span></button>
             <button type="button" className="fin-primary workspace-primary" disabled={blocked} onClick={exportCsv}><Download size={16} />Экспорт CSV</button>
         </>}
       />
-      <section className="fin-panel fin-period" aria-label="Период финансового отчёта"><div className="fin-period-toolbar workspace-period"><div role="group" aria-label="Быстрый выбор периода отчёта">{presets.map((preset) => <button type="button" key={preset.id} aria-pressed={period.from === preset.from && period.to === preset.to} onClick={() => choosePeriod(preset)}>{preset.label}</button>)}</div><button type="button" className="fin-date-button" aria-expanded={periodOpen} aria-controls="finance-period-form" onClick={() => { setDraft(period); setPeriodOpen((old) => !old); }}><CalendarDays size={15} />Свой период<ChevronDown size={14} /></button></div>{periodOpen && <form id="finance-period-form" className="fin-period-form" onSubmit={(event) => { event.preventDefault(); if (!draftError) choosePeriod(draft); }}><label>С даты<input type="date" aria-label="Начало периода отчёта" value={draft.from} onInput={(event) => changeDraft("from", event.currentTarget.value)} onChange={(event) => changeDraft("from", event.target.value)} /></label><label>По дату<input type="date" aria-label="Конец периода отчёта" value={draft.to} onInput={(event) => changeDraft("to", event.currentTarget.value)} onChange={(event) => changeDraft("to", event.target.value)} /></label><button type="submit" className="fin-primary" disabled={!!draftError}>Применить</button>{draftError && <p className="fin-invalid" role="alert">{draftError}</p>}</form>}<footer><span><CalendarDays size={12} />{financePeriodLabel(period)}</span><span>{loading ? "Обновляем отчёт…" : available ? `Обновлено ${snapshot.updatedAt}` : "Данные не загружены"}</span></footer></section>
+      <ReportPeriod subject="отчёта" presets={presets} period={period}
+        label={financePeriodLabel(period)} validate={financePeriodError} onChoose={choosePeriod}
+        caption={loading ? "Обновляем отчёт…" : available ? `Обновлено ${snapshot.updatedAt}` : "Данные не загружены"} />
       {(error || actionError) && <div className="fin-error" role="alert"><AlertTriangle size={18} /><span>{error || actionError}{error && available ? " Показан последний загруженный отчёт за этот период." : ""}</span>{error && <button type="button" onClick={load} disabled={loading}>Повторить<RefreshCw size={14} /></button>}</div>}
       {message && <div className="fin-success" role="status"><CheckCircle2 size={18} /><span>{message}</span><button type="button" aria-label="Скрыть сообщение отчёта" onClick={() => setMessage("")}><X size={15} /></button></div>}
       <section className="fin-metrics workspace-metrics" aria-label="Финансовая сводка">{metrics.map(({ label, value, hint, Icon, tone, accent }) => <div key={label} className={`fin-panel ${accent ? "is-accent" : ""}`}><span>{label}<Icon size={17} /></span><strong className={tone ? `fin-${tone}` : ""}>{available ? formatMoney(financeNumber(value)) : "—"}<small>₽</small></strong><p>{hint}</p></div>)}</section>
       <nav className="fin-view-tabs" aria-label="Разделы финансового отчёта">{[["overview", "Обзор", TrendingUp], ["cash", "Наличные", Banknote], ["position", "Позиция", Landmark], ["ledger", "Расшифровка", FileSpreadsheet]].map(([key, label, Icon]) => <button type="button" key={key} aria-pressed={view === key} onClick={() => setView(key)}><Icon size={16} />{label}</button>)}</nav>
       {!available ? <section className="fin-panel fin-empty" role={loading ? "status" : undefined}>{loading ? <Loader2 size={29} className="animate-spin" /> : <AlertTriangle size={29} />}<h2>{loading ? "Собираем финансовый отчёт" : "Отчёт пока недоступен"}</h2><p>{loading ? "Загружаем прибыль, движение денег и расчётные остатки." : "Повторите загрузку или выберите другой период."}</p></section> : <>
-        {view === "overview" && <><div className="fin-main-grid"><FinanceWaterfall pnl={p} /><FinanceSplit title="Структура выручки" rows={revenueParts} note="Доли рассчитаны по сумме продаж, а не по числу чеков." /></div><div className="fin-secondary-grid"><FinanceSplit title="Оплата расходов" rows={expenseParts} /><section className="fin-panel fin-ratios"><h2>Прибыль и расходы</h2><dl>{[["Валовая маржа", grossMargin == null ? "—" : `${financePercent(grossMargin)}%`], ["Чистая маржа", netMargin == null ? "—" : `${financePercent(netMargin)}%`], ["Себестоимость", `${formatMoney(p.cogs)} ₽`], ["Всего расходов", `${formatMoney(p.expenses)} ₽`]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl><p className="fin-note">Маржа — доля прибыли в выручке. При нулевой или отрицательной выручке процент не рассчитывается.</p>{p.cogs > p.revenue && p.cogs > 0 && <p className="fin-cost-note"><AlertTriangle size={15} />Себестоимость превышает выручку. Сверьте цены, рецепты и стоимость сырья.</p>}<button type="button" className="fin-position-link" onClick={() => setView("position")}><Landmark size={18} /><span>Расчётная чистая позиция<strong>{formatMoney(position.netPosition)} ₽</strong></span><ChevronDown size={15} /></button></section></div></>}
+        {report.opening.asOfDate && period.to && period.to < report.opening.asOfDate && <p className="fin-note">Период заканчивается раньше даты начала учёта. Остатки рассчитаны без стартовых сумм.</p>}
+        {view === "overview" && <><div className="fin-main-grid"><FinanceWaterfall pnl={p} /><FinanceSplit title="Структура выручки" rows={revenueParts} note="Доли рассчитаны по сумме продаж, а не по числу чеков." /></div><div className="fin-secondary-grid"><FinanceSplit title="Оплата расходов" rows={expenseParts} note={<>Закупки, связанные со складом, за период <strong>{formatMoney(report.purchases.total)} ₽</strong>. Их оплата учитывается в движении денег. В прибыль входит себестоимость проданных товаров.</>} /><section className="fin-panel fin-ratios"><h2>Прибыль и расходы</h2><dl>{[["Валовая маржа", grossMargin == null ? "—" : `${financePercent(grossMargin)}%`], ["Чистая маржа", netMargin == null ? "—" : `${financePercent(netMargin)}%`], ["Себестоимость", `${formatMoney(p.cogs)} ₽`], ["Расходы без закупок на склад", `${formatMoney(p.expenses)} ₽`]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl><p className="fin-note">Маржа — доля прибыли в выручке. При нулевой или отрицательной выручке процент не рассчитывается.</p>{p.cogs > p.revenue && p.cogs > 0 && <p className="fin-cost-note"><AlertTriangle size={15} />Себестоимость превышает выручку. Сверьте цены, рецепты и стоимость сырья.</p>}<button type="button" className="fin-position-link" onClick={() => setView("position")}><Landmark size={18} /><span>Расчётная чистая позиция<strong>{formatMoney(position.netPosition)} ₽</strong></span><ChevronDown size={15} /></button></section></div></>}
         {view === "cash" && <><FinanceCash report={report} /><FinanceOwner report={report} /></>}
         {view === "position" && <><FinancePosition position={position} /><FinanceOwner report={report} /></>}
         {view === "ledger" && <FinanceLedger report={report} />}

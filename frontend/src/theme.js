@@ -19,6 +19,8 @@ export function applyTheme(theme) {
   const t = THEMES.includes(theme) ? theme : "dark";
   document.documentElement.setAttribute("data-theme", t);
   document.documentElement.style.colorScheme = t;
+  const themeColor = document.querySelector('meta[name="theme-color"]');
+  if (themeColor) themeColor.content = t === "light" ? "#f3f5f8" : "#0f1216";
 }
 
 export function setTheme(theme) {

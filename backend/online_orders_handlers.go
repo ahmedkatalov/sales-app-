@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -87,25 +88,29 @@ func receiveOnlineOrder(c *gin.Context) {
 	}
 
 	items := make([]onlineOrderItemIn, 0, len(in.Items))
-	var total float64
+	var cents int64
 	for _, it := range in.Items {
 		name := strings.TrimSpace(it.Name)
-		if name == "" || it.Qty <= 0 {
-			continue
+		if name == "" || it.Qty <= 0 || it.Price < 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Проверьте название, количество и цену каждой позиции"})
+			return
 		}
-		if it.Price < 0 {
-			it.Price = 0
+		line := decimalProduct(it.Price, it.Qty, 100)
+		if line > maxSaleCents-cents {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Слишком большая сумма заказа"})
+			return
 		}
+		cents += line
 		it.Name = name
 		items = append(items, it)
-		total += it.Price * it.Qty
 	}
 	if len(items) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Пустой заказ"})
 		return
 	}
+	total := float64(cents) / 100
 	if in.Total > 0 {
-		total = in.Total // если сайт прислал итог — доверяем ему
+		total = roundMoney(in.Total) // если сайт прислал итог — доверяем ему
 	}
 
 	b, _ := json.Marshal(items)
@@ -118,9 +123,14 @@ func receiveOnlineOrder(c *gin.Context) {
 	res, err := db.Exec(`
 		INSERT INTO online_orders(account_id, status, customer_name, customer_phone, address, comment, source, total, items_json, external_id, created_at, updated_at)
 		VALUES(?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(account_id,external_id) WHERE external_id != '' DO NOTHING
 	`, accID, strings.TrimSpace(in.CustomerName), strings.TrimSpace(in.CustomerPhone), strings.TrimSpace(in.Address),
 		strings.TrimSpace(in.Comment), source, total, string(b), strings.TrimSpace(in.ExternalID), now, now)
 	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось записать заказ"})
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
 		// Повтор с тем же externalId (сайт ретраил) — не создаём дубль, отвечаем ок.
 		c.JSON(http.StatusOK, gin.H{"status": "duplicate"})
 		return
@@ -192,14 +202,14 @@ func setOnlineOrderStatus(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверный статус"})
 		return
 	}
-	res, err := db.Exec(`UPDATE online_orders SET status=?, updated_at=? WHERE id=? AND account_id=?`,
+	res, err := db.Exec(`UPDATE online_orders SET status=?, updated_at=? WHERE id=? AND account_id=? AND status IN ('new','accepted')`,
 		st, time.Now().Format(time.RFC3339), id, accID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Заказ не найден"})
+		c.JSON(http.StatusConflict, gin.H{"error": "Заказ уже обработан или недоступен. Обновите список."})
 		return
 	}
 	c.Status(http.StatusOK)
@@ -233,4 +243,34 @@ func rotateOnlineOrderKey(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"key": key})
+}
+
+// Кассы могут открыть один и тот же заказ одновременно. Изменяем его статус
+// в транзакции чека, чтобы только одна касса могла его пробить или отложить.
+func claimOnlineOrder(c *gin.Context, tx *sql.Tx, sale Sale, pendingID int64, now string) bool {
+	if sale.OnlineOrderID == 0 {
+		return true
+	}
+	status := "done"
+	if pendingID > 0 {
+		status = "pending"
+	}
+	res, err := tx.Exec(`UPDATE online_orders SET status=?, pending_sale_id=?, updated_at=?
+		WHERE id=? AND account_id=? AND status IN ('new','accepted')`, status, pendingID, now, sale.OnlineOrderID, sale.AccountID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось проверить заказ с сайта"})
+		return false
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		c.JSON(http.StatusConflict, gin.H{"error": "Заказ с сайта уже обработан или недоступен. Проверьте список заказов."})
+		return false
+	}
+	return true
+}
+
+func finishPendingOnlineOrder(tx *sql.Tx, accountID, pendingID int, status string) error {
+	_, err := tx.Exec(`UPDATE online_orders SET status=?, pending_sale_id=0, updated_at=?
+		WHERE account_id=? AND pending_sale_id=? AND status='pending'`,
+		status, time.Now().Format(time.RFC3339), accountID, pendingID)
+	return err
 }

@@ -70,7 +70,7 @@ function ExpenseOverview({ summary, available, source, busy, onSource }) {
   return (
     <section className="expense-overview workspace-metrics" aria-label="Расходы за период">
       <div className="expense-total expense-panel" data-emphasis>
-        <span className="expense-eyebrow">Потрачено за период</span>
+        <span className="expense-eyebrow">Всего расходов</span>
         <strong>{available ? formatMoney(summary.total) : "—"}<small>₽</small></strong>
         <p>{available ? `${recordCount(summary.count)} · все категории и источники` : "Данные за период недоступны"}</p>
       </div>
@@ -101,7 +101,7 @@ function ExpenseRow({ expense, workerMode, blocked, onPhoto, onDelete }) {
   return (
     <article className={`expense-row ${expanded ? "is-expanded" : ""}`}>
       <button className="expense-row-toggle" type="button" aria-label={`Подробнее: ${expense.name || "Расход"}`} aria-expanded={expanded} aria-controls={`expense-detail-${expense.id}`} onClick={() => setExpanded((old) => !old)}>
-        <span className="expense-row-icon" aria-hidden="true">{expense.category === "products" ? <ReceiptText size={19} /> : <Wallet size={19} />}</span>
+        <span className={`expense-row-icon is-${expense.category}`} aria-hidden="true">{expense.category === "products" ? <ReceiptText size={19} /> : <Wallet size={19} />}</span>
         <span className="expense-row-name"><strong>{expense.name || "Расход"}</strong><span>{categoryLabel(expense.category)}<i />{expense.type || "Без статьи"}{expense.hasPhoto && <Paperclip size={12} aria-label="Есть фото чека" />}</span></span>
         <span className={`expense-source is-${source}`}><Icon size={13} /><span>{SOURCE_LABELS[source]}</span></span>
         <strong className="expense-row-amount">{formatMoney(expense.amount)}<small>₽</small></strong>
@@ -109,7 +109,7 @@ function ExpenseRow({ expense, workerMode, blocked, onPhoto, onDelete }) {
       </button>
       {expanded && (
         <div className="expense-row-detail" id={`expense-detail-${expense.id}`}>
-          <dl><div><dt>Источник оплаты</dt><dd>{SOURCE_LABELS[source]}</dd></div><div><dt>Кто добавил</dt><dd>{expense.employeeName || "Не указан"}</dd></div><div><dt>Дата</dt><dd>{dateLabel(expenseDay(expense))}</dd></div></dl>
+          <dl><div><dt>Источник оплаты</dt><dd>{SOURCE_LABELS[source]}</dd></div><div><dt>Кто добавил</dt><dd>{expense.employeeName || "Не указан"}</dd></div><div><dt>Рабочая дата</dt><dd>{dateLabel(expenseDay(expense))}</dd></div></dl>
           {expense.comment && <p>{expense.comment}</p>}
           <div className="expense-row-actions">
             {expense.hasPhoto ? <button type="button" className="expense-button" onClick={() => onPhoto(expense)}><Paperclip size={15} />Посмотреть чек</button> : <span className="expense-help">Чек не прикреплён</span>}
@@ -169,7 +169,7 @@ function OwnerWorkspace({ owner, opening, loading, error, blocked, onEntry, onOp
   return (
     <div className="expense-owner-workspace">
       <section className="expense-panel expense-owner-balance">
-        <div><p className="expense-eyebrow">За всё время</p><h2>{owner.owed < 0 ? "Переплата владельцу" : "Бизнес должен владельцу"}</h2><strong>{formatMoney(Math.abs(num(owner.owed)))}<small>₽</small></strong><p>На старте {formatMoney(owner.openingOwed)} ₽ · расходы из личных денег + вклады − возвраты.</p></div>
+        <div><p className="expense-eyebrow">{opening?.asOfDate ? `С начала учёта · ${dateLabel(opening.asOfDate)}` : "За всё время"}</p><h2>{owner.owed < 0 ? "Переплата владельцу" : "Бизнес должен владельцу"}</h2><strong>{formatMoney(Math.abs(num(owner.owed)))}<small>₽</small></strong><p>На старте {formatMoney(owner.openingOwed)} ₽ · расходы из личных денег + вклады − возвраты.</p></div>
         <div className="expense-owner-controls">
           {Object.entries(OWNER_KINDS).map(([kind, meta]) => <button type="button" className="expense-button" key={kind} disabled={blocked || kind === "reimbursement" && owner.owed <= 0} onClick={() => onEntry(kind)}>{kind === "contribution" ? <Plus size={16} /> : <ArrowDownLeft size={16} />}{meta.action}</button>)}
           <button type="button" className="expense-text-button" disabled={blocked} onClick={onOpening}><Settings2 size={15} />Остатки на начало учёта</button>
@@ -182,7 +182,7 @@ function OwnerWorkspace({ owner, opening, loading, error, blocked, onEntry, onOp
         <div className="expense-section-heading"><div><h2>История расчётов</h2><p>Последние 100 операций. Личные расходы учитываются в журнале расходов.</p></div><span>{entries.length}</span></div>
         {entries.length ? (showAll ? entries : entries.slice(0, 6)).map((entry) => {
           const meta = OWNER_KINDS[entry.kind] || { label: entry.kind, sign: "" };
-          return <article key={entry.id} className="expense-owner-entry"><span className="expense-row-icon"><User size={17} /></span><div><h3>{meta.label}</h3><p>{dateLabel(entry.createdAt, true)}{entry.employeeName ? ` · ${entry.employeeName}` : ""}</p>{entry.note && <p>{entry.note}</p>}</div><strong>{meta.sign}{formatMoney(entry.amount)} ₽</strong><button type="button" className="expense-icon-button expense-danger" disabled={blocked} aria-label={`Удалить операцию владельца №${entry.id}`} onClick={() => onDelete(entry)}><Trash2 size={16} /></button></article>;
+          return <article key={entry.id} className="expense-owner-entry"><span className="expense-row-icon"><User size={17} /></span><div><h3>{meta.label}</h3><p>{dateLabel(expenseDay(entry), true)}{entry.employeeName ? ` · ${entry.employeeName}` : ""}</p>{entry.note && <p>{entry.note}</p>}</div><strong>{meta.sign}{formatMoney(entry.amount)} ₽</strong><button type="button" className="expense-icon-button expense-danger" disabled={blocked} aria-label={`Удалить операцию владельца №${entry.id}`} onClick={() => onDelete(entry)}><Trash2 size={16} /></button></article>;
         }) : <p className="expense-help">Вкладов, возвратов и изъятий пока нет.</p>}
         {entries.length > 6 && <button type="button" className="expense-button expense-full" onClick={() => setShowAll((old) => !old)}>{showAll ? "Свернуть историю" : `Показать все · ${entries.length}`}</button>}
       </section>
@@ -205,6 +205,7 @@ export default function ExpensesPage({ currentProfile, workerMode = false }) {
   const [type, setType] = useState("all");
   const [source, setSource] = useState("all");
   const [withPhoto, setWithPhoto] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [sort, setSort] = useState("date");
   const [limit, setLimit] = useState(25);
   const [dialog, setDialog] = useState(null);
@@ -327,7 +328,7 @@ export default function ExpensesPage({ currentProfile, workerMode = false }) {
 
   return (
     <div className="expenses-page pb-nav sm:pb-10">
-      <WorkspaceHeading icon={Wallet} title="Расходы точки" description="Журнал расходов и расчёты с владельцем"
+      <WorkspaceHeading icon={Wallet} title="Расходы точки"
         actions={<>
             <button type="button" className="expense-button" onClick={() => load()} disabled={busy || loading} aria-label="Обновить расходы"><RefreshCw size={17} className={loading ? "animate-spin" : ""} /><span>Обновить</span></button>
             <button type="button" className="expense-primary workspace-primary" disabled={blocked} onClick={() => open({ kind: "create" })}><Plus size={18} />Новый расход</button>
@@ -337,10 +338,10 @@ export default function ExpensesPage({ currentProfile, workerMode = false }) {
       {success && <div className="expense-success" role="status"><CheckCircle2 size={18} /><span>{success}</span><button type="button" aria-label="Скрыть сообщение" onClick={() => setSuccess("")}><X size={16} /></button></div>}
       {photoWarning && <div className="expense-warning" role="alert"><Paperclip size={18} /><span>{photoWarning}</span><button type="button" className="expense-button" disabled={busy} onClick={retryPhoto}>Повторить загрузку фото</button></div>}
       {!dialog && <ExpenseError>{operationError}</ExpenseError>}
-      <nav className="expense-view-tabs" aria-label="Раздел расходов">
-        <button type="button" aria-pressed={tab === "journal" || workerMode} onClick={() => setTab("journal")}><ReceiptText size={17} />Журнал расходов</button>
-        {!workerMode && <button type="button" aria-pressed={tab === "owner"} onClick={() => setTab("owner")}><User size={17} />Расчёты с владельцем</button>}
-      </nav>
+      {!workerMode && <nav className="expense-view-tabs" aria-label="Раздел расходов">
+        <button type="button" aria-pressed={tab === "journal"} onClick={() => setTab("journal")}><ReceiptText size={17} />Журнал расходов</button>
+        <button type="button" aria-pressed={tab === "owner"} onClick={() => setTab("owner")}><User size={17} />Расчёты с владельцем</button>
+      </nav>}
       {tab === "owner" && !workerMode ? (
         <OwnerWorkspace owner={data.owner} opening={data.opening} loading={loading} error={financeError || loadError} blocked={financeBlocked} onEntry={(kind) => open({ kind: "owner", entryKind: kind })} onOpening={() => open({ kind: "opening" })} onDelete={(entry) => open({ kind: "delete-owner", entry })} onRefresh={() => load()} />
       ) : (
@@ -352,16 +353,19 @@ export default function ExpensesPage({ currentProfile, workerMode = false }) {
             <section className="expense-journal expense-panel" ref={journalRef} aria-label="Журнал расходов">
               <div className="expense-section-heading">
                 <div>
-                  <h2>Все записи {loaded && !rangeInvalid && <span>{visible.length}</span>}</h2>
-                  <p>{hasFilters ? "Результаты поиска и выбранных фильтров" : "Расходы за выбранный период"}</p>
+                  <h2>{hasFilters ? "По фильтрам" : "Все записи"} {loaded && !rangeInvalid && <span>{visible.length}</span>}</h2>
                 </div>
                 <strong>{loaded && !rangeInvalid ? formatMoney(shownTotal) : "—"} ₽</strong>
               </div>
               <div className="expense-search-toolbar">
-                <label className="expense-search"><Search size={17} /><input aria-label="Найти расход" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Название, статья, комментарий…" disabled={busy} />{query && <button type="button" aria-label="Очистить поиск расходов" onClick={() => setQuery("")}><X size={15} /></button>}</label>
-                <select aria-label="Сортировка расходов" value={sort} disabled={busy} onChange={(event) => setSort(event.target.value)}><option value="date">Сначала новые</option><option value="amount">По сумме</option></select>
+                <label className="expense-search"><Search size={17} /><input aria-label="Найти расход" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Поиск" disabled={busy} />{query && <button type="button" aria-label="Очистить поиск расходов" onClick={() => setQuery("")}><X size={15} /></button>}</label>
+                <select aria-label="Сортировка расходов" value={sort} disabled={busy} onChange={(event) => setSort(event.target.value)}><option value="date">По дате</option><option value="amount">По сумме</option></select>
+                <button type="button" className="expense-icon-button expense-more-filters" aria-controls="expense-filters" aria-expanded={filtersOpen}
+                  aria-label="Фильтры расходов" onClick={() => setFiltersOpen(open => !open)}>
+                  <SlidersHorizontal size={17} />
+                </button>
               </div>
-              <div className="expense-journal-filters">
+              <div id="expense-filters" className={`expense-journal-filters${filtersOpen ? " is-open" : ""}`}>
                 <div className="expense-segments" role="group" aria-label="Категории расходов">{[["all", "Все"], ["household", "Бытовые"], ["products", "Продукты"]].map(([key, label]) => <button type="button" key={key} aria-pressed={category === key} disabled={busy} onClick={() => { setCategory(key); setType("all"); }}>{label}</button>)}</div>
                 <select aria-label="Статья расхода в журнале" value={type} disabled={busy} onChange={(event) => setType(event.target.value)}><option value="all">Все статьи</option>{filterTypes.map((value) => <option key={value}>{value}</option>)}</select>
                 <button type="button" className="expense-photo-filter" aria-pressed={withPhoto} disabled={busy} onClick={() => setWithPhoto((old) => !old)}><Paperclip size={14} />С фото</button>

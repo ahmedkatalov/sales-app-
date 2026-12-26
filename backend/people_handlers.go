@@ -51,9 +51,7 @@ func createEmployee(c *gin.Context) {
 		return
 	}
 
-	if e.AccountID == 0 {
-		e.AccountID = accountID(c)
-	}
+	e.AccountID = accountID(c)
 
 	// Пароль продавца опционален. Если задан — храним хэш.
 	hashed := ""

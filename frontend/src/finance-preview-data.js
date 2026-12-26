@@ -51,10 +51,11 @@ export function financePreviewResponse(url, options = {}) {
   pnl.revenue = pnl.revenueCash + pnl.revenueCard + pnl.revenueDebt;
   pnl.cogs = selected.filter((row) => row.type === "sale").reduce((total, row) => total + (scenario === "loss" ? row.amount * 1.8 : row.cost), 0);
   pnl.grossProfit = pnl.revenue - pnl.cogs; pnl.expenses = pnl.expenseCash + pnl.expenseCard + pnl.expenseOwner; pnl.netProfit = pnl.grossProfit - pnl.expenses;
-  const cash = { inSales: pnl.revenueCash, inDebt: sum(selected, "debt-payment", "cash"), inOwner: sum(selected, "contribution"), outExpenses: pnl.expenseCash, outReimburse: sum(selected, "reimbursement"), outWithdraw: sum(selected, "withdrawal") };
+  const purchases = { cash: 0, card: 0, owner: 0, total: 0 };
+  const cash = { inManual: 0, outManual: 0, outPurchases: 0, inSales: pnl.revenueCash, inDebt: sum(selected, "debt-payment", "cash"), inOwner: sum(selected, "contribution"), outExpenses: pnl.expenseCash, outReimburse: sum(selected, "reimbursement"), outWithdraw: sum(selected, "withdrawal") };
   cash.net = cash.inSales + cash.inDebt + cash.inOwner - cash.outExpenses - cash.outReimburse - cash.outWithdraw;
-  const position = { cashNow: opening.cash + sum(cumulative, "sale", "cash") + sum(cumulative, "debt-payment", "cash") + sum(cumulative, "contribution") - sum(cumulative, "expense", "cash") - sum(cumulative, "reimbursement") - sum(cumulative, "withdrawal"), bank: opening.bank + sum(cumulative, "debt-payment", "transfer"), inventory: scenario === "empty" ? 0 : 57320, receivables: scenario === "empty" ? 0 : 18450, payables: opening.supplierDebts, owedToOwner: opening.owedToOwner + sum(cumulative, "expense", "owner") + sum(cumulative, "contribution") - sum(cumulative, "reimbursement") };
+  const position = { cashNow: opening.cash + sum(cumulative, "sale", "cash") + sum(cumulative, "debt-payment", "cash") + sum(cumulative, "contribution") - sum(cumulative, "expense", "cash") - sum(cumulative, "reimbursement") - sum(cumulative, "withdrawal"), bank: opening.bank + sum(cumulative, "sale", "transfer") + sum(cumulative, "debt-payment", "transfer") - sum(cumulative, "expense", "card"), inventory: scenario === "empty" ? 0 : 57320, receivables: scenario === "empty" ? 0 : 18450, payables: opening.supplierDebts, owedToOwner: opening.owedToOwner + sum(cumulative, "expense", "owner") + sum(cumulative, "contribution") - sum(cumulative, "reimbursement") };
   position.netPosition = position.cashNow + position.bank + position.inventory + position.receivables - position.payables - position.owedToOwner;
   if (scenario === "invalid") delete pnl.netProfit;
-  return json({ period, pnl, cash, position, opening });
+  return json({ period, pnl, cash, purchases, position, opening });
 }

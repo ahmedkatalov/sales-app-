@@ -21,10 +21,12 @@ const interrupted = "Передача по USB прервалась. Прове�
 
 let connection = null;
 let connectionAttempt = null;
+let deviceEnumeration = null;
 let closing = Promise.resolve();
 const rememberedDevices = new Map();
 const approvedDevices = new Map();
 const deniedModels = new Set();
+const detachedDevices = new WeakSet();
 let autoReconnectEnabled = false;
 let snapshot = {
   supported: typeof usb?.requestDevice === "function",
@@ -33,6 +35,7 @@ let snapshot = {
   deviceName: "",
   printing: false,
   error: "",
+  reconnect: null,
 };
 const listeners = new Set();
 
@@ -63,9 +66,25 @@ function deviceIdentity(device) {
 
 function matchesRememberedDevice(device, model) {
   const remembered = rememberedDevices.get(model);
-  if (!remembered) return false;
+  if (!remembered || detachedDevices.has(device)) return false;
   const identity = deviceIdentity(device);
-  return Object.keys(identity).every(key => identity[key] === remembered[key]);
+  if (identity.vendorId !== remembered.vendorId || identity.productId !== remembered.productId) return false;
+  if (remembered.serialNumber) return identity.serialNumber === remembered.serialNumber;
+  return !identity.serialNumber && identity.productName === (remembered.productName ?? "");
+}
+
+function listApprovedDevices() {
+  if (typeof usb.getDevices !== "function") return Promise.resolve([]);
+  if (!deviceEnumeration) {
+    deviceEnumeration = usb.getDevices().catch(() => []).finally(() => { deviceEnumeration = null; });
+  }
+  return deviceEnumeration;
+}
+
+function reportRestore(model, status) {
+  if (model !== getSelectedUsbModel()) return;
+  if (snapshot.reconnect?.model === model && snapshot.reconnect.status === status) return;
+  update({ reconnect: { model, status } });
 }
 
 function saveRememberedDevice(model) {
@@ -80,6 +99,7 @@ function remember(device, model) {
   approvedDevices.set(model, device);
   rememberedDevices.set(model, { ...deviceIdentity(device), autoReconnect: true });
   saveRememberedDevice(model);
+  reportRestore(model, "ready");
 }
 
 function findPrinterInterface(device) {
@@ -132,6 +152,7 @@ export function disconnectP83UsbPrinter({ pauseReconnect = false, model = connec
   if (pauseReconnect && remembered) {
     remembered.autoReconnect = false;
     saveRememberedDevice(model);
+    reportRestore(model, "paused");
   }
   if (connection) return release(connection);
   if (snapshot.error) update({ error: "" });
@@ -144,7 +165,12 @@ export function connectP83UsbPrinter(model = "p83", { chooseDevice = false } = {
   deniedModels.delete(model);
   return connectUsbPrinter(
     model,
-    () => (!chooseDevice && approvedDevices.get(model)) || usb.requestDevice({ filters: profile.filters }),
+    () => {
+      const cached = approvedDevices.get(model);
+      return !chooseDevice && cached && matchesRememberedDevice(cached, model)
+        ? cached
+        : usb.requestDevice({ filters: profile.filters });
+    },
     chooseDevice,
   );
 }
@@ -227,7 +253,10 @@ async function openUsbPrinter(model, selectDevice) {
     if (step === "choose" && error?.name === "NotFoundError") {
       message = "USB-принтер не выбран. Если его нет в списке, проверьте кабель передачи данных и режим USB OTG на телефоне.";
     } else if (error?.name === "SecurityError" || error?.name === "NotAllowedError" || step === "open" && error?.name === "AccessDeniedError") {
-      if (connection === active) deniedModels.add(model);
+      if (connection === active) {
+        deniedModels.add(model);
+        reportRestore(model, "permission-denied");
+      }
       message = "Chrome не получил доступ к USB. Разрешите подключение в окне Android и повторите.";
     } else if (step === "claim") {
       message = "USB-интерфейс принтера недоступен. Закройте другие программы печати и переподключите кабель.";
@@ -247,26 +276,45 @@ function getSelectedUsbModel() {
 
 function canRestoreUsbPrinter(model) {
   const remembered = rememberedDevices.get(model);
-  if (!autoReconnectEnabled || !snapshot.supported || typeof usb.getDevices !== "function" ||
-      !remembered || remembered.autoReconnect === false || deniedModels.has(model) ||
-      globalThis.document?.hidden) return false;
-  return getSelectedUsbModel() === model;
+  return autoReconnectEnabled && snapshot.supported && model && getSelectedUsbModel() === model &&
+    remembered && remembered.autoReconnect !== false && !deniedModels.has(model) && !globalThis.document?.hidden;
 }
 
-export async function restoreP83UsbPrinter() {
+export async function restoreP83UsbPrinter(connectedDevice) {
   const model = getSelectedUsbModel();
+  if (!autoReconnectEnabled || !snapshot.supported || !model || globalThis.document?.hidden) return false;
+  if (snapshot.status === "connected" && connection?.model === model && connection.device?.opened) {
+    reportRestore(model, "ready");
+    return true;
+  }
+  const remembered = rememberedDevices.get(model);
+  if (!remembered) {
+    reportRestore(model, "unconfigured");
+    return false;
+  }
+  if (remembered.autoReconnect === false || deniedModels.has(model)) {
+    reportRestore(model, deniedModels.has(model) ? "permission-denied" : "paused");
+    return false;
+  }
   if (!canRestoreUsbPrinter(model)) return false;
   if (connectionAttempt && !connection) await connectionAttempt;
   if (!canRestoreUsbPrinter(model)) return false;
   if (connectionAttempt) return connection?.model === model ? connectionAttempt : false;
   if (snapshot.status === "connected" && connection?.model === model && connection.device?.opened) return true;
 
-  const devices = await usb.getDevices().catch(() => []);
-  if (!canRestoreUsbPrinter(model)) return false;
+  const devices = await listApprovedDevices();
+  if (!canRestoreUsbPrinter(model) || rememberedDevices.get(model) !== remembered) return false;
   if (connectionAttempt) return connection?.model === model ? connectionAttempt : false;
   const matches = devices.filter(device => matchesRememberedDevice(device, model));
-  if (matches.length !== 1) return false;
-  return connectUsbPrinter(model, () => matches[0]);
+  // A connect event is only dispatched for permitted devices. Its USBDevice may
+  // arrive before a fresh enumeration reflects the reattachment.
+  const device = matches.length === 1 ? matches[0]
+    : matches.length === 0 && connectedDevice && matchesRememberedDevice(connectedDevice, model) ? connectedDevice
+      : null;
+  reportRestore(model, "waiting");
+  if (!device) return false;
+  approvedDevices.set(model, device);
+  return connectUsbPrinter(model, () => device);
 }
 
 export function setP83UsbAutoReconnect(enabled) {
@@ -317,8 +365,8 @@ if (snapshot.supported) {
       // A previous selection is optional.
     }
   }
-  if (rememberedDevices.size && typeof usb.getDevices === "function") {
-    usb.getDevices().then(devices => {
+  if (rememberedDevices.size) {
+    listApprovedDevices().then(devices => {
       for (const model of rememberedDevices.keys()) {
         const matches = devices.filter(device => matchesRememberedDevice(device, model));
         if (!approvedDevices.has(model) && matches.length === 1) approvedDevices.set(model, matches[0]);
@@ -326,16 +374,19 @@ if (snapshot.supported) {
     }).catch(() => {});
   }
   usb.addEventListener("connect", ({ device }) => {
+    detachedDevices.delete(device);
     for (const model of rememberedDevices.keys()) {
       if (matchesRememberedDevice(device, model)) deniedModels.delete(model);
     }
-    if (matchesRememberedDevice(device, getSelectedUsbModel())) void restoreP83UsbPrinter();
+    if (matchesRememberedDevice(device, getSelectedUsbModel())) void restoreP83UsbPrinter(device);
   });
   usb.addEventListener("disconnect", ({ device }) => {
+    detachedDevices.add(device);
     for (const [model, approved] of approvedDevices) {
       if (approved === device) approvedDevices.delete(model);
     }
     if (connection?.device === device) {
+      reportRestore(connection.model, "waiting");
       release(connection, snapshot.printing ? interrupted : "Кабель принтера отключён.");
     }
   });

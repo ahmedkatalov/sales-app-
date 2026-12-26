@@ -223,14 +223,14 @@ func callOpenAIWarehouseParser(requestCtx context.Context, aiCfg aiConfig, req a
 %s`, schema, string(itemsJSON), req.Text)
 
 	baseURL := aiCfg.BaseURL
-	// Любой кастомный базовый URL (OpenRouter / odirouter / свой релей) — это
+	// Любой кастомный базовый URL (OpenRouter / AITUNNEL / свой релей) — это
 	// OpenAI-СОВМЕСТИМЫЙ /chat/completions. Эндпоинт /responses оставляем ТОЛЬКО
 	// для прямого провайдера OpenAI.
-	useOpenRouter := aiProvider(baseURL) != "openai"
+	useChatCompletions := aiProvider(baseURL) != "openai"
 
 	var endpoint string
 	var body map[string]any
-	if useOpenRouter {
+	if useChatCompletions {
 		endpoint = baseURL + "/chat/completions"
 		body = map[string]any{
 			"model": model,
@@ -256,7 +256,7 @@ func callOpenAIWarehouseParser(requestCtx context.Context, aiCfg aiConfig, req a
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	httpReq.Header.Set("Content-Type", "application/json")
-	if useOpenRouter {
+	if useChatCompletions {
 		httpReq.Header.Set("HTTP-Referer", "http://localhost:5173")
 		httpReq.Header.Set("X-Title", "Sales App Warehouse AI")
 	}
@@ -268,6 +268,7 @@ func callOpenAIWarehouseParser(requestCtx context.Context, aiCfg aiConfig, req a
 	defer resp.Body.Close()
 
 	data, _ := io.ReadAll(resp.Body)
+	recordAIUsage(aiCfg, model, resp, data)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return aiWarehouseParseResult{}, errors.New(aiProviderErrorText(aiCfg, resp.StatusCode, data))
 	}
@@ -884,16 +885,16 @@ func callAIJSON[T any](requestCtx context.Context, prompt string, aiCfg aiConfig
 	model, apiKey := aiCfg.Model, aiCfg.APIKey
 	var zero T
 	baseURL := aiCfg.BaseURL
-	// Любой кастомный базовый URL (OpenRouter / odirouter / свой релей) — это
+	// Любой кастомный базовый URL (OpenRouter / AITUNNEL / свой релей) — это
 	// OpenAI-СОВМЕСТИМЫЙ /chat/completions. Эндпоинт /responses оставляем ТОЛЬКО
 	// для прямого провайдера OpenAI.
-	useOpenRouter := aiProvider(baseURL) != "openai"
+	useChatCompletions := aiProvider(baseURL) != "openai"
 	var endpoint string
 	var body map[string]any
 	// Небольшой лимит вывода: ответы этих эндпоинтов — компактный JSON.
 	// Без него провайдер резервирует полный лимит модели (десятки тысяч токенов),
 	// и при низком балансе OpenRouter отклоняет запрос целиком.
-	if useOpenRouter {
+	if useChatCompletions {
 		endpoint = baseURL + "/chat/completions"
 		body = map[string]any{"model": model, "messages": []map[string]string{{"role": "system", "content": "Возвращай только валидный JSON без markdown."}, {"role": "user", "content": prompt}}, "temperature": 0.1, "max_tokens": 1024}
 	} else {
@@ -907,7 +908,7 @@ func callAIJSON[T any](requestCtx context.Context, prompt string, aiCfg aiConfig
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	httpReq.Header.Set("Content-Type", "application/json")
-	if useOpenRouter {
+	if useChatCompletions {
 		httpReq.Header.Set("HTTP-Referer", "http://localhost:5173")
 		httpReq.Header.Set("X-Title", title)
 	}
@@ -917,6 +918,7 @@ func callAIJSON[T any](requestCtx context.Context, prompt string, aiCfg aiConfig
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
+	recordAIUsage(aiCfg, model, resp, data)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return zero, errors.New(aiProviderErrorText(aiCfg, resp.StatusCode, data))
 	}
@@ -1382,6 +1384,7 @@ func callSmartAssistant(requestCtx context.Context, aiCfg aiConfig, question str
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
+	recordAIUsage(aiCfg, model, resp, data)
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", errors.New(aiProviderErrorText(aiCfg, resp.StatusCode, data))
@@ -1732,6 +1735,7 @@ INTENT варианты:
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
+	recordAIUsage(aiCfg, model, resp, data)
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": aiProviderErrorText(aiCfg, resp.StatusCode, data)})
@@ -2006,10 +2010,12 @@ func suggestMenuProduct(c *gin.Context) {
 	}
 
 	var result map[string]interface{}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 12<<20))
+	if err != nil || json.Unmarshal(data, &result) != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "Не удалось прочитать ответ модели."})
 		return
 	}
+	recordAIUsage(aiCfg, model, resp, data)
 
 	// Extract text from response
 	text := ""

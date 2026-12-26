@@ -1,9 +1,33 @@
 export const AI_PROVIDERS = [
-  { id: 'odirouter', name: 'OdiRouter', baseUrl: 'https://api.odirouter.ai/v1', docs: 'https://odirouter.ai/docs/integrations/overview' },
-  { id: 'openrouter', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', docs: 'https://openrouter.ai/docs' },
-  { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1' },
-  { id: 'custom', name: 'Другой совместимый API', baseUrl: '' },
+  {
+    id: 'aitunnel', name: 'AITUNNEL', detail: 'Баланс в ₽', currency: 'RUB',
+    baseUrl: 'https://api.aitunnel.ru/v1', model: 'claude-sonnet-4.6',
+    keysUrl: 'https://aitunnel.ru/panel/keys', billingUrl: 'https://aitunnel.ru/panel/purchase',
+    docs: 'https://aitunnel.ru/docs', placeholder: 'sk-aitunnel-…',
+  },
+  {
+    id: 'openrouter', name: 'OpenRouter', detail: 'Баланс в $', currency: 'USD',
+    baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini',
+    keysUrl: 'https://openrouter.ai/keys', billingUrl: 'https://openrouter.ai/settings/credits',
+    docs: 'https://openrouter.ai/docs', placeholder: 'sk-or-…',
+  },
+  {
+    id: 'anthropic', name: 'Anthropic', detail: 'Claude',
+    baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-6',
+    keysUrl: 'https://console.anthropic.com/settings/keys', billingUrl: 'https://console.anthropic.com/settings/billing',
+    docs: 'https://platform.claude.com/docs', placeholder: 'sk-ant-…',
+  },
+  {
+    id: 'openai', name: 'OpenAI', detail: 'GPT',
+    baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini',
+    keysUrl: 'https://platform.openai.com/api-keys', billingUrl: 'https://platform.openai.com/settings/organization/billing/overview',
+    docs: 'https://platform.openai.com/docs',
+  },
+  { id: 'custom', name: 'Свой API', detail: 'Совместимый', baseUrl: '', model: '' },
+  { id: 'odirouter', name: 'OdiRouter', baseUrl: 'https://api.odirouter.ai/v1', retired: true },
 ];
+
+export const aiProvider = id => AI_PROVIDERS.find(provider => provider.id === id);
 
 export const AI_VPN_MODES = [
   { id: 'default', label: 'Как на сервере' },
@@ -20,11 +44,14 @@ export function normalizeAIBase(value) {
 }
 export const inferAIProvider = base => AI_PROVIDERS.find(p => p.baseUrl === (base || '').replace(/\/+$/, ''))?.id || 'custom';
 export function aiDraft(settings = {}) {
-  const baseUrl = settings.baseUrl || AI_PROVIDERS.find(p => p.id === settings.provider)?.baseUrl || AI_PROVIDERS.find(p => p.id === 'openai').baseUrl;
+  const firstSetup = !settings.hasKey && ((!settings.baseUrl && !settings.provider) ||
+    (inferAIProvider(settings.baseUrl) === 'openai' && settings.model === 'gpt-4o-mini'));
+  const preset = aiProvider(firstSetup ? 'aitunnel' : settings.provider);
+  const baseUrl = firstSetup ? preset.baseUrl : (settings.baseUrl || preset?.baseUrl || '');
   return {
     provider: inferAIProvider(baseUrl),
     baseUrl,
-    model: settings.model || '',
+    model: firstSetup ? preset.model : settings.model || preset?.model || '',
     apiKey: '',
     vpnMode: AI_VPN_MODES.some(mode => mode.id === settings.vpnMode) ? settings.vpnMode : 'default',
     vpnKey: '',
@@ -32,7 +59,7 @@ export function aiDraft(settings = {}) {
   };
 }
 
-export function aiSettingsPayload(fields, saved, needModel = true) {
+export function aiSettingsPayload(fields, saved, needModel = true, catalog = false) {
   const selectedRoute = fields.vpnMode || 'default';
   const payload = {
     provider: fields.provider,
@@ -43,7 +70,16 @@ export function aiSettingsPayload(fields, saved, needModel = true) {
   };
   const vpnKey = (fields.vpnKey || '').trim();
   if (needModel && (!payload.model || /\s/.test(payload.model) || payload.model.length > 250)) throw new Error('Укажите точный ID модели из каталога.');
-  if (!payload.apiKey && (!saved?.hasKey || payload.baseUrl !== normalizeAIBase(saved.baseUrl))) throw new Error('Введите API-ключ выбранного провайдера.');
+  if (needModel && (/^sk-/.test(payload.model) || payload.model === payload.apiKey)) throw new Error('В поле модели укажите её ID. API-ключ вводится отдельно.');
+  const provider = inferAIProvider(payload.baseUrl);
+  if (aiProvider(provider)?.retired) throw new Error('OdiRouter прекратил работу. Выберите другой сервис.');
+  if (provider !== payload.provider) throw new Error('Выберите провайдера, которому принадлежит адрес API.');
+  if (payload.apiKey.startsWith('sk-aitunnel-mgmt-')) throw new Error('Нужен обычный ключ AITUNNEL. Ключ управления не подходит для работы с моделями.');
+  const knownKey = { 'sk-aitunnel-': 'aitunnel', 'sk-ant-': 'anthropic', 'sk-or-': 'openrouter', 'sk-proj-': 'openai' };
+  const expected = Object.entries(knownKey).find(([prefix]) => payload.apiKey.startsWith(prefix))?.[1];
+  if (provider !== 'custom' && expected && expected !== provider) throw new Error('Этот ключ относится к другому провайдеру.');
+  const publicCatalog = catalog && provider === 'aitunnel' && payload.vpnMode !== 'vpn';
+  if (!publicCatalog && !payload.apiKey && (!saved?.hasKey || payload.baseUrl !== normalizeAIBase(saved.baseUrl))) throw new Error('Введите API-ключ выбранного провайдера.');
   if (/[\r\n…]|••/.test(payload.apiKey)) throw new Error('Введите полный API-ключ, а не маску.');
   if (payload.vpnMode === 'vpn') {
     if (!vpnKey && !saved?.hasVPNKey) throw new Error('Вставьте ключ или ссылку VPN.');
@@ -60,4 +96,17 @@ export function aiSettingsPayload(fields, saved, needModel = true) {
   }
   if (fields.removeVPNKey) payload.removeVPNKey = true;
   return payload;
+}
+
+export function formatAIAmount(value, currency) {
+  if (!Number.isFinite(value)) return '—';
+  const precision = value !== 0 && Math.abs(value) < 0.01 ? 9 : 2;
+  return value.toLocaleString('ru-RU', { style: 'currency', currency, currencyDisplay: 'narrowSymbol', maximumFractionDigits: precision });
+}
+
+export function aiCost(totals) {
+  const sums = [];
+  if (Number.isFinite(totals.costRub)) sums.push(formatAIAmount(totals.costRub, 'RUB'));
+  if (Number.isFinite(totals.costUsd)) sums.push(formatAIAmount(totals.costUsd, 'USD'));
+  return sums.join(' + ') || '—';
 }

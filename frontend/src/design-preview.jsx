@@ -76,12 +76,22 @@ window.fetch = async (url, options = {}) => {
   const previewData = workPreviewResponse(url);
   if (previewData !== null) return new Response(JSON.stringify(previewData), { status: 200 });
   let data = [];
-  if (url.includes('/sales/stats')) data = stats;
+  if (url.includes('/sales/stats')) {
+    const params = new URL(url, location.origin).searchParams;
+    data = params.get("from") === params.get("to") ? stats : {
+      ...stats, totalRevenue: 948320, cleanProfit: 347050, salesCount: 1568, totalDiscount: 21300,
+      cashTotal: 383120, transferTotal: 565200,
+    };
+  }
   if (url.includes('/sales/daily')) {
-    data = { days: Array.from({ length: 7 }, (_, index) => {
+    const amounts = [32500, 39100, 37400, 24500, 37300, 43650, 40000, 36300, 31900, 37000,
+      29250, 26500, 36940, 41100, 42200, 36200, 22100, 30500, 26900, 36100,
+      40400, 32000, 37600, 28500, 32500, 45800, 39100, 36300, 44500, 48750];
+    data = { days: amounts.map((revenue, index) => {
       const date = new Date();
-      date.setDate(date.getDate() - 6 + index);
-      return { date: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`, revenue: [28500, 36700, 31200, 42100, 39800, 44500, 48750][index] };
+      date.setDate(date.getDate() - amounts.length + 1 + index);
+      return { date: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`,
+        revenue, profit: Math.round(revenue * .374), salesCount: index === amounts.length - 2 ? 72 : Math.round(revenue / 640) };
     }) };
   }
   if (url.includes('/finance/opening')) data = { isSet: true };

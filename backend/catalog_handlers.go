@@ -44,9 +44,7 @@ func createProductType(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "type name required"})
 		return
 	}
-	if t.AccountID == 0 {
-		t.AccountID = accountID(c)
-	}
+	t.AccountID = accountID(c)
 	res, err := db.Exec(`INSERT INTO product_types(account_id, name, created_at) VALUES(?, ?, ?)`, t.AccountID, t.Name, time.Now().Format(time.RFC3339))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -169,12 +167,13 @@ func createProductCategory(c *gin.Context) {
 		return
 	}
 
-	if cat.AccountID == 0 {
-		cat.AccountID = accountID(c)
-	}
+	cat.AccountID = accountID(c)
 
 	if cat.TypeID != 0 {
-		_ = db.QueryRow(`SELECT name FROM product_types WHERE id = ? AND account_id = ?`, cat.TypeID, cat.AccountID).Scan(&cat.TypeName)
+		if err := db.QueryRow(`SELECT name FROM product_types WHERE id = ? AND account_id = ?`, cat.TypeID, cat.AccountID).Scan(&cat.TypeName); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Выберите раздел этой точки"})
+			return
+		}
 		cat.Type = cat.TypeName
 	} else {
 		cat.Type = strings.TrimSpace(cat.Type)
@@ -245,6 +244,23 @@ func updateProductCategory(c *gin.Context) {
 func deleteProductCategory(c *gin.Context) {
 	id := c.Param("id")
 	accID := accountID(c)
+
+	// A folder can acquire a product between the duplicate preview and cleanup.
+	if c.Query("emptyOnly") == "1" {
+		result, err := db.Exec(`DELETE FROM product_categories WHERE id=? AND account_id=?
+			AND NOT EXISTS (SELECT 1 FROM menu_products WHERE category_id=? AND account_id=?)`,
+			id, accID, id, accID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось удалить пустую папку."})
+			return
+		}
+		if count, err := result.RowsAffected(); err != nil || count == 0 {
+			c.JSON(http.StatusConflict, gin.H{"error": "Каталог изменился. Повторите проверку дублей."})
+			return
+		}
+		c.Status(http.StatusOK)
+		return
+	}
 
 	tx, err := db.Begin()
 	if err != nil {

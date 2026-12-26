@@ -7,10 +7,12 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
+    "test": "node --test test/*.test.js",
     "preview": "vite preview"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.2.4",
+    "fflate": "^0.8.4",
     "lucide-react": "^1.14.0",
     "pdfjs-dist": "^4.10.38",
     "react": "^19.2.5",

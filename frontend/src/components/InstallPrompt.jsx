@@ -54,7 +54,7 @@ export default function InstallPrompt() {
   return (
     <div className="hide-on-modal pointer-events-none fixed inset-x-0 bottom-0 z-[60] p-3 sm:p-4"
       style={{ paddingBottom: "calc(var(--nav-h, 0px) + env(safe-area-inset-bottom, 0px) + 12px)" }}>
-      <div className="animate-toast pointer-events-auto relative mx-auto max-w-sm ui-panel p-4 [box-shadow:var(--ui-shadow-float)]">
+      <div className="animate-toast pointer-events-auto relative mx-auto max-w-sm ui-panel p-4">
         <button onClick={dismiss} aria-label="Закрыть" title="Закрыть"
           className="absolute right-1.5 top-1.5 inline-flex h-9 w-9 items-center justify-center rounded-[var(--ui-radius)] text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)]">
           <X size={18} />
@@ -83,7 +83,7 @@ export default function InstallPrompt() {
 
         {!ios && (
           <button onClick={install}
-            className="mt-3 w-full rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold  transition active:scale-95 hover:from-blue-500 hover:to-blue-400">
+            className="workspace-primary mt-3 w-full">
             Установить
           </button>
         )}

@@ -1,15 +1,13 @@
 :root {
-  --ui-accent: color-mix(in oklab, var(--text) 70%, var(--brand));
-  --ui-primary-bg: color-mix(in oklab, var(--text) 82%, var(--brand));
-  --ui-primary-ink: var(--surface);
-  --ui-primary-hover: color-mix(in oklab, var(--ui-primary-bg) 90%, var(--ui-primary-ink));
+  --ui-accent: var(--brand);
+  --ui-primary-bg: var(--ui-accent);
   --ui-field: var(--surface-2);
   --ui-focus: var(--ui-accent);
-  --ui-radius: min(var(--radius-lg), .6rem);
-  --ui-radius-lg: min(var(--radius-xl), .85rem);
-  --workspace-gutter: clamp(1rem, 2.35vw, calc(var(--spacing) * 9));
+  --ui-radius: min(calc(var(--radius-lg) * 1.15), 1.1rem);
+  --ui-radius-lg: min(calc(var(--radius-xl) * 1.2), 1.5rem);
+  --workspace-gutter: clamp(1rem, 2.15vw, calc(var(--spacing) * 9));
   --workspace-width: 94rem;
-  --workspace-gap: calc(var(--spacing) * 5);
+  --workspace-gap: calc(var(--spacing) * 4.5);
 }
 
 .workspace-heading {
@@ -18,7 +16,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--workspace-gap);
-  padding-block: calc(var(--spacing) * 2) calc(var(--spacing) * 5);
+  padding-block: 0 calc(var(--spacing) * 5);
 }
 
 .workspace-heading svg.lucide { stroke-width: 1.7; }
@@ -26,7 +24,7 @@
 .workspace-heading-info {
   display: flex;
   align-items: center;
-  gap: calc(var(--spacing) * 4);
+  gap: calc(var(--spacing) * 3);
   flex: 1 1 14rem;
   min-width: 0;
 }
@@ -37,19 +35,18 @@
   flex: 0 0 auto;
   width: 2.65rem;
   height: 2.65rem;
-  color: var(--text-muted);
-  background: var(--surface);
-  border: 1px solid var(--ui-rule);
+  color: var(--ui-accent);
+  background: var(--brand-soft);
   border-radius: var(--ui-radius);
 }
 
 .workspace-heading-copy { min-width: 0; }
 .workspace-heading-copy :is(h1, h2) {
   color: var(--text);
-  font-size: clamp(1.65rem, 1.22rem + 1.4vw, 2.65rem);
-  font-weight: 650;
-  line-height: 1.12;
-  letter-spacing: -.045em;
+  font-size: clamp(1.55rem, 1.12rem + 1.04vw, 2.2rem);
+  font-weight: 665;
+  line-height: 1.16;
+  letter-spacing: -.032em;
   text-wrap: balance;
 }
 .workspace-heading.is-embedded .workspace-heading-copy h2 { font-size: clamp(1.15rem, 1rem + .6vw, 1.6rem); }
@@ -77,12 +74,12 @@
   justify-content: center;
   gap: .5rem;
   min-height: max(42px, 2.65rem);
-  padding: .63rem .95rem;
+  padding: .68rem 1.05rem;
   border: 1px solid transparent;
   border-radius: var(--ui-radius);
   background: var(--ui-primary-bg);
   color: var(--ui-primary-ink);
-  font-size: .83rem;
+  font-size: .875rem;
   font-weight: 650;
   line-height: 1.25;
   transition: background .15s;
@@ -115,7 +112,6 @@
   border-radius: var(--ui-radius);
   background: var(--surface);
   color: var(--text);
-  box-shadow: var(--ui-shadow-float);
   font-size: .86rem;
 }
 .app-notification > svg { color: var(--notification-ink); flex-shrink: 0; }
@@ -130,14 +126,12 @@
   .app-notification:nth-last-child(n + 3) { display: none; }
 }
 
-/* Small, separated cells form a single strip and align values across reports. */
+/* Единую сетку адаптирует каждая страница под своё число показателей. */
 .workspace-metrics.workspace-metrics {
-  gap: 1px;
-  border: 1px solid var(--ui-rule);
-  border-radius: var(--ui-radius-lg);
-  background: var(--ui-rule);
-  background-clip: padding-box;
-  overflow: hidden;
+  gap: clamp(.65rem, 1.12vw, calc(var(--spacing) * 4));
+  border: 0;
+  background: none;
+  overflow: visible;
 }
 .workspace-metrics.workspace-metrics > :is(article, div, button) {
   display: flex;
@@ -147,21 +141,21 @@
   min-width: 0;
   container-type: inline-size;
   padding: calc(var(--spacing) * 4) calc(var(--spacing) * 4.5);
-  border: 0;
-  border-radius: 0;
+  border: 1px solid var(--ui-rule);
+  border-radius: var(--ui-radius-lg);
   background: var(--surface-opaque);
-  box-shadow: none;
 }
 .workspace-metrics.workspace-metrics > :is(.is-accent, [data-emphasis]) {
-  background: var(--surface-2);
+  background: var(--surface);
 }
 .workspace-metrics > :is(article, div, button) > span:first-child {
-  font-size: .78rem;
+  font-size: .83rem;
   line-height: 1.35;
 }
 .workspace-metrics.workspace-metrics > :is(article, div, button) > strong {
   margin-top: .5rem;
-  font-size: clamp(1.1rem, 15cqi, 2.1rem);
+  font-size: clamp(1rem, 12.5cqi, 1.96rem);
+  letter-spacing: -.03em;
   font-weight: 660;
   line-height: 1.18;
   font-variant-numeric: tabular-nums lining-nums;
@@ -172,7 +166,7 @@
   font-size: .55em;
 }
 .workspace-metrics > :is(article, div, button) > p {
-  font-size: .72rem;
+  font-size: .76rem;
   line-height: 1.4;
 }
 .workspace-metrics > button:focus-visible { outline-offset: -3px; }
@@ -194,9 +188,10 @@
   .workspace-heading-copy > p { font-size: .79rem; }
   .workspace-heading-actions { width: 100%; }
   .workspace-heading-actions:has(> .workspace-primary) > .workspace-primary { flex: 1; }
+  .workspace-metrics.workspace-metrics { gap: .55rem; }
   .workspace-metrics.workspace-metrics > :is(article, div, button) { padding: calc(var(--spacing) * 3); }
-  .workspace-metrics > :is(article, div, button) > span:first-child { font-size: .72rem; }
-  .workspace-metrics > :is(article, div, button) > p { font-size: .68rem; }
+  .workspace-metrics > :is(article, div, button) > span:first-child { font-size: .76rem; }
+  .workspace-metrics > :is(article, div, button) > p { font-size: .72rem; }
 }
 @media (max-width: 600px) {
   .pending-metrics.workspace-metrics > div:last-child { display: grid; }

@@ -1,14 +1,8 @@
 .report-ui {
   --report-main: var(--ui-accent);
-  --report-secondary: #82a59a;
-  --report-expense: #b59c83;
+  --report-secondary: var(--ui-data-blue);
+  --report-expense: var(--ui-data-amber);
   --report-neutral: var(--text-muted);
-  --report-wash: color-mix(in srgb, var(--report-main) 10%, var(--surface));
-}
-
-html[data-theme="light"] .report-ui {
-  --report-secondary: #4c7467;
-  --report-expense: #8b684b;
 }
 
 .report-ui svg.lucide { stroke-width: 1.65; flex-shrink: 0; }
@@ -50,4 +44,180 @@ html[data-theme="light"] .report-ui {
   color: var(--text-muted);
   font-weight: 450;
   font-size: .56em;
+}
+
+/* Сводки используют одинаковый выбор периода. На узком экране
+   системный список заменяет ряд кнопок, диапазон остаётся виден. */
+.report-period {
+  --period-pad: calc(var(--spacing) * 2.5);
+  container: report-period / inline-size;
+  margin-bottom: var(--workspace-gap);
+}
+.report-period-row, .report-presets, .report-custom, .report-scope, .report-range {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--period-pad);
+}
+.report-period-row { justify-content: space-between; }
+.report-presets {
+  flex-wrap: wrap;
+  gap: .16rem;
+  padding: .23rem;
+  background: var(--surface);
+  border: 1px solid var(--ui-rule);
+  border-radius: var(--ui-radius-lg);
+}
+.report-period .report-presets button {
+  padding: .5rem .85rem;
+  border-radius: var(--ui-radius);
+  color: var(--text-muted);
+  font-size: .8rem;
+  font-weight: 550;
+  min-height: max(36px, 2.35rem);
+}
+.report-period .report-presets button:hover { color: var(--text); background: var(--surface-hover); }
+.report-period .report-presets button[aria-pressed=true] {
+  background: var(--brand-soft);
+  color: var(--ui-accent);
+  font-weight: 640;
+}
+.report-period :is(select, input, .report-range) {
+  border-radius: var(--ui-radius);
+  border: 1px solid var(--ui-rule);
+  background: var(--surface);
+  color: var(--text);
+  min-height: max(44px, 2.95rem);
+  min-width: 0;
+  padding: .38rem .8rem;
+  font-size: .8rem;
+  line-height: 1.3;
+}
+.report-period .report-range {
+  justify-content: space-between;
+  text-align: start;
+  flex: 0 0 auto;
+  font-weight: 570;
+  font-variant-numeric: tabular-nums;
+}
+.report-range small { display: block; margin-top: .13rem; color: var(--text-muted); font-weight: 430; font-size: .7rem; }
+.report-period :is(.report-range, select):hover { border-color: var(--border); }
+.report-period .report-range[aria-expanded=true] { border-color: var(--ui-accent); }
+.report-range[aria-expanded=true] > svg:last-child { transform: rotate(180deg); }
+.report-range > svg:first-child { color: var(--ui-accent); }
+.report-range > svg:last-child { color: var(--text-muted); }
+.report-presets-select { display: none; }
+.report-custom {
+  margin-top: var(--period-pad);
+  padding: .9rem;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  background: var(--surface);
+  border: 1px solid var(--ui-rule);
+  border-radius: var(--ui-radius-lg);
+}
+.report-custom > label { flex: 1 1 10rem; max-width: 17rem; min-width: 0; color: var(--text-muted); font-size: .76rem; }
+.report-custom input { margin-top: .35rem; width: 100%; background: var(--surface-2); border-color: var(--border); }
+.report-custom > p { flex-basis: 100%; color: var(--color-rose-400); font-size: .8rem; }
+.report-custom > button.workspace-primary { min-height: max(44px, 2.95rem); }
+.report-scope { margin-top: var(--period-pad); }
+.report-scope > label { display: flex; flex: 1; align-items: center; gap: .5rem; min-width: 0; font-size: .8rem; color: var(--text-muted); }
+.report-scope select { flex: 1; min-height: max(42px, 2.65rem); text-overflow: ellipsis; }
+.report-period .report-scope > button { padding: .5rem; font-size: .78rem; min-height: 42px; color: var(--ui-accent); }
+@container report-period (max-width: 52rem) {
+  .report-presets { display: none; }
+  .report-period select.report-presets-select { display: block; flex: 1 1 37%; font-weight: 580; }
+  .report-period .report-range { flex: 1 1 63%; font-size: .76rem; gap: .35rem; padding-inline: .5rem; }
+  .report-range small { display: none; }
+  .report-scope { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; gap: .4rem; }
+  .report-scope > label :is(span, svg) { display: none; }
+  .report-scope select { padding-inline: .45rem; }
+}
+@container report-period (max-width: 37rem) {
+  .report-custom { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: .75rem; }
+  .report-custom > label { max-width: none; }
+  .report-custom :is(button, p) { grid-column: 1 / -1; }
+  .report-custom input { padding-inline: .3rem; }
+  .report-period select.report-presets-select { padding-inline: .4rem; font-size: .76rem; }
+}
+@container report-period (max-width: 22rem) {
+  .report-custom, .report-scope { grid-template-columns: minmax(0, 1fr); gap: .35rem; }
+  .report-scope > label span { display: inline; min-width: 3rem; }
+  .report-scope button { justify-self: end; }
+  .report-period select.report-presets-select { flex-basis: 43%; }
+  .report-range > svg:first-child { display: none; }
+  .report-period .report-range { flex-basis: 57%; }
+}
+
+/* Согласованные рамки, заголовки и легенды у графиков и детализации. */
+.report-ui :is(.anl-panel, .sls-panel, .tm-panel, .fin-panel):not(.workspace-metrics > *) {
+  border-color: var(--ui-rule);
+}
+.report-ui :is(.anl-section-heading, .sls-section-heading, .tm-section-heading, .fin-section-heading) h2 {
+  font-size: 1.08rem;
+  font-weight: 630;
+  letter-spacing: -.025em;
+  line-height: 1.35;
+}
+.report-ui :is(.anl-view-tabs, .tm-view-tabs, .fin-view-tabs) {
+  margin-bottom: var(--workspace-gap);
+  gap: clamp(.85rem, 2vw, 2rem);
+  flex-wrap: wrap;
+  border-color: var(--ui-rule);
+}
+.report-ui :is(.anl-view-tabs, .tm-view-tabs, .fin-view-tabs) > button {
+  font-size: .82rem;
+  font-weight: 550;
+  min-height: 44px;
+}
+.report-ui :is(.anl-view-tabs, .tm-view-tabs, .fin-view-tabs) > button[aria-pressed=true] {
+  color: var(--ui-accent);
+}
+.report-ui :is(.anl-segmented, .sls-segmented, .tm-choices) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  border-color: var(--ui-rule);
+  background: var(--surface-2);
+}
+.report-ui :is(.anl-segmented, .sls-segmented, .tm-choices) > button {
+  min-height: max(34px, 2.2rem);
+  border-color: transparent;
+  padding-inline: .65rem;
+  font-size: .75rem;
+  font-weight: 550;
+}
+.report-ui :is(.anl-segmented, .sls-segmented, .tm-choices) > button[aria-pressed=true] {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--ui-rule);
+}
+.report-ui .recharts-wrapper .recharts-cartesian-axis-tick-value { font-family: inherit; font-size: 11px; }
+.report-ui .recharts-wrapper .recharts-cartesian-grid line { stroke: var(--border); }
+.report-ui :is(.anl-tooltip, .sls-chart-tooltip, .tm-tooltip, .fin-tooltip) {
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-opaque);
+}
+.report-ui :is(.fin-split-legend, .sls-payment-legend, .tm-payment-list) dd { flex-shrink: 0; max-width: 55%; }
+.report-ui :is(.anl-chart-data, .sls-chart-data, .tm-chart-data) > summary {
+  display: list-item;
+  color: var(--text-muted);
+  font-weight: 530;
+  font-size: .78rem;
+  min-height: 2rem;
+  padding-block: .35rem;
+}
+.report-ui details > summary:hover { color: var(--ui-accent); }
+.report-ui :is(.anl-table-scroll, .sls-data-scroll, .tm-data-scroll) { font-variant-numeric: tabular-nums; scrollbar-width: thin; }
+.report-ui :is(.anl-table-scroll, .sls-data-scroll, .tm-data-scroll) thead { position: sticky; top: 0; background: var(--surface-2); }
+@media (max-width: 640px) {
+  :is(.sales-page, .analytics-page) .workspace-heading { flex-wrap: nowrap; }
+  :is(.sales-page, .analytics-page) .workspace-heading-actions { width: auto; }
+  :is(.sales-page, .analytics-page) .workspace-heading-actions > button { width: 44px; padding: 0; }
+  :is(.sales-page, .analytics-page) .workspace-heading-actions > button span { display: none; }
+  .report-ui :is(.anl-view-tabs, .tm-view-tabs, .fin-view-tabs) { gap: .1rem .75rem; }
+  .report-ui :is(.anl-view-tabs, .tm-view-tabs, .fin-view-tabs) > button { font-size: .75rem; }
+  .report-ui .fin-view-tabs > button svg { display: none; }
+  .report-ui :is(.tm-choices, .sls-segmented, .anl-segmented) > button { padding-inline: .4rem; min-height: 40px; }
 }

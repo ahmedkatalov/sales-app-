@@ -1,32 +1,31 @@
 import { Link } from "react-router-dom";
 import { useRef } from "react";
-import { ArrowRight, Banknote, Boxes, ChevronDown, Clock, FileText, MapPin, MessageSquare, Plus, TrendingUp, Warehouse, X } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Boxes, ChartNoAxesCombined, Check, ChevronDown, Clock, MapPin, MessageSquare, PackagePlus, ReceiptText, Warehouse, X } from "lucide-react";
 import { formatMoney, num } from "../utils/format";
 import { unitLabel } from "../utils/menu";
 import useDialogFocus from "../utils/useDialogFocus";
 
 const ASSISTANT_STARTERS = [
-  { title: "Проверить остатки", description: "Что заканчивается и пора заказать", prompt: "Что заканчивается на складе?", icon: Boxes },
-  { title: "Посмотреть продажи", description: "Выручка и результаты за сегодня", prompt: "Покажи продажи за сегодня", icon: TrendingUp },
-  { title: "Добавить закупку", description: "Продукты, количество и стоимость", prompt: "Купили молоко 4 пачки по 1 л за 420 ₽", icon: Plus },
-  { title: "Записать расход", description: "За что заплатили и какую сумму", prompt: "Запиши расход: доставка продуктов, 650 ₽", icon: Banknote },
+  { title: "Проверить остатки", description: "Что пора заказать на склад", prompt: "Что заканчивается на складе?", icon: Boxes },
+  { title: "Посмотреть продажи", description: "Выручка и чеки за сегодня", prompt: "Покажи продажи за сегодня", icon: ChartNoAxesCombined },
+  { title: "Добавить закупку", description: "Товары, количество и стоимость", prompt: "Купили молоко 4 пачки по 1 л за 420 ₽", icon: PackagePlus },
+  { title: "Записать расход", description: "Назначение и сумма платежа", prompt: "Запиши расход: доставка продуктов, 650 ₽", icon: ReceiptText },
 ];
 
-export function AssistantWelcome({ onDraft }) {
+export function AssistantWelcome({ onDraft, draft }) {
   return (
     <div className="assistant-welcome">
-      <h2>Новый запрос</h2>
-      <p>Введите задачу или выберите пример.</p>
+      <h2>С чего начнём?</h2>
+      <p>Выберите пример и отредактируйте его перед отправкой.</p>
       <div className="assistant-starters">
         {ASSISTANT_STARTERS.map(({ title, description, prompt, icon: Icon }) => (
-          <button type="button" key={title} onClick={() => onDraft(prompt)}>
-            <Icon size={19} aria-hidden="true" />
+          <button type="button" key={title} aria-current={draft === prompt || undefined} onClick={() => onDraft(prompt)}>
+            <span className="assistant-starter-icon"><Icon size={21} aria-hidden="true" /></span>
             <span><strong>{title}</strong><small>{description}</small></span>
-            <ArrowRight size={15} aria-hidden="true" />
+            {draft === prompt ? <Check size={17} aria-hidden="true" /> : <ArrowUpRight size={17} aria-hidden="true" />}
           </button>
         ))}
       </div>
-      <div className="assistant-welcome-photo"><FileText size={16} /><span>Есть накладная? Прикрепите фото в поле сообщения.</span></div>
     </div>
   );
 }

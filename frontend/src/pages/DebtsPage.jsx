@@ -8,8 +8,8 @@ import { FileText,
 } from "lucide-react";
 import { del, get, post } from "../api";
 import Modal from "../components/Modal";
-import { formatMoney, num } from "../utils/format";
-import { buildDebtCustomers, debtTimestamp } from "../utils/debts";
+import { businessISO, formatMoney, num } from "../utils/format";
+import { buildDebtCustomers, debtTimestamp, parseDebtAmount } from "../utils/debts";
 import "./DebtsPage.css";
 
 const formatDate = (value) => {
@@ -25,7 +25,6 @@ const ageLabel = (days) => {
   return `${days} ${unit}`;
 };
 const initials = (name) => String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
-const parseAmount = (value) => Number(String(value).trim().replace(/\s/g, "").replace(",", "."));
 
 function CustomerLedger({ customer, blocked, onPay, onReverse, onBack }) {
   const [tab, setTab] = useState("all");
@@ -76,7 +75,7 @@ function CustomerLedger({ customer, blocked, onPay, onReverse, onBack }) {
             ) : (
               <div className="debt-event-purchase">
                 {Array.isArray(event.items) && event.items.length > 0 ? (
-                  <details><summary>Состав покупки · {event.items.length} поз.</summary><ul>{event.items.map((item, index) => <li key={index}><span>{item.name || "Товар"} × {num(item.qty ?? 1)}</span><span>{formatMoney(item.total ?? num(item.price) * num(item.qty ?? 1))} ₽</span></li>)}</ul></details>
+                  <details><summary>Состав покупки · {event.items.length} поз.</summary><ul>{event.items.map((item, index) => <li key={index}><span>{item.name || "Товар"} × {num(item.qty ?? 1)}</span><span>{formatMoney(item.netTotal ?? item.total ?? num(item.price) * num(item.qty ?? 1))} ₽</span></li>)}</ul></details>
                 ) : <p>Состав покупки не сохранён</p>}
                 {event.status === "paid" && <span className="debt-legacy-settled"><Check size={12} />Закрыт ранее</span>}
               </div>
@@ -94,17 +93,20 @@ function RepaymentForm({ customer, busy, error, onSave, onClose }) {
   const [date, setDate] = useState("");
   const [note, setNote] = useState("");
   const [validationError, setValidationError] = useState("");
-  const value = parseAmount(amount);
-  const valid = amount.trim() !== "" && Number.isFinite(value) && value > 0;
-  const excessive = valid && value > customer.remaining + 0.005;
-  const remaining = valid && !excessive ? Math.max(0, Number((customer.remaining - value).toFixed(2))) : customer.remaining;
+  const value = parseDebtAmount(amount);
+  const valid = Number.isFinite(value);
+  const excessive = valid && value > customer.remaining;
+  const balanceCents = Math.round(customer.remaining * 100);
+  const remaining = valid && !excessive ? (balanceCents - Math.round(value * 100)) / 100 : customer.remaining;
+  const today = businessISO();
+  const amountError = excessive ? "Сумма больше остатка долга" : "Введите сумму больше нуля с точностью до копейки";
 
   const save = () => {
     if (!valid || excessive) {
-      setValidationError(excessive ? "Сумма больше остатка долга" : "Введите сумму больше нуля");
+      setValidationError(amountError);
       return;
     }
-    onSave(customer, { customerId: customer.id, amount: value, method, date: date || undefined, note: note.trim() });
+    onSave(customer, { customerId: customer.id, expectedRemaining: customer.remaining, amount: value, method, date: date || undefined, note: note.trim() });
   };
 
   return (
@@ -113,8 +115,8 @@ function RepaymentForm({ customer, busy, error, onSave, onClose }) {
       <div className="debt-form-field">
         <label htmlFor="debt-payment-amount">Сколько вернул клиент</label>
         <div className="debt-amount-input"><input id="debt-payment-amount" value={amount} onChange={(event) => { setAmount(event.target.value); setValidationError(""); }} inputMode="decimal" disabled={busy} /><span>₽</span></div>
-        <div className="debt-amount-presets"><button type="button" disabled={busy} onClick={() => { setAmount(String(customer.remaining)); setValidationError(""); }}>Весь остаток</button>{customer.remaining > .01 && <button type="button" disabled={busy} onClick={() => { setAmount(String(Number((customer.remaining / 2).toFixed(2)))); setValidationError(""); }}>Половина</button>}</div>
-        {(!valid || excessive) && amount.trim() !== "" && <p className="debt-invalid" role="alert">{excessive ? "Сумма больше остатка долга" : "Введите сумму больше нуля"}</p>}
+        <div className="debt-amount-presets"><button type="button" disabled={busy} onClick={() => { setAmount(String(customer.remaining)); setValidationError(""); }}>Весь остаток</button>{customer.remaining > .01 && <button type="button" disabled={busy} onClick={() => { setAmount(String(Math.round(balanceCents / 2) / 100)); setValidationError(""); }}>Половина</button>}</div>
+        {(!valid || excessive) && amount.trim() !== "" && <p className="debt-invalid" role="alert">{amountError}</p>}
       </div>
       <div className="debt-methods" role="group" aria-label="Способ погашения">
         <button type="button" aria-pressed={method === "cash"} disabled={busy} onClick={() => setMethod("cash")}><Banknote size={18} />Наличные</button>
@@ -126,12 +128,13 @@ function RepaymentForm({ customer, busy, error, onSave, onClose }) {
         <input
           id="debt-payment-date"
           type="date"
+          max={today}
           value={date}
           onInput={(event) => setDate(event.currentTarget.value)}
           onChange={(event) => setDate(event.target.value)}
           disabled={busy}
         />
-        <p className="debt-help">Пустая дата — текущий момент. При выборе даты платёж будет записан за этот день.</p>
+        <p className="debt-help">Оставьте поле пустым для оплаты сейчас. Для прошлых платежей выберите рабочий день.</p>
       </div>
       <div className="debt-form-field"><label htmlFor="debt-payment-note">Комментарий<span>Необязательно</span></label><input id="debt-payment-note" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Например, часть долга за прошлую неделю" disabled={busy} /></div>
       <div className="debt-after-payment"><span>Останется после оплаты</span><strong>{formatMoney(remaining)} ₽</strong></div>
@@ -222,6 +225,8 @@ export default function DebtsPage() {
     if (sort === "age") return rows.sort((a, b) => (b.ageDays ?? -1) - (a.ageDays ?? -1));
     return rows.sort((a, b) => b.remaining - a.remaining || (b.lastActivity ?? 0) - (a.lastActivity ?? 0));
   }, [customers, query, filter, olderOnly, sort]);
+  const oldestVisible = visible.filter((customer) => customer.remaining > 0 && customer.ageDays !== null)
+    .sort((a, b) => b.ageDays - a.ageDays).slice(0, 5);
   const selectedCustomer = visible.find((customer) => customer.id === selectedId) || null;
   const payCustomer = customers.find((customer) => customer.id === payCustomerId) || null;
   const blocked = busy || loading || !!loadError;
@@ -286,7 +291,7 @@ export default function DebtsPage() {
 
   return (
     <div className="debts-page pb-nav sm:pb-10">
-      <WorkspaceHeading icon={FileText} title="Долги клиентов" description="Остатки и история расчётов с клиентами"
+      <WorkspaceHeading icon={FileText} title="Долги клиентов"
         actions={<>
             <button type="button" className="debt-button" onClick={() => load()} disabled={busy || loading} aria-label="Обновить долги"><RefreshCw size={17} className={loading ? "animate-spin" : ""} /><span>Обновить</span></button>
             <button type="button" className="debt-button" disabled={blocked || !settled.length} onClick={() => { setOperationError(""); setReview({ kind: "archive" }); }}><Archive size={16} /><span>Скрыть погашенных</span></button>
@@ -309,7 +314,7 @@ export default function DebtsPage() {
           <p>По клиентам в текущем списке</p>
         </div>
         <div>
-          <span><Clock size={16} />Первая открытая покупка</span>
+          <span><Clock size={16} />Самый старый долг</span>
           <strong className="debt-age-value">{oldest ? ageLabel(oldest.ageDays) : "—"}</strong>
           <p>{oldestCaption}</p>
         </div>
@@ -319,21 +324,24 @@ export default function DebtsPage() {
       <div className={`debts-body${selectedCustomer ? " has-selection" : ""}`}>
         <section className="debt-customers" ref={listRef} tabIndex={-1} aria-label="Список клиентов">
           <div className="debt-toolbar">
-            <label className="debt-search"><Search size={18} /><input aria-label="Найти клиента" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти клиента по имени…" disabled={busy} />{query && <button type="button" onClick={() => setQuery("")} disabled={busy} aria-label="Очистить поиск"><X size={16} /></button>}</label>
-            <select aria-label="Сортировка клиентов" value={sort} onChange={(event) => setSort(event.target.value)} disabled={busy}><option value="remaining">По остатку долга</option><option value="age">По давности покупки</option><option value="name">По имени</option></select>
+            <label className="debt-search"><Search size={18} /><input aria-label="Найти клиента" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти клиента" disabled={busy} />{query && <button type="button" onClick={() => setQuery("")} disabled={busy} aria-label="Очистить поиск"><X size={16} /></button>}</label>
+            <select aria-label="Сортировка клиентов" value={sort} onChange={(event) => setSort(event.target.value)} disabled={busy}><option value="remaining">По долгу</option><option value="age">По давности</option><option value="name">По имени</option></select>
           </div>
           <div className="debt-list-filters" role="group" aria-label="Фильтр клиентов">
-            {[{ key: "all", label: "Все", count: customers.length }, { key: "debtors", label: "С долгом", count: debtors.length }, { key: "paid", label: "Погашены", count: settled.length }].map(({ key, label, count }) => <button type="button" key={key} aria-pressed={filter === key} disabled={busy} onClick={() => { setFilter(key); setOlderOnly(false); }}>{label}<span>{count}</span></button>)}
+            {[{ key: "all", label: "Все", count: customers.length }, { key: "debtors", label: "С долгом", count: debtors.length }, { key: "paid", label: "Погашены", count: settled.length }].map(({ key, label, count }) => <button type="button" key={key} aria-pressed={!olderOnly && filter === key} disabled={busy} onClick={() => { setFilter(key); setOlderOnly(false); }}>{label}<span>{count}</span></button>)}
+            <button type="button" className="debt-age-filter" aria-pressed={olderOnly} disabled={busy} onClick={() => { setOlderOnly((value) => !value); setFilter("all"); }}><Clock size={14} />От 30 дней<b>{olderCount}</b>{olderOnly && <X size={13} />}</button>
           </div>
-          <button type="button" className="debt-age-filter" aria-pressed={olderOnly} disabled={busy} onClick={() => { setOlderOnly((value) => !value); setFilter("all"); }}><Clock size={14} /><span>Первая покупка 30+ дней назад</span><b>{olderCount}</b>{olderOnly && <X size={13} />}</button>
-          <div className="debt-list-heading"><h2>Клиенты<span>{visible.length}</span></h2></div>
+          <div className="debt-list-heading">
+            <h2>Клиенты<span>{visible.length}</span></h2>
+            {hasFilters && <button type="button" onClick={resetFilters} disabled={busy}>Сбросить <X size={14} /></button>}
+          </div>
           {loading && !hasLoaded ? (
             <div className="debt-customer-list" role="status" aria-label="Загрузка клиентов">{Array.from({ length: 4 }, (_, index) => <div key={index} className="debt-skeleton animate-pulse" />)}</div>
           ) : visible.length ? (
             <div className="debt-customer-list">
-              {visible.map((customer) => <button type="button" key={customer.id} className="debt-customer-row" aria-pressed={selectedCustomer?.id === customer.id} aria-label={`Открыть клиента ${customer.name}`} disabled={busy} onClick={() => selectCustomer(customer)}>
+              {visible.map((customer) => <button type="button" key={customer.id} className="debt-customer-row" data-state={customer.isPaid ? "paid" : customer.ageDays >= 30 ? "older" : "active"} aria-pressed={selectedCustomer?.id === customer.id} aria-label={`Открыть клиента ${customer.name}`} disabled={busy} onClick={() => selectCustomer(customer)}>
                 <span className="debt-avatar" aria-hidden="true">{initials(customer.name)}</span>
-                <span className="debt-customer-name"><strong>{customer.name}</strong><span>{customer.isPaid ? <><CheckCircle2 size={12} />Долг погашен</> : <><Clock size={12} />Первая покупка · {ageLabel(customer.ageDays).toLowerCase()}</>}</span><small>Покупок · {customer.records.length} / погашений · {customer.payments.length}</small></span>
+                <span className="debt-customer-name"><strong>{customer.name}</strong><span>{customer.isPaid ? <><CheckCircle2 size={12} />Долг погашен</> : <><Clock size={12} />{ageLabel(customer.ageDays)}</>}</span><small>Покупок · {customer.records.length} / погашений · {customer.payments.length}</small></span>
                 <span className="debt-customer-balance"><strong className={customer.isPaid ? "debt-positive" : ""}>{formatMoney(customer.remaining)}<small>₽</small></strong><span>Погашено {formatMoney(customer.paid)} ₽</span></span>
                 <span className="debt-row-indicator"><ChevronRight size={18} /></span>
               </button>)}
@@ -364,7 +372,7 @@ export default function DebtsPage() {
               )}
             </div>
           )}
-          <p className="debt-list-note">Давность считается от первой открытой покупки клиента. Погашения уменьшают его общий остаток.</p>
+          <p className="debt-list-note">Для расчёта давности погашения сначала покрывают старые покупки.</p>
         </section>
         <section className="debt-customer-detail" ref={ledgerRef} tabIndex={-1} aria-label="Карточка выбранного клиента">
           {selectedCustomer ? (
@@ -385,6 +393,18 @@ export default function DebtsPage() {
                 });
               }}
             />
+          ) : oldestVisible.length ? (
+            <div className="debt-priority">
+              <h2><Clock size={17} />Давность долга</h2>
+              <p>По первой непогашенной покупке</p>
+              {oldestVisible.map(customer => (
+                <button key={customer.id} type="button" onClick={() => selectCustomer(customer)} disabled={busy}>
+                  <span><strong>{customer.name}</strong><small>{formatDate(customer.firstOpenAt)}</small></span>
+                  <b className={customer.ageDays >= 30 ? "is-older" : undefined}>{ageLabel(customer.ageDays)}</b>
+                  <ChevronRight size={15} aria-hidden="true" />
+                </button>
+              ))}
+            </div>
           ) : (
             <div className="debt-detail-placeholder">
               <Users size={38} strokeWidth={1.3} />
@@ -407,7 +427,7 @@ export default function DebtsPage() {
             <div className="debt-review-content">
               <RotateCcw size={28} />
               <strong>{formatMoney(review.payment.amount)} ₽</strong>
-              <p>Погашение от {formatDate(review.payment.createdAt)} будет отменено. Остаток долга увеличится на эту сумму.{review.payment.method !== "transfer" ? " Наличные в кассе также пересчитаются." : ""}</p>
+              <p>Погашение от {formatDate(review.payment.createdAt)} будет отменено. Остаток долга увеличится на эту сумму.{review.payment.method !== "transfer" ? " Если платёж внесён в текущей смене, наличные пересчитаются." : ""}</p>
             </div>
           )}
           {operationError && <div className="debt-error" role="alert"><AlertTriangle size={16} /><span>{operationError}</span></div>}

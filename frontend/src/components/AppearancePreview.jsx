@@ -15,14 +15,14 @@ const PRODUCTS = [
   ['Круассан', 'Выпечка', 250, Croissant],
 ];
 
-export default function AppearancePreview({ device, appearance, showStatuses }) {
+export default function AppearancePreview({ device, showStatuses }) {
   const [view, setView] = useState('overview');
   const [paid, setPaid] = useState(false);
   const [query, setQuery] = useState('');
   const matches = PRODUCTS.filter(([name, category]) => `${name} ${category}`.toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
-    <div className={`ap-preview-frame ${device === 'phone' ? 'is-phone' : ''}`} data-glass={!!appearance.glass} data-glow={!!appearance.glow}>
+    <div className={`ap-preview-frame ${device === 'phone' ? 'is-phone' : ''}`}>
       <div className="ap-preview-app">
         <header className="ap-demo-header"><Store size={18} aria-hidden="true" /><strong>Noor Coffee</strong><small>Основная точка</small></header>
         <nav className="ap-demo-nav" aria-label="Экран предпросмотра">
@@ -33,15 +33,14 @@ export default function AppearancePreview({ device, appearance, showStatuses }) 
         {view === 'overview' ? <>
           <div className="ap-demo-title"><h3>Сводка</h3><span>Сегодня</span></div>
           <div className="ap-demo-metrics">
-            <article><span>Выручка <ArrowUpRight size={14} aria-hidden="true" /></span><strong>48 750 <small>₽</small></strong><p className="ap-success">+12,4% ко вчера</p></article>
-            <article><span>Чистая прибыль <Banknote size={14} aria-hidden="true" /></span><strong>18 240 <small>₽</small></strong><p>Маржа 37,4%</p></article>
+            <article><span>Выручка <ArrowUpRight size={14} aria-hidden="true" /></span><strong>48 750 <small>₽</small></strong><p className="ap-success">+12,4% за день</p></article>
+            <article><span>Валовая прибыль <Banknote size={14} aria-hidden="true" /></span><strong>18 240 <small>₽</small></strong><p>Маржа 37,4%</p></article>
           </div>
           <article className="ap-demo-chart">
             <div><h4>Динамика выручки</h4><span>Эта неделя</span></div>
             <svg viewBox="0 0 480 150" role="img" aria-label="Пример графика выручки за неделю">
               {[25, 65, 105, 145].map(y => <line key={y} x1="0" y1={y} x2="480" y2={y} stroke="var(--ui-rule, var(--border))" />)}
-              <path d="M0 121L80 84L160 106L240 57L320 67L400 32L480 15" fill="none" stroke="var(--ap-accent)" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
-              <path d="M0 135L80 118L160 129L240 102L320 108L400 88L480 83" fill="none" stroke="var(--brand-2)" strokeOpacity=".65" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+              <path d="M0 121C28 111 53 84 80 84S133 106 160 106S213 57 240 57S294 67 320 67S373 40 400 32S454 26 480 15" fill="none" stroke="var(--ap-accent)" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
             </svg>
             <div className="ap-demo-axis">{['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(day => <span key={day}>{day}</span>)}</div>
           </article>

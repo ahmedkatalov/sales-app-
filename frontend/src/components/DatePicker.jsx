@@ -60,7 +60,7 @@ export default function DatePicker({ value, onChange, placeholder = "дд.мм.�
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className={`flex w-full items-center justify-between gap-2 rounded-xl border bg-slate-950/60 px-3 py-2.5 text-left text-sm font-bold outline-none transition ${open ? "border-blue-400/60 ring-4 ring-blue-500/10" : "border-white/[0.08] hover:border-white/20"} ${value ? "text-white" : "text-slate-500"}`}
+        className={`flex w-full items-center justify-between gap-2 rounded-xl border bg-[var(--field)] px-3 py-2.5 text-left text-sm font-bold focus-visible:outline-2 focus-visible:outline-[var(--ui-focus)] transition ${open ? "border-[var(--ui-focus)]" : "border-[var(--border)] hover:border-[var(--ui-focus)]"} ${value ? "text-white" : "text-slate-500"}`}
       >
         <span className="truncate">{value ? fmtRu(value) : placeholder}</span>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-slate-400">
@@ -69,11 +69,11 @@ export default function DatePicker({ value, onChange, placeholder = "дд.мм.�
       </button>
 
       {open && (
-        <div className={`absolute top-full z-50 mt-2 w-[280px] rounded-2xl border border-white/[0.08] bg-[#0d1424] p-3 shadow-lg shadow-black/60 ${align === "right" ? "right-0" : "left-0"}`}>
+        <div className={`absolute top-full z-50 mt-2 w-[280px] rounded-2xl border border-[var(--border)] bg-[var(--surface-opaque)] p-3 ${align === "right" ? "right-0" : "left-0"}`}>
           <div className="mb-2 flex items-center justify-between">
-            <button type="button" onClick={() => shiftMonth(-1)} aria-label="Предыдущий месяц" className="flex h-8 w-8 items-center justify-center rounded-lg text-lg font-semibold text-slate-300 transition hover:bg-white/10 active:scale-90">‹</button>
+            <button type="button" onClick={() => shiftMonth(-1)} aria-label="Предыдущий месяц" className="flex h-8 w-8 items-center justify-center rounded-lg text-lg font-semibold text-slate-300 transition hover:bg-[var(--surface-hover)] active:scale-90">‹</button>
             <span className="text-sm font-semibold text-white">{MONTHS[view.getMonth()]} {view.getFullYear()}</span>
-            <button type="button" onClick={() => shiftMonth(1)} aria-label="Следующий месяц" className="flex h-8 w-8 items-center justify-center rounded-lg text-lg font-semibold text-slate-300 transition hover:bg-white/10 active:scale-90">›</button>
+            <button type="button" onClick={() => shiftMonth(1)} aria-label="Следующий месяц" className="flex h-8 w-8 items-center justify-center rounded-lg text-lg font-semibold text-slate-300 transition hover:bg-[var(--surface-hover)] active:scale-90">›</button>
           </div>
 
           <div className="mb-1 grid grid-cols-7 gap-1">
@@ -88,10 +88,10 @@ export default function DatePicker({ value, onChange, placeholder = "дд.мм.�
                 onClick={() => pick(d)}
                 className={`flex h-9 items-center justify-center rounded-lg text-sm font-bold transition active:scale-90 ${
                   sameDay(d, selected)
-                    ? "bg-indigo-600 text-white "
+                    ? "bg-[var(--ui-primary-bg)] text-[var(--ui-primary-ink)]"
                     : sameDay(d, today)
-                    ? "border border-blue-400/40 text-blue-200 hover:bg-white/10"
-                    : "text-slate-200 hover:bg-white/10"
+                    ? "border border-[var(--ui-accent)] text-[var(--ui-accent)] hover:bg-[var(--surface-hover)]"
+                    : "text-slate-200 hover:bg-[var(--surface-hover)]"
                 }`}
               >
                 {d.getDate()}
@@ -100,8 +100,8 @@ export default function DatePicker({ value, onChange, placeholder = "дд.мм.�
           </div>
 
           <div className="mt-2 flex items-center justify-between border-t border-white/[0.08] pt-2">
-            <button type="button" onClick={() => { onChange?.(""); setOpen(false); }} className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-400 transition hover:bg-white/10 hover:text-white">Очистить</button>
-            <button type="button" onClick={() => pick(new Date())} className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-blue-300 transition hover:bg-white/10">Сегодня</button>
+            <button type="button" onClick={() => { onChange?.(""); setOpen(false); }} className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-400 transition hover:bg-[var(--surface-hover)] hover:text-white">Очистить</button>
+            <button type="button" onClick={() => pick(new Date())} className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-blue-300 transition hover:bg-[var(--surface-hover)]">Сегодня</button>
           </div>
         </div>
       )}

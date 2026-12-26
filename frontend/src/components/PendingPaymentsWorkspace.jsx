@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { del, get, post } from "../api";
 import { businessISO, formatMoney, num, prettyName } from "../utils/format";
+import { cashPayment } from "../utils/checkout";
 import Modal from "./Modal";
 import PurchaseReceiptDialog from "./PurchaseReceiptDialog";
 import "./PendingPaymentsWorkspace.css";
@@ -38,8 +39,6 @@ const itemsOf = (sale) => Array.isArray(sale.items) ? sale.items : [];
 const quantityOf = (item) => num(item.qty ?? item.quantity ?? 1);
 const itemTotal = (item) => num(item.total ?? num(item.price) * quantityOf(item));
 const sellerOf = (sale) => sale.employeeName || sale.sellerName || sale.seller_name || "Продавец не указан";
-const parseAmount = (value) => Number(String(value).trim().replace(/\s/g, "").replace(",", "."));
-
 function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, onConfirm, onAddItems, onCancel, onBack, onClearError }) {
   const [method, setMethod] = useState("cash");
   const [cashGiven, setCashGiven] = useState("");
@@ -47,10 +46,7 @@ function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, on
   const [validationError, setValidationError] = useState("");
   const disabled = busy || blocked;
   const total = num(sale.total);
-  const received = cashGiven === "" ? total : parseAmount(cashGiven);
-  const validAmount = Number.isFinite(received) && received >= 0;
-  const change = received - total;
-  const insufficient = validAmount && change < -0.005;
+  const { received, validAmount, change, insufficient } = cashPayment(total, cashGiven);
   const items = itemsOf(sale);
   const discount = num(sale.discountAmount ?? sale.discount_amount);
   const subtotal = num(sale.subtotal ?? items.reduce((sum, item) => sum + itemTotal(item), 0));
@@ -84,6 +80,9 @@ function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, on
           <h2>Чек №{sale.id}</h2>
           <div className="pending-receipt-meta"><span>{sellerOf(sale)}</span><span>{dateLabel(sale)}</span></div>
         </div>
+        <span className={`pending-status${waitingMs(sale, now) >= 30 * 60000 ? " is-long" : ""}`}>
+          <Clock size={14} />{waitingLabel(waitingMs(sale, now))}
+        </span>
       </div>
       <div className="pending-detail-total">
         <div><span>К оплате</span><strong>{formatMoney(total)}<small>₽</small></strong></div>
@@ -91,7 +90,6 @@ function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, on
           <Plus size={17} />Дополнить заказ
         </button>
       </div>
-      <div className="pending-status"><Clock size={14} />Ожидает · {waitingLabel(waitingMs(sale, now)).toLowerCase()}</div>
       <div className="pending-receipt-items" aria-label="Состав чека">
         {items.length ? items.map((item, index) => (
           <div key={`${item.productId || "custom"}-${index}`}>
@@ -230,7 +228,7 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
     if (operationRef.current) return;
     setSelectedId(sale.id);
     setActionError(null);
-    if (embedded && window.matchMedia("(min-width: 901px)").matches) {
+    if (window.matchMedia("(min-width: 901px)").matches) {
       detailRef.current?.scrollTo({ top: 0, behavior: "auto" });
       return;
     }
@@ -267,6 +265,7 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
     let refresh = false;
     try {
       const paid = await post(`/pending-sales/${sale.id}/confirm`, { ...payment, revision: sale.revision ?? 0 });
+      if (!paid?.id || !Number.isFinite(paid.total)) throw new Error("Оплата не подтверждена. Проверьте чек в продажах.");
       removeFromQueue(sale.id);
       setSuccess(`Чек №${sale.id} оплачен · ${formatMoney(paid?.total ?? sale.total)} ₽ · ${payment.paymentType === "cash" ? "наличные" : "перевод"}`);
       if (paid?.receipt) setPurchaseReceipt(paid.receipt);
@@ -324,9 +323,9 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
       />}
       <div className="pending-overview">
         <dl className="pending-metrics" aria-label="Сводка ожидания">
-          <div><dt>В ожидании</dt><dd>{!hasLoaded ? "—" : queue.length}<small>чеков</small></dd></div>
-          <div><dt>К получению</dt><dd>{!hasLoaded ? "—" : formatMoney(totalWaiting)}<small>₽</small></dd></div>
-          <div><dt>Дольше всех</dt><dd>{oldest ? waitingLabel(waitingMs(oldest, now)) : "—"}</dd></div>
+          <div><dt><Receipt size={16} aria-hidden="true" />Чеков в очереди</dt><dd>{!hasLoaded ? "—" : queue.length}</dd></div>
+          <div><dt><Banknote size={16} aria-hidden="true" />К получению</dt><dd>{!hasLoaded ? "—" : formatMoney(totalWaiting)}<small>₽</small></dd></div>
+          <div><dt><Clock size={16} aria-hidden="true" />Дольше всех</dt><dd>{oldest ? waitingLabel(waitingMs(oldest, now)) : "—"}</dd></div>
         </dl>
         {embedded && refreshButton}
       </div>
@@ -338,7 +337,7 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
           <div className="pending-queue-header">
             <h2>Очередь <small>{visible.length}</small></h2>
             <div className="pending-queue-toolbar">
-              <label className="pending-search"><Search size={17} /><input aria-label="Поиск отложенного чека" placeholder="Номер, товар или продавец…" value={query} onChange={(event) => setQuery(event.target.value)} disabled={busy} />{query && <button type="button" onClick={() => setQuery("")} disabled={busy} aria-label="Очистить поиск"><X size={16} /></button>}</label>
+              <label className="pending-search"><Search size={17} /><input aria-label="Поиск отложенного чека" placeholder="Поиск чека…" title="По номеру, товару или продавцу" value={query} onChange={(event) => setQuery(event.target.value)} disabled={busy} />{query && <button type="button" onClick={() => setQuery("")} disabled={busy} aria-label="Очистить поиск"><X size={16} /></button>}</label>
               <select aria-label="Сортировка чеков" value={sort} onChange={(event) => setSort(event.target.value)} disabled={busy}><option value="oldest">Сначала старые</option><option value="newest">Сначала новые</option><option value="amount">По сумме</option></select>
             </div>
           </div>
@@ -363,11 +362,11 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
                         {items.length ? items.slice(0, 2).map((item) => `${prettyName(item.name || item.productName)} × ${quantityOf(item)}`).join(" · ") : "Состав не сохранён"}
                         {items.length > 2 ? ` · ещё ${items.length - 2}` : ""}
                       </p>
-                      <span className="pending-ticket-seller"><UserRound size={13} />{sellerOf(sale)}</span>
+                      <span className="pending-ticket-seller"><UserRound size={13} />{sellerOf(sale)}<span>{dateLabel(sale)}</span></span>
                     </div>
                     <div className="pending-ticket-money">
                       <strong>{formatMoney(sale.total)}<small>₽</small></strong>
-                      <span className={`pending-age${age >= 30 * 60000 ? " is-long" : ""}`} title={dateLabel(sale)}>{waitingLabel(age)}</span>
+                      <span className={`pending-age${age >= 30 * 60000 ? " is-long" : ""}`} title={dateLabel(sale)}><Clock size={12} />{waitingLabel(age)}</span>
                     </div>
                     <span className="pending-select-indicator" aria-hidden="true">{selected ? <Check size={17} /> : <ChevronRight size={17} />}</span>
                   </button>

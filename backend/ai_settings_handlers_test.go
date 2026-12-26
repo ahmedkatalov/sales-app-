@@ -15,8 +15,8 @@ import (
 
 func aiString(s string) *string { return &s }
 func TestAIProviderKeyIsolation(t *testing.T) {
-	cur := aiConfig{APIKey: "test-odirouter-private-key", Model: "test-model", BaseURL: aiProviderURLs["odirouter"]}
-	cfg, err := resolveAISettings(cur, aiSettingsInput{Provider: "odirouter", Model: aiString("new-model")}, true)
+	cur := aiConfig{APIKey: "test-openai-private-key", Model: "test-model", BaseURL: aiProviderURLs["openai"]}
+	cfg, err := resolveAISettings(cur, aiSettingsInput{Provider: "openai", Model: aiString("new-model")}, true)
 	if err != nil || cfg.APIKey != cur.APIKey || cfg.Model != "new-model" {
 		t.Fatalf("same-provider model change failed: %v", err)
 	}
@@ -121,15 +121,15 @@ func aiSettingsTestRequest(router *gin.Engine, method, path, body string) *httpt
 
 func TestAISettingsDraftSaveAndRestart(t *testing.T) {
 	tdb := aiSettingsTestDB(t)
-	cfg := aiConfig{APIKey: "test-private-initial-key", Model: "initial-model", BaseURL: aiProviderURLs["odirouter"]}
+	cfg := aiConfig{APIKey: "test-private-initial-key", Model: "initial-model", BaseURL: aiProviderURLs["openai"]}
 	aiConfigSnapshot.Store(&cfg)
 	calls := 0
 	aiSettingsClient = &http.Client{Transport: aiTestTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
 		body := `{"choices":[{"message":{"content":"OK"}}]}`
 		if strings.Contains(r.URL.Path, "/models") {
-			if r.URL.Path != "/v1/models/catalog" || r.URL.Query().Get("category") != "llm" || r.URL.Query().Get("page") != "2" {
-				t.Error("wrong OdiRouter catalog URL")
+			if r.URL.String() != aiProviderURLs["openai"]+"/models" || r.Header.Get("Authorization") != "Bearer "+cfg.APIKey {
+				t.Error("wrong catalog URL or credentials")
 			}
 			body = `{"data":[{"id":"new-model","category":"llm","input_modalities":["image","text"]}],"total":101}`
 		} else {
@@ -172,7 +172,7 @@ func TestAISettingsDraftSaveAndRestart(t *testing.T) {
 	if currentAIConfig() != cfg || wsCount(t, tdb, "SELECT count(*) FROM ai_account_settings") != 0 {
 		t.Fatal("testing a draft changed active/saved settings")
 	}
-	result = request("POST", "/settings/ai/models", `{"provider":"odirouter","page":2}`)
+	result = request("POST", "/settings/ai/models", `{"provider":"openai","query":"new"}`)
 	if result.Code != 200 || !strings.Contains(result.Body.String(), `"vision":true`) {
 		t.Fatalf("catalog failed: %s", result.Body.String())
 	}
@@ -221,5 +221,102 @@ func TestAIExpenseUsesSavedConnection(t *testing.T) {
 	result, err := callOpenAIExpenseParser(context.Background(), currentAIConfig(), "Test expense 25")
 	if err != nil || result.Amount != 25 {
 		t.Fatalf("configured expense parser failed: %v %+v", err, result)
+	}
+}
+
+func TestAIProviderMigration(t *testing.T) {
+	aiSettingsTestDB(t)
+	cfg := aiConfig{BaseURL: aiProviderURLs["odirouter"], APIKey: "private-old-router-key", Model: "legacy"}
+	aiConfigSnapshot.Store(&cfg)
+	user := 1
+	router := aiSettingsTestRouter(&user)
+	calls := 0
+	aiSettingsClient = &http.Client{Transport: aiTestTransport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.URL.String() != aitunnelPublicModels || req.Header.Get("Authorization") != "" {
+			t.Fatal("credentials sent during provider migration")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"test-model":{"modalities":{"input":["text"],"output":["text"]}}}`))}, nil
+	})}
+	saved := aiSettingsTestRequest(router, "GET", "/settings/ai", "")
+	if saved.Code != 200 || !strings.Contains(saved.Body.String(), "odirouter") || strings.Contains(saved.Body.String(), cfg.APIKey) {
+		t.Fatal("old settings not safely visible")
+	}
+	for _, request := range []struct{ path, body string }{
+		{"test", `{}`}, {"models", `{}`}, {"test", `{"provider":"aitunnel","model":"test-model"}`},
+		{"test", `{"provider":"aitunnel","apiKey":"sk-aitunnel-mgmt-fake"}`},
+		{"test", `{"provider":"openrouter","apiKey":"sk-aitunnel-fake"}`},
+	} {
+		if r := aiSettingsTestRequest(router, "POST", "/settings/ai/"+request.path, request.body); r.Code != 400 || calls != 0 {
+			t.Fatal("unsafe request accepted")
+		}
+	}
+	r := aiSettingsTestRequest(router, "POST", "/settings/ai/models", `{"provider":"aitunnel"}`)
+	if r.Code != 200 || calls != 1 || !strings.Contains(r.Body.String(), "test-model") {
+		t.Fatalf("public catalog failed: %s", r.Body.String())
+	}
+	if r := aiSettingsTestRequest(router, "PUT", "/settings/ai", `{"provider":"aitunnel","apiKey":"sk-aitunnel-fake","model":"test-model"}`); r.Code != 200 {
+		t.Fatal("failed to migrate provider")
+	}
+}
+
+func TestAICompanyBillingFlow(t *testing.T) {
+	tdb := aiSettingsTestDB(t)
+	wsExec(t, tdb, aiLimitsSchema)
+	wsExec(t, tdb, aiUsageSchema)
+	aiConfigSnapshot.Store(&aiConfig{BaseURL: aiProviderURLs["openai"], Model: "gpt-4o-mini"})
+	id := 1
+	router := aiSettingsTestRouter(&id)
+	router.GET("/settings/ai/usage", getAIUsage)
+	router.POST("/settings/ai/balance", getAIBalance)
+	router.PUT("/settings/ai/limits", setAILimits)
+	modelCalls := 0
+	aiSettingsClient = &http.Client{Transport: aiTestTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Header.Get("Authorization") != "Bearer sk-aitunnel-test" {
+			t.Fatal("wrong API key")
+		}
+		body := `{"balance":123.45,"budget":40.5}`
+		switch req.URL.String() {
+		case aiProviderURLs["aitunnel"] + "/chat/completions":
+			modelCalls++
+			body = `{"choices":[{"message":{"content":"OK"}}],"usage":{"cost_rub":"1.20","prompt_tokens":12,"completion_tokens":2}}`
+		case aiProviderURLs["aitunnel"] + "/aitunnel/balance":
+			if req.Method != "GET" {
+				t.Fatal("wrong balance method")
+			}
+		default:
+			t.Fatal("wrong provider endpoint")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	request := func(method, path, payload string) string {
+		t.Helper()
+		result := aiSettingsTestRequest(router, method, "/settings/ai"+path+"?accountId=20", payload)
+		if result.Code != 200 || strings.Contains(result.Body.String(), "sk-aitunnel-test") {
+			t.Fatalf("%s %s failed: %s", method, path, result.Body)
+		}
+		return result.Body.String()
+	}
+	request("PUT", "", `{"provider":"aitunnel","model":"claude-sonnet-4.6","apiKey":"sk-aitunnel-test","accountId":20}`)
+	request("PUT", "/limits", `{"dailyRub":1,"monthlyRub":0,"accountId":20}`)
+	if got := request("POST", "/test", `{}`); !strings.Contains(got, `"ok":true`) {
+		t.Fatal(got)
+	}
+	if got := request("POST", "/test", `{}`); !strings.Contains(got, "дневной лимит") {
+		t.Fatal(got)
+	}
+	if got := request("POST", "/balance", `{}`); !strings.Contains(got, `"amount":123.45`) || !strings.Contains(got, `"budget":40.5`) {
+		t.Fatal(got)
+	}
+	if modelCalls != 1 {
+		t.Fatal("extra billable requests")
+	}
+	var stats aiUsageReport
+	if err := json.Unmarshal([]byte(request("GET", "/usage", "")), &stats); err != nil || stats.Total.Calls != 1 || stats.Total.TotalTokens != 14 || stats.Today.CostRub == nil || *stats.Today.CostRub != 1.20 {
+		t.Fatal("charge or token count missing")
+	}
+	id = 3
+	if got := request("GET", "/usage", ""); strings.Contains(got, "claude-sonnet") {
+		t.Fatal("usage visible outside company")
 	}
 }

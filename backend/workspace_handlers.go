@@ -26,6 +26,8 @@ func deleteWorkspaceDataTx(tx *sql.Tx, dataID int) error {
 		`DELETE FROM folders WHERE account_id = ?`,
 		`DELETE FROM pending_sale_reservations WHERE account_id = ?`,
 		`DELETE FROM pending_sales WHERE account_id = ?`,
+		`DELETE FROM online_orders WHERE account_id = ?`,
+		`DELETE FROM pending_sale_requests WHERE account_id = ?`,
 		`DELETE FROM stock_batches WHERE account_id = ?`,
 		`DELETE FROM warehouse_movements WHERE account_id = ?`,
 		`DELETE FROM product_recipes WHERE account_id = ?`,
@@ -138,9 +140,7 @@ func createWorkspace(c *gin.Context) {
 		return
 	}
 
-	if req.AccountID == 0 {
-		req.AccountID = ownerAccountID(c)
-	}
+	req.AccountID = ownerAccountID(c)
 
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" {

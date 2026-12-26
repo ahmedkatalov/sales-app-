@@ -12,7 +12,6 @@ html:root .smart-modal-panel {
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--ui-radius-lg);
-  box-shadow: var(--ui-shadow-float);
   isolation: isolate;
   animation: modal-rise .2s cubic-bezier(.18,.76,.28,1);
 }
@@ -28,16 +27,17 @@ html:root .smart-modal-panel {
   background: var(--surface);
   border-bottom: 1px solid var(--ui-rule);
 }
-.app-modal-heading h2 { color: var(--text); font-size: 1.17rem; font-weight: 670; line-height: 1.2; letter-spacing: -.02em; }
-.app-modal-heading p { color: var(--text-muted); font-size: .72rem; line-height: 1.3; margin-bottom: .25rem; }
+.app-modal-heading h2 { color: var(--text); font-size: 1.26rem; font-weight: 640; line-height: 1.2; letter-spacing: -.02em; }
+.app-modal-heading p { color: var(--text-muted); font-size: .75rem; line-height: 1.3; margin-bottom: .25rem; }
 .app-modal-close {
   display: grid;
   place-items: center;
   flex: 0 0 auto;
   width: max(40px, 2.5rem);
   height: max(40px, 2.5rem);
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   border-radius: var(--ui-radius);
+  background: var(--surface-2);
   color: var(--text-muted);
 }
 .app-modal-close:hover { background: var(--surface-hover); color: var(--text); }
@@ -64,7 +64,7 @@ html:root .smart-modal-panel {
 .smart-modal-panel.legacy-light :is(.text-slate-700, .text-slate-600, .text-slate-500, .text-slate-400) { color: var(--text-muted) !important; }
 .smart-modal-panel.legacy-light :is(.border, .border-t, .border-b, .border-y, .border-slate-100, .border-slate-200) { border-color: var(--border) !important; }
 .smart-modal-panel.legacy-light .divide-y > :not([hidden]) ~ :not([hidden]) { border-color: var(--border); }
-.smart-modal-panel.legacy-light :is(.bg-blue-50, .bg-emerald-50, .bg-red-50, .bg-yellow-50) { background: color-mix(in srgb, var(--modal-tint) 13%, transparent) !important; }
+.smart-modal-panel.legacy-light :is(.bg-blue-50, .bg-emerald-50, .bg-red-50, .bg-yellow-50) { background: color-mix(in srgb, var(--modal-tint) 13%, var(--surface)) !important; }
 .smart-modal-panel.legacy-light .bg-blue-50 { --modal-tint: var(--brand); }
 .smart-modal-panel.legacy-light .bg-emerald-50 { --modal-tint: var(--color-emerald-400); }
 .smart-modal-panel.legacy-light .bg-red-50 { --modal-tint: var(--color-rose-400); }
@@ -81,8 +81,8 @@ html:root .smart-modal-panel {
 .smart-modal-panel.legacy-light :is(input, textarea)::placeholder { color: var(--text-muted) !important; }
 .smart-modal-panel.legacy-light :is(input, select, textarea, .input):focus {
   border-color: var(--ui-focus) !important;
-  outline: 2px solid var(--ui-focus);
-  outline-offset: 1px;
+  outline: 1px solid var(--ui-focus);
+  outline-offset: -2px;
 }
 .smart-modal-panel.legacy-light .btn-white:hover { background: var(--surface-hover) !important; }
 .smart-modal-panel.legacy-light .btn-blue { background: var(--ui-primary-bg) !important; color: var(--ui-primary-ink) !important; }

@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,6 +38,8 @@ var aiSettingsClient = directHTTPClient(25 * time.Second)
 var buildAIVPNTransport = newAIVPNTransport
 
 var aiProviderURLs = map[string]string{
+	"aitunnel":   "https://api.aitunnel.ru/v1",
+	"anthropic":  "https://api.anthropic.com/v1",
 	"openrouter": "https://openrouter.ai/api/v1",
 	"odirouter":  "https://api.odirouter.ai/v1",
 	"openai":     "https://api.openai.com/v1",
@@ -52,19 +53,41 @@ func aiProvider(base string) string {
 	}
 	return "custom"
 }
+func aiDefaultModel(base string) string {
+	switch aiProvider(base) {
+	case "aitunnel":
+		return "claude-sonnet-4.6"
+	case "anthropic":
+		return "claude-sonnet-4-6"
+	case "openrouter":
+		return "openai/gpt-4o-mini"
+	default:
+		return "gpt-4o-mini"
+	}
+}
+func aiKeyProvider(key string) string {
+	switch {
+	case strings.HasPrefix(key, "sk-aitunnel-"):
+		return "aitunnel"
+	case strings.HasPrefix(key, "sk-ant-"):
+		return "anthropic"
+	case strings.HasPrefix(key, "sk-or-"):
+		return "openrouter"
+	case strings.HasPrefix(key, "sk-proj-"):
+		return "openai"
+	}
+	return ""
+}
 func defaultAIConfig() aiConfig {
 	cfg := aiConfig{APIKey: strings.TrimSpace(os.Getenv("OPENAI_API_KEY")), Model: strings.TrimSpace(os.Getenv("OPENAI_MODEL")), BaseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("OPENROUTER_BASE_URL")), "/"), VPNMode: aiRouteDefault}
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = aiProviderURLs["openai"]
-		if strings.HasPrefix(cfg.APIKey, "sk-or-") {
-			cfg.BaseURL = aiProviderURLs["openrouter"]
+		if provider := aiKeyProvider(cfg.APIKey); provider != "" {
+			cfg.BaseURL = aiProviderURLs[provider]
 		}
 	}
 	if cfg.Model == "" {
-		cfg.Model = "gpt-4o-mini"
-		if aiProvider(cfg.BaseURL) == "openrouter" {
-			cfg.Model = "openai/gpt-4o-mini"
-		}
+		cfg.Model = aiDefaultModel(cfg.BaseURL)
 	}
 	return cfg
 }
@@ -89,10 +112,7 @@ func applyAISettingsFromDB() {
 		}
 	}
 	if strings.TrimSpace(model) == "" && strings.TrimSpace(os.Getenv("OPENAI_MODEL")) == "" {
-		cfg.Model = "gpt-4o-mini"
-		if aiProvider(cfg.BaseURL) == "openrouter" {
-			cfg.Model = "openai/gpt-4o-mini"
-		}
+		cfg.Model = aiDefaultModel(cfg.BaseURL)
 	}
 	aiConfigSnapshot.Store(&cfg)
 }
@@ -174,7 +194,6 @@ type aiSettingsInput struct {
 	VPNKey       string  `json:"vpnKey"`
 	RemoveVPNKey bool    `json:"removeVPNKey"`
 	Query        string  `json:"query"`
-	Page         int     `json:"page"`
 }
 
 func bindAISettings(c *gin.Context, input *aiSettingsInput) bool {
@@ -186,7 +205,13 @@ func bindAISettings(c *gin.Context, input *aiSettingsInput) bool {
 	return true
 }
 
+const retiredOdiRouter = "OdiRouter прекратил работу 25 декабря 2026 года. Выберите другой сервис в настройках ИИ и введите его ключ."
+
 func resolveAISettings(cur aiConfig, in aiSettingsInput, needModel bool) (aiConfig, error) {
+	return resolveAIConnection(cur, in, needModel, false)
+}
+
+func resolveAIConnection(cur aiConfig, in aiSettingsInput, needModel, catalog bool) (aiConfig, error) {
 	next := cur
 	if in.BaseURL != nil {
 		next.BaseURL = strings.TrimSpace(*in.BaseURL)
@@ -208,6 +233,10 @@ func resolveAISettings(cur aiConfig, in aiSettingsInput, needModel bool) (aiConf
 	if err != nil {
 		return next, err
 	}
+	if aiProvider(next.BaseURL) == "odirouter" {
+		return next, errors.New(retiredOdiRouter)
+	}
+	publicCatalog := catalog && aiProvider(next.BaseURL) == "aitunnel"
 	if in.Model != nil {
 		next.Model = strings.TrimSpace(*in.Model)
 	}
@@ -218,14 +247,25 @@ func resolveAISettings(cur aiConfig, in aiSettingsInput, needModel bool) (aiConf
 	if key != "" {
 		next.APIKey = key
 		next.OwnAPIKey = true
+	} else if next.BaseURL != cur.BaseURL && publicCatalog {
+		next.APIKey, next.OwnAPIKey = "", false
 	} else if next.BaseURL != cur.BaseURL {
 		return next, errors.New("Для другого провайдера или API-адреса введите его API-ключ.")
 	}
-	if next.APIKey == "" {
+	if next.APIKey == "" && !publicCatalog {
 		return next, errors.New("Введите API-ключ провайдера.")
+	}
+	if needModel && (strings.HasPrefix(next.Model, "sk-") || next.Model == next.APIKey) {
+		return next, errors.New("В поле модели укажите её ID. API-ключ вводится отдельно.")
 	}
 	if strings.ContainsAny(next.APIKey, "\r\n") || strings.Contains(next.APIKey, "…") || strings.Contains(next.APIKey, "••") {
 		return next, errors.New("Введите полный API-ключ, а не его маску.")
+	}
+	if strings.HasPrefix(next.APIKey, "sk-aitunnel-mgmt-") {
+		return next, errors.New("Используйте обычный API-ключ AITUNNEL. Ключ управления не подходит для работы с моделями.")
+	}
+	if provider, expected := aiProvider(next.BaseURL), aiKeyProvider(next.APIKey); provider != "custom" && expected != "" && provider != expected {
+		return next, errors.New("Ключ относится к другому провайдеру. Проверьте выбор сервиса.")
 	}
 	if in.VPNMode != nil {
 		next.VPNMode = strings.TrimSpace(*in.VPNMode)
@@ -269,6 +309,7 @@ func resolveAISettings(cur aiConfig, in aiSettingsInput, needModel bool) (aiConf
 	return next, nil
 }
 func getAISettings(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	cfg, ok := loadAIConfig(c, true)
 	if !ok {
 		return
@@ -319,6 +360,14 @@ func doAIRequest(req *http.Request, cfg aiConfig, timeout time.Duration) (*http.
 }
 
 func doAIRequestWithClient(req *http.Request, cfg aiConfig, base *http.Client) (*http.Response, error) {
+	if aiProvider(cfg.BaseURL) == "odirouter" {
+		return nil, errors.New(retiredOdiRouter)
+	}
+	if req.Method == http.MethodPost {
+		if err := checkAILimits(req.Context(), cfg); err != nil {
+			return nil, err
+		}
+	}
 	client := *base
 	switch cfg.VPNMode {
 	case "", aiRouteDefault:
@@ -337,8 +386,19 @@ func doAIRequestWithClient(req *http.Request, cfg aiConfig, base *http.Client) (
 		return nil, errors.New("Проверьте способ подключения в настройках ИИ.")
 	}
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+	isAnthropic := aiProvider(cfg.BaseURL) == "anthropic"
+	if isAnthropic {
+		var err error
+		req, err = anthropicRequest(req, cfg)
+		if err != nil {
+			return nil, err
+		}
+	}
 	resp, err := client.Do(req)
 	if err == nil {
+		if isAnthropic {
+			return anthropicResponse(resp)
+		}
 		return resp, nil
 	}
 	if cfg.VPNMode == aiRouteVPN {
@@ -389,6 +449,9 @@ func aiSettingsRequest(ctx context.Context, cfg aiConfig, method, path string, b
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, errors.New(aiProviderErrorText(cfg, resp.StatusCode, data))
 	}
+	if method == http.MethodPost && path == "/chat/completions" {
+		recordAIUsage(cfg, cfg.Model, resp, data)
+	}
 	return data, nil
 }
 func testAISettings(c *gin.Context) {
@@ -407,12 +470,11 @@ func testAISettings(c *gin.Context) {
 	}
 	// Draft values are tested without changing the active connection.
 	body := map[string]any{"model": cfg.Model, "messages": []map[string]string{{"role": "user", "content": "Reply OK."}}, "max_tokens": 16}
+	start := time.Now()
 	data, err := aiSettingsRequest(c.Request.Context(), cfg, http.MethodPost, "/chat/completions", body)
 	if err == nil {
-		var response struct {
-			Choices []json.RawMessage `json:"choices"`
-		}
-		if json.Unmarshal(data, &response) != nil || len(response.Choices) == 0 {
+		var response openAIResponse
+		if json.Unmarshal(data, &response) != nil || len(response.Choices) == 0 || strings.TrimSpace(response.Choices[0].Message.Content) == "" {
 			err = errors.New("Провайдер не вернул ответ модели в формате Chat Completions.")
 		}
 	}
@@ -420,14 +482,17 @@ func testAISettings(c *gin.Context) {
 		c.JSON(200, gin.H{"ok": false, "error": err.Error()})
 		return
 	}
-	c.JSON(200, gin.H{"ok": true, "model": cfg.Model, "provider": aiProvider(cfg.BaseURL)})
+	c.JSON(200, gin.H{"ok": true, "latencyMs": time.Since(start).Milliseconds(), "model": cfg.Model, "provider": aiProvider(cfg.BaseURL)})
 }
 
 type aiCatalogModel struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	ContextLength int    `json:"contextLength"`
-	Vision        bool   `json:"vision"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	ContextLength int      `json:"contextLength"`
+	Vision        bool     `json:"vision"`
+	InputRub      *float64 `json:"inputRub,omitempty"`
+	OutputRub     *float64 `json:"outputRub,omitempty"`
+	Tiered        bool     `json:"tiered,omitempty"`
 }
 
 func parseAIModelCatalog(data []byte) ([]aiCatalogModel, int, error) {
@@ -476,7 +541,7 @@ func parseAIModelCatalog(data []byte) ([]aiCatalogModel, int, error) {
 			name = m.ID
 		}
 		seen[m.ID] = true
-		out = append(out, aiCatalogModel{m.ID, name, m.ContextLength, vision})
+		out = append(out, aiCatalogModel{ID: m.ID, Name: name, ContextLength: m.ContextLength, Vision: vision})
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	return out, raw.Total, nil
@@ -490,46 +555,45 @@ func getAIModels(c *gin.Context) {
 	if !bindAISettings(c, &input) {
 		return
 	}
-	cfg, err := resolveAISettings(current, input, false)
+	cfg, err := resolveAIConnection(current, input, false, true)
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	page := input.Page
-	if page < 1 {
-		page = 1
-	}
-	path := "/models"
-	if aiProvider(cfg.BaseURL) == "odirouter" {
-		q := url.Values{"category": {"llm"}, "output_modality": {"text"}, "page": {strconv.Itoa(page)}, "page_size": {"100"}, "keyword": {strings.TrimSpace(input.Query)}}
-		path = "/models/catalog?" + q.Encode()
-	}
-	data, err := aiSettingsRequest(c.Request.Context(), cfg, http.MethodGet, path, nil)
-	if err != nil {
-		c.JSON(502, gin.H{"error": err.Error()})
-		return
-	}
-	models, total, err := parseAIModelCatalog(data)
-	if err != nil {
-		c.JSON(502, gin.H{"error": err.Error()})
-		return
-	}
-	if aiProvider(cfg.BaseURL) != "odirouter" {
-		query := strings.ToLower(strings.TrimSpace(input.Query))
-		filtered := make([]aiCatalogModel, 0)
-		for _, m := range models {
-			if strings.Contains(strings.ToLower(m.Name+" "+m.ID), query) {
-				filtered = append(filtered, m)
-			}
+	var models []aiCatalogModel
+	if aiProvider(cfg.BaseURL) == "aitunnel" {
+		models, err = aitunnelCatalog(c.Request.Context(), cfg)
+	} else {
+		var data []byte
+		data, err = aiSettingsRequest(c.Request.Context(), cfg, http.MethodGet, "/models", nil)
+		if err == nil {
+			models, _, err = parseAIModelCatalog(data)
 		}
-		models = filtered
-		total = len(models)
 	}
-	c.JSON(200, gin.H{"models": models, "total": total, "page": page, "hasMore": aiProvider(cfg.BaseURL) == "odirouter" && page*100 < total})
+	if err != nil {
+		c.JSON(502, gin.H{"error": err.Error()})
+		return
+	}
+	query := strings.ToLower(strings.TrimSpace(input.Query))
+	filtered := make([]aiCatalogModel, 0, len(models))
+	for _, m := range models {
+		if strings.Contains(strings.ToLower(m.Name+" "+m.ID), query) {
+			filtered = append(filtered, m)
+		}
+	}
+	c.JSON(200, gin.H{"models": filtered, "total": len(filtered), "page": 1, "hasMore": false})
 }
 
 // friendlyAIError — короткое человекочитаемое сообщение из ответа провайдера.
 func friendlyAIError(status int, data []byte) string {
+	switch status {
+	case http.StatusUnauthorized:
+		return "Провайдер отклонил API-ключ. Проверьте ключ и выбранный сервис."
+	case http.StatusPaymentRequired:
+		return "Проверьте баланс и лимит ключа в настройках ИИ. Возможно, потребуется пополнить счёт."
+	case http.StatusTooManyRequests:
+		return "Превышен лимит запросов. Повторите позже или проверьте ограничения модели."
+	}
 	var apiResp openAIResponse
 	_ = json.Unmarshal(data, &apiResp)
 	if apiResp.Error != nil && strings.TrimSpace(apiResp.Error.Message) != "" {

@@ -35,7 +35,14 @@ func main() {
 	createTables()
 	applyAISettingsFromDB() // атомарная конфигурация ИИ из БД с fallback на окружение
 	initEmailJS()
+	r := buildRouter()
+	log.Println("Backend started on http://localhost:3000")
+	if err := r.Run(":3000"); err != nil {
+		log.Fatal(err)
+	}
+}
 
+func buildRouter() *gin.Engine {
 	r := gin.Default()
 
 	allowedOrigins := parseAllowedOrigins(os.Getenv("ALLOWED_ORIGINS"))
@@ -110,6 +117,10 @@ func main() {
 	auth.PUT("/settings/ai", setAISettings)
 	auth.POST("/settings/ai/test", testAISettings)
 	auth.POST("/settings/ai/models", getAIModels)
+	auth.POST("/settings/ai/balance", getAIBalance)
+	auth.GET("/settings/ai/usage", getAIUsage)
+	auth.GET("/settings/ai/limits", getAILimits)
+	auth.PUT("/settings/ai/limits", setAILimits)
 	auth.GET("/settings/receipts", getReceiptSettings)
 	auth.PUT("/settings/receipts", setReceiptSettings)
 	auth.POST("/settings/receipts/test", testReceiptSettings)
@@ -139,6 +150,7 @@ func main() {
 	auth.POST("/ai/warehouse/ask", askWarehouseAI)
 	auth.POST("/ai/expense/parse", parseExpenseAI)
 	auth.POST("/ai/menu/parse", parseMenuProductAI)
+	auth.POST("/ai/menu/parse-photo", parseMenuPhotoAI)
 	auth.POST("/ai/menu/suggest", suggestMenuProduct)
 	auth.POST("/ai/ingredient/suggest", suggestIngredient)
 	auth.POST("/warehouse/items/:id/purchase", purchaseWarehouseItem)
@@ -232,8 +244,7 @@ func main() {
 	auth.PUT("/items/:id", updateItem)
 	auth.DELETE("/items/:id", deleteItem)
 
-	log.Println("Backend started on http://localhost:3000")
-	r.Run(":3000")
+	return r
 }
 
 func parseAllowedOrigins(env string) []string {

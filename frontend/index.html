@@ -8,7 +8,7 @@
 
     <!-- PWA / установка на домашний экран -->
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#060c1c" />
+    <meta name="theme-color" content="#0f1216" />
     <meta name="application-name" content="Okvion Sales" />
     <meta name="description" content="Касса, склад, долги, расходы и аналитика кофейни — в одном приложении." />
 
@@ -28,8 +28,9 @@
           }
           document.documentElement.setAttribute("data-theme", t);
           document.documentElement.style.colorScheme = t;
+          document.querySelector('meta[name="theme-color"]').content = t === "light" ? "#f3f5f8" : "#0f1216";
           // Применяем кастомное оформление (движок тем) до рендера — без вспышки.
-          var css = localStorage.getItem("sales_app_appearance_css_v2");
+          var css = localStorage.getItem("sales_app_appearance_css_v4");
           if (css) {
             var s = document.createElement("style");
             s.id = "appearance-style";

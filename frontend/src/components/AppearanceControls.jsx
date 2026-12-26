@@ -1,3 +1,4 @@
+import { themePalette } from '../theme/engine';
 import { Check, RotateCcw, Sun, Moon } from 'lucide-react';
 
 export function AppearanceChoices({ label, value, onChange, options }) {
@@ -21,16 +22,22 @@ export function AppearanceColor({ label, value, fallback, onChange, hint, nullab
 }
 export function AppearanceThemeCard({ theme, active, onApply, action }) {
   const a = theme.appearance || {}, light = theme.mode === 'light';
+  const palette = themePalette(a, light);
   const swatch = {
-    '--thumb-bg': light ? '#efeeeb' : a.bg || '#101113',
-    '--thumb-surface': light ? '#faf9f6' : a.surface || '#18191b',
-    '--thumb-accent': a.accent || '#64768d',
-    '--thumb-accent2': a.accent2 || '#8b8194',
+    '--thumb-bg': palette.bg,
+    '--thumb-surface': palette.surface,
+    '--thumb-accent': palette.accent,
+    '--thumb-accent2': palette.accent2,
     '--thumb-radius': `${(a.radius ?? 1) * 5}px`,
   };
   return <article className={`ap-theme-card ${active ? 'is-active' : ''}`}><button type="button" className="ap-theme-apply" aria-label={`Применить тему «${theme.name}»`} aria-pressed={active} onClick={onApply}>
     <div className={`ap-theme-thumbnail ${light ? 'is-light' : ''}`} style={swatch} aria-hidden="true">
-      <div className="ap-thumb-panel"><i /><i /><span><b /><b /></span></div>
+      <div className="ap-thumb-panel">
+        <span><i /><i /><i /><i /></span>
+        <svg viewBox="0 0 128 40" preserveAspectRatio="none">
+          <path d="M1 34Q14 24 20 25T34 28C45 28 45 12 57 12S73 24 80 22S92 11 101 14S114 7 127 4" stroke="currentColor" fill="none" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+        </svg>
+      </div>
     </div>
     <span className="ap-theme-caption"><span><strong>{theme.name}</strong><small>{light ? <Sun size={11} /> : <Moon size={11} />}{theme.mode ? light ? 'Светлая' : 'Тёмная' : 'Текущий режим'}</small></span><span className="ap-theme-check">{active && <Check size={13} />}</span></span>
   </button>{action}</article>;

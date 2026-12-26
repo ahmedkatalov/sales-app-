@@ -1,4 +1,5 @@
 import { businessISO, num } from "./format.js";
+import { roundMoney as amount } from "./checkout.js";
 
 export const analyticsNumber = (value) => Number.isFinite(num(value)) ? num(value) : 0;
 export const analyticsQuantity = (value) => analyticsNumber(value).toLocaleString("ru-RU", { maximumFractionDigits: 3 });
@@ -32,9 +33,23 @@ const emptyTotals = () => ({ qty: 0, revenue: 0, cost: 0, gross: 0, expenses: 0,
 function addRecord(totals, record) {
   for (const item of record.items) { const qty = analyticsNumber(item.qty); totals.qty += qty; totals.revenue += analyticsNumber(item.price) * qty; totals.cost += analyticsNumber(item.cost) * qty; }
   for (const expense of record.expenses) totals.expenses += analyticsNumber(expense.amount);
-  totals.gross = totals.revenue - totals.cost; totals.net = totals.gross - totals.expenses;
-  totals.revenueAfterExpenses = totals.revenue - totals.expenses;
+}
+// Средневзвешенные цены и себестоимость сырья могут содержать доли копейки.
+// Округляем после суммирования, чтобы не потерять их на отдельных позициях.
+function finalizeTotals(totals) {
+  totals.revenue = amount(totals.revenue);
+  totals.cost = amount(totals.cost);
+  totals.expenses = amount(totals.expenses);
+  totals.gross = amount(totals.revenue - totals.cost);
+  totals.net = amount(totals.gross - totals.expenses);
+  totals.revenueAfterExpenses = amount(totals.revenue - totals.expenses);
   totals.margin = totals.revenue > 0 ? totals.net / totals.revenue * 100 : null;
+  return totals;
+}
+export function analyticsRecordTotals(record) {
+  const totals = emptyTotals();
+  addRecord(totals, record);
+  return finalizeTotals(totals);
 }
 export function aggregateAnalytics(records, period) {
   const monthly = new Map(), workspaces = new Map(), products = new Map(), expenses = new Map();
@@ -47,7 +62,7 @@ export function aggregateAnalytics(records, period) {
     record.items.forEach((item) => {
       const name = item.name || "Без названия", qty = analyticsNumber(item.qty);
       const row = products.get(name) || { name, qty: 0, revenue: 0, cost: 0, profit: 0 };
-      row.qty += qty; row.revenue += analyticsNumber(item.price) * qty; row.cost += analyticsNumber(item.cost) * qty; row.profit = row.revenue - row.cost;
+      row.qty += qty; row.revenue += analyticsNumber(item.price) * qty; row.cost += analyticsNumber(item.cost) * qty;
       products.set(name, row);
     });
     record.expenses.forEach((expense) => {
@@ -56,6 +71,15 @@ export function aggregateAnalytics(records, period) {
       row.amount += analyticsNumber(expense.amount); row.count++; expenses.set(name, row);
     });
   });
+  finalizeTotals(totals);
+  monthly.forEach(finalizeTotals);
+  workspaces.forEach(finalizeTotals);
+  products.forEach((row) => {
+    row.revenue = amount(row.revenue);
+    row.cost = amount(row.cost);
+    row.profit = amount(row.revenue - row.cost);
+  });
+  expenses.forEach((row) => { row.amount = amount(row.amount); });
   const keys = [...monthly.keys()].sort(), first = period.from || keys[0], last = period.to || keys.at(-1);
   const rows = [];
   if (first && last) {
@@ -74,7 +98,7 @@ export function analyticsProductSeries(records, months, name) {
     const qty = analyticsNumber(item.qty); row.qty += qty; row.revenue += analyticsNumber(item.price) * qty; row.costTotal += analyticsNumber(item.cost) * qty; row.entries++;
     grouped.set(record.month, row);
   }));
-  return months.map(({ month }) => { const row = grouped.get(month); return { month, label: analyticsMonth(month, true), qty: row?.qty ?? null, profit: row ? row.revenue - row.costTotal : null, price: row?.qty ? row.revenue / row.qty : null, cost: row?.qty ? row.costTotal / row.qty : null }; });
+  return months.map(({ month }) => { const row = grouped.get(month); return { month, label: analyticsMonth(month, true), qty: row?.qty ?? null, profit: row ? amount(amount(row.revenue) - amount(row.costTotal)) : null, price: row?.qty ? row.revenue / row.qty : null, cost: row?.qty ? row.costTotal / row.qty : null }; });
 }
 
 async function mapLimited(rows, limit, mapper, isStale) {

@@ -3,13 +3,15 @@ import "./WorkPage.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, ArrowDown, ArrowUp, ChevronRight, LayoutGrid, List, Plus, RotateCcw, Boxes, Check, Copy, EyeOff, FileUp, Lightbulb, MoreHorizontal, Package, PackageX, Pencil, Search, Settings, SlidersHorizontal, Trash2, TrendingDown, TrendingUp, Wallet, X, Zap } from "lucide-react";
-import { del, get, post, put, getSession } from "../api";
+import { del, get, post, put, getSession, getCurrentWorkspace } from "../api";
 import Modal from "../components/Modal";
 import MenuTransferModal from "../components/MenuTransferModal";
-import MenuPdfImportModal from "../components/MenuPdfImportModal";
+import { menuDuplicates } from "../utils/menuPreview";
+import MenuImportModal from "../components/MenuImportModal";
 import EmptyState from "../components/EmptyState";
 import { TrendSparkline } from "../components/Metrics";
 import { formatMoney, money, num, businessISO, prettyName } from "../utils/format";
+import { catalogSales, catalogSalesPath } from "../utils/catalogSales";
 import { getWarehouseUnitCost } from "../utils/menu";
 import { csvCell, csvNum, downloadCsv } from "../utils/csv";
 import { useIngredientSuggest } from "../hooks/useIngredientSuggest";
@@ -227,7 +229,7 @@ function ProductCard({ p, onEdit, onDuplicate, onDelete }) {
           <button type="button" onClick={() => onEdit(p)}>{p.name}</button>
           <p>
             {prettyName(p.typeName || p.type)}
-            <span> / </span>
+            <span> · </span>
             {prettyName(p.category) || "Без категории"}
           </p>
         </div>
@@ -243,7 +245,7 @@ function ProductCard({ p, onEdit, onDuplicate, onDelete }) {
       <div className="catalog-product-pricing">
         <div>
           <span>Цена продажи</span>
-          <strong>{formatMoney(p.price)}</strong>
+          <strong>{formatMoney(p.price)} <small>₽</small></strong>
         </div>
         <div>
           <span>Себестоимость</span>
@@ -254,17 +256,17 @@ function ProductCard({ p, onEdit, onDuplicate, onDelete }) {
       </div>
       <div className="catalog-product-results">
         <div>
-          <span>Продано / мес.</span>
+          <span>Продано</span>
           <strong>{num(p.quantity).toLocaleString("ru-RU")} <small>шт.</small></strong>
         </div>
         <div>
-          <span>Прибыль / мес.</span>
+          <span>Прибыль</span>
           <strong className={p.cleanProfit < 0 ? "catalog-loss-text" : ""}>
             {p.notSelling ? "—" : formatMoney(p.cleanProfit)}
           </strong>
         </div>
         <div>
-          <span>{p.marginIsPotential ? "Расч. маржа" : "Маржа"}</span>
+          <span className={p.marginIsPotential ? "is-potential" : undefined}>{p.marginIsPotential ? "Расч. маржа" : "Маржа"}</span>
           <strong className={!uncertainCost ? marginToneCls(p.marginPct) : "catalog-muted"}>
             {uncertainCost ? "—" : `${Math.round(num(p.marginPct))}%`}
           </strong>
@@ -279,7 +281,7 @@ function ProductCard({ p, onEdit, onDuplicate, onDelete }) {
           <button type="button" onClick={() => onDelete(p.id)} aria-label={`Удалить ${p.name}`} title="Удалить" className="catalog-delete">
             <Trash2 size={15} />
           </button>
-          <button type="button" onClick={() => onEdit(p)} aria-label={`Изменить ${p.name}`} className="catalog-edit">
+          <button type="button" onClick={() => onEdit(p)} aria-label={`Изменить ${p.name}`} className="catalog-edit" title="Изменить">
             <Pencil size={14} /><span>Изменить</span>
           </button>
         </div>
@@ -312,7 +314,6 @@ export default function WorkPage() {
   const [aiAdvisorEnabled, setAiAdvisorEnabled] = useState(true);
   const aiDebounceRef = useRef(null);
   const [importModal, setImportModal] = useState(false);
-  const [pdfImportModal, setPdfImportModal] = useState(false);
   const [transferModal, setTransferModal] = useState(false);
   const isOwner = (getSession()?.role || "") === "owner";
   const [editModal, setEditModal] = useState(false);
@@ -347,7 +348,6 @@ export default function WorkPage() {
   // Safe array guards
   const safe_recipe = Array.isArray(recipe) ? recipe : [];
 
-  const fileInputRef = useRef(null);
 
   const loadingRef = useRef(false); // идёт ли загрузка (чтобы не наслаивать тики)
   const loadSeqRef = useRef(0);     // защита от гонки: устаревший ответ не затирает свежий
@@ -355,7 +355,7 @@ export default function WorkPage() {
   const sigRef = useRef({}); // подписи слайсов: setState только если данные реально изменились
 
   // Ставим состояние ТОЛЬКО когда данные реально поменялись. Иначе ссылка массива
-  // остаётся прежней → React бейлит рендер, а цепочка useMemo (salesStatsByProduct →
+  // остаётся прежней → React бейлит рендер, а цепочка useMemo (catalogSales →
   // productRows) не пересчитывается. Это убирает периодический фриз тика.
   const setIfChanged = (key, next, setter) => {
     const arr = Array.isArray(next) ? next : [];
@@ -381,7 +381,7 @@ export default function WorkPage() {
           get("/product-types"),
           get("/product-categories"),
           get("/menu-products"),
-          get("/sales").catch(() => []),
+          get(catalogSalesPath()),
           get("/warehouse/items").catch(() => []),
         ]);
 
@@ -405,7 +405,7 @@ export default function WorkPage() {
     const seq = ++loadSeqRef.current;
     loadingRef.current = true;
     try {
-      const salesList = await get("/sales").catch(() => null);
+      const salesList = await get(catalogSalesPath()).catch(() => null);
       if (salesList == null || seq !== loadSeqRef.current) return;
       setIfChanged("sales", salesList, setSales);
     } finally {
@@ -439,8 +439,8 @@ export default function WorkPage() {
 
   // Держим modalOpenRef в актуальном состоянии — замыкание интервала читает его через ref.
   useEffect(() => {
-    modalOpenRef.current = productModal || editModal;
-  }, [productModal, editModal]);
+    modalOpenRef.current = productModal || editModal || importModal;
+  }, [productModal, editModal, importModal]);
 
   const safeTypes = Array.isArray(types) ? types : [];
   const safeFolders = Array.isArray(folders) ? folders : [];
@@ -492,98 +492,10 @@ export default function WorkPage() {
   // так «Выручка/Продано» на этой странице совпадают с «Аналитикой», а не берут
   // всю историю. Рабочий месяц (businessISO) — как во всех «сегодня/за месяц».
   const currentSalesMonth = businessISO().slice(0, 7);
-  const monthSales = useMemo(
-    () => (Array.isArray(sales) ? sales : []).filter((s) => {
-      const created = s.createdAt || s.created_at;
-      return created && businessISO(new Date(created)).slice(0, 7) === currentSalesMonth;
-    }),
+  const { byId, byName, monthTotals, dailyProfit } = useMemo(
+    () => catalogSales(sales, currentSalesMonth),
     [sales, currentSalesMonth]
   );
-
-  // Считаем продажи по СТАБИЛЬНОМУ id товара и по ЗАПИСАННЫМ в чеке суммам
-  // (price/cost/total на момент продажи), а не по текущей цене — иначе смена
-  // цены задним числом переписывала выручку, а одинаковые имена склеивались.
-  // Имя оставляем как запасной ключ для старых записей без id.
-  const salesStatsByProduct = useMemo(() => {
-    const byId = {};
-    const byName = {};
-
-    const addItem = (item) => {
-      const id = Number(item.productId || item.product_id || 0);
-      const name = item.productName || item.name || item.product_name || item.title || "";
-      const qty = Number(item.qty || item.quantity || item.count || 1) || 0;
-      if (qty <= 0) return;
-      const revenue = money(item.total != null ? item.total : money(item.price) * qty);
-      const cost = money(item.cost) * qty;
-
-      let bucket;
-      if (id > 0) {
-        bucket = byId[id] || (byId[id] = { quantity: 0, revenue: 0, cost: 0 });
-      } else if (name) {
-        const key = String(name).trim().toLowerCase();
-        bucket = byName[key] || (byName[key] = { quantity: 0, revenue: 0, cost: 0 });
-      } else {
-        return;
-      }
-      bucket.quantity += qty;
-      bucket.revenue += revenue;
-      bucket.cost += cost;
-    };
-
-    monthSales.forEach((sale) => {
-      if (Array.isArray(sale.items)) {
-        sale.items.forEach(addItem);
-      } else if (sale.productName || sale.name || sale.product_name) {
-        addItem(sale);
-      }
-    });
-
-    return { byId, byName };
-  }, [monthSales]);
-
-  // Итоги для верхних карточек — ВСЕ продажи за месяц (а не только по товарам из
-  // текущего меню), чтобы «Выручка/Продано/Прибыль» отражали реальную кассу и
-  // совпадали с «Аналитикой». Продажи снятых из меню/доп. позиций тоже учтены.
-  const monthTotals = useMemo(() => {
-    let quantity = 0, revenue = 0, cost = 0;
-    const addOne = (item) => {
-      const qty = Number(item.qty || item.quantity || item.count || 1) || 0;
-      if (qty <= 0) return;
-      quantity += qty;
-      revenue += money(item.total != null ? item.total : money(item.price) * qty);
-      cost += money(item.cost) * qty;
-    };
-    monthSales.forEach((sale) => {
-      if (Array.isArray(sale.items) && sale.items.length) sale.items.forEach(addOne);
-      else if (sale.productName || sale.name || sale.product_name) addOne(sale);
-    });
-    return { quantity, revenue, cost, cleanProfit: revenue - cost };
-  }, [monthSales]);
-
-  // Тренд чистой прибыли по дням периода — для мини-графика в герое.
-  const dailyProfit = useMemo(() => {
-    const byDay = new Map();
-    monthSales.forEach((sale) => {
-      const created = sale.createdAt || sale.created_at;
-      if (!created) return;
-      const day = businessISO(new Date(created)).slice(0, 10);
-      let rev = 0, cost = 0;
-      const addOne = (item) => {
-        const qty = Number(item.qty || item.quantity || item.count || 1) || 0;
-        if (qty <= 0) return;
-        rev += money(item.total != null ? item.total : money(item.price) * qty);
-        cost += money(item.cost) * qty;
-      };
-      if (Array.isArray(sale.items) && sale.items.length) sale.items.forEach(addOne);
-      else if (sale.productName || sale.name || sale.product_name) addOne(sale);
-      const prev = byDay.get(day) || { rev: 0, cost: 0 };
-      byDay.set(day, { rev: prev.rev + rev, cost: prev.cost + cost });
-    });
-    return [...byDay.keys()].sort().map((d) => {
-      const { rev, cost } = byDay.get(d);
-      return { day: d, profit: rev - cost };
-    });
-  }, [monthSales]);
 
   const heroLoss = monthTotals.cleanProfit < 0;
   const heroTrendColor = heroLoss ? "var(--color-rose-400)" : "var(--ui-accent)";
@@ -607,16 +519,10 @@ export default function WorkPage() {
 
   const productRows = useMemo(() => {
     return visibleProducts.map((p) => {
-      const stat =
-        salesStatsByProduct.byId[p.id] ||
-        salesStatsByProduct.byName[String(p.name || "").trim().toLowerCase()] ||
-        null;
-
-      const quantity = stat?.quantity || 0;
-      // Выручка/себестоимость — из записанных сумм чека; если их нет (старые
-      // данные) — падаем на текущую цену × количество, как было раньше.
-      const revenue = stat && stat.revenue ? stat.revenue : money(p.price) * quantity;
-      const totalCost = stat && stat.cost ? stat.cost : money(p.cost) * quantity;
+      const stat = byId.get(Number(p.id)) ?? byName.get(String(p.name || "").trim().toLowerCase());
+      const quantity = stat?.quantity ?? 0;
+      const revenue = stat?.revenue ?? 0;
+      const totalCost = stat?.cost ?? 0;
       const cleanProfit = revenue - totalCost;
 
       return {
@@ -627,7 +533,7 @@ export default function WorkPage() {
         cleanProfit,
       };
     });
-  }, [visibleProducts, salesStatsByProduct]);
+  }, [visibleProducts, byId, byName]);
 
   // Маржа и состояние состава для каталога.
   const enriched = useMemo(() => {
@@ -1043,13 +949,16 @@ export default function WorkPage() {
 
   const exportExcel = () => {
     const rows = [
-      ["Название", "Тип", "Папка", "Себестоимость", "Цена продажи", "Кол-во", "Выручка", "Чистая прибыль"].map(csvCell),
+      ["Название", "Тип", "Папка", "Себестоимость", "Цена продажи", "Состав", "Кол-во", "Выручка", "Валовая прибыль"].map(csvCell),
       ...productRows.map((p) => [
         csvCell(p.name),
         csvCell(p.typeName || p.type || ""),
         csvCell(p.category || ""),
         csvNum(p.cost),
         csvNum(p.price),
+        csvCell((p.recipe || []).map(item =>
+          [item.ingredientName || item.itemName, item.quantity, item.quantityUnit || item.unit].join(" ")
+        ).join(" | ")),
         csvNum(p.quantity),
         csvNum(p.revenue),
         csvNum(p.cleanProfit),
@@ -1059,207 +968,40 @@ export default function WorkPage() {
     downloadCsv(`menu-products-${selectedType?.name || "all"}.csv`, rows);
   };
 
-  const parseCsvLine = (line) => {
-    const result = [];
-    let current = "";
-    let inQuotes = false;
-    const delimiter = line.includes(";") ? ";" : ",";
-
-    for (let i = 0; i < line.length; i += 1) {
-      const ch = line[i];
-
-      if (ch === '"' && line[i + 1] === '"') {
-        current += '"';
-        i += 1;
-      } else if (ch === '"') {
-        inQuotes = !inQuotes;
-      } else if (ch === delimiter && !inQuotes) {
-        result.push(current.trim());
-        current = "";
-      } else {
-        current += ch;
-      }
-    }
-
-    result.push(current.trim());
-    return result;
-  };
-
-  // Разбор колонки «Состав»: ингредиенты через «|», у каждого имя + количество и
-  // единица в конце. Напр. «Тесто пшеничное 220 г | Моцарелла 120 г | Томатный соус 40 г».
-  // Отдаём в рецепт по ИМЕНИ — бэкенд сам привяжет к складу при точном совпадении,
-  // иначе позиция ляжет как «требует привязки» (без списания — безопасно).
-  const parseComposition = (cell) => {
-    const raw = String(cell || "").trim();
-    if (!raw) return [];
-    const unitMap = { "г": "g", "гр": "g", "g": "g", "мл": "ml", "ml": "ml", "шт": "pcs", "pcs": "pcs", "кг": "kg", "kg": "kg", "л": "l", "l": "l" };
-    return raw
-      .split("|")
-      .map((part) => {
-        const p = part.trim();
-        if (!p) return null;
-        const m = p.match(/([\d]+(?:[.,][\d]+)?)\s*(кг|гр|г|мл|шт|л|kg|g|ml|pcs|l)?\.?\s*$/i);
-        if (!m) return null;
-        const quantity = Number(m[1].replace(",", "."));
-        const unit = unitMap[(m[2] || "г").toLowerCase()] || "g";
-        const nm = p.slice(0, m.index).trim().replace(/[–—:-]\s*$/, "").trim();
-        if (!nm || !(quantity > 0)) return null;
-        return { ingredientName: nm, quantity, quantityUnit: unit };
-      })
-      .filter(Boolean);
-  };
-
-  const importExcel = async (event) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    setError("");
-
-    try {
-      const text = await file.text();
-      const lines = text.split(/\r?\n/).filter((line) => line.trim());
-      const dataLines = lines[0]?.toLowerCase().includes("название")
-        ? lines.slice(1)
-        : lines;
-
-      // Берём СВЕЖИЕ типы/папки/товары с сервера — чтобы повторный импорт (или
-      // устаревший стейт) не плодил дубли папок и товаров.
-      const norm = (s) => String(s || "").trim().toLowerCase();
-      const [freshTypes, freshCats, freshProducts] = await Promise.all([
-        get("/product-types").catch(() => []),
-        get("/product-categories").catch(() => []),
-        get("/menu-products").catch(() => []),
-      ]);
-      const localTypes = Array.isArray(freshTypes) ? [...freshTypes] : [];
-      const localFolders = Array.isArray(freshCats) ? [...freshCats] : [];
-      const productKey = (folderName, name) => `${norm(folderName)}|${norm(name)}`;
-      const existingByKey = new Map(
-        (Array.isArray(freshProducts) ? freshProducts : []).map((p) => [productKey(p.category, p.name), p])
-      );
-
-      const findType = async (nm) => {
-        const clean = String(nm || "").trim();
-        if (!clean) throw new Error("В Excel не заполнен тип");
-        const ex = localTypes.find((t) => norm(t.name) === norm(clean));
-        if (ex) return ex;
-        const created = await post("/product-types", { name: clean });
-        localTypes.push(created);
-        return created;
-      };
-      const findFolder = async (nm, typeId) => {
-        const clean = String(nm || "").trim();
-        if (!clean) throw new Error("В Excel не заполнена папка");
-        const ex = localFolders.find(
-          (f) => String(f.typeId ?? f.type_id ?? "") === String(typeId) && norm(f.name) === norm(clean)
-        );
-        if (ex) return ex;
-        const created = await post("/product-categories", { name: clean, typeId: Number(typeId) });
-        localFolders.push({ ...created, typeId: created.typeId ?? created.type_id ?? Number(typeId) });
-        return created;
-      };
-
-      let imported = 0;
-      let filled = 0;
-      let skipped = 0;
-      for (const line of dataLines) {
-        const [name, typeName, folderName, cost, price, composition] = parseCsvLine(line);
-        if (!name?.trim()) continue;
-
-        const fName = folderName || selectedFolder?.name || "";
-        const key = productKey(fName, name);
-        const recipe = parseComposition(composition);
-
-        const existing = existingByKey.get(key);
-        if (existing) {
-          // Товар уже есть. Если у него НЕТ состава, а в файле состав указан —
-          // дозаполняем (PUT с recipe меняет только состав, цену/имя не трогает).
-          // Если состав уже есть — не перезаписываем.
-          const hasRecipe = Array.isArray(existing.recipe) && existing.recipe.length > 0;
-          if (recipe.length && !hasRecipe) {
-            await put(`/menu-products/${existing.id}`, { recipe });
-            existing.recipe = recipe; // чтобы повторный запуск не трогал
-            filled += 1;
-          } else {
-            skipped += 1;
-          }
-          continue;
-        }
-
-        const type = await findType(typeName || selectedType?.name);
-        const folder = await findFolder(fName, type.id);
-
-        const created = await post("/menu-products", {
-          categoryId: Number(folder.id),
-          name: name.trim(),
-          cost: num(cost),
-          price: num(price),
-          recipe,
-        });
-        existingByKey.set(key, { ...(created || {}), recipe });
-        imported += 1;
-      }
-
-      setImportModal(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-
-      await load();
-      alert(`Импортировано новых: ${imported}${filled ? `\nДозаполнено составов: ${filled}` : ""}${skipped ? `\nПропущено (уже были): ${skipped}` : ""}`);
-    } catch (e) {
-      setError(e.message || "Ошибка импорта");
-    }
-  };
-
-  // Убрать дубли меню (после того, как импорт запускали несколько раз):
-  // оставляем по одному товару на «папка+название», удаляем лишние, затем чистим
-  // пустые папки-дубли. Папки с товарами не трогаем — удаление папки НЕ удаляет
-  // товары (сервер их просто открепляет), поэтому чистим только опустевшие дубли.
   const removeMenuDuplicates = async () => {
-    const norm = (s) => String(s || "").trim().toLowerCase();
+    const point = () => getCurrentWorkspace()?.dataAccountId || getSession()?.dataAccountId;
+    const account = point();
+    const ensurePoint = () => {
+      if (point() !== account) throw new Error("Рабочая точка изменилась. Повторите проверку.");
+    };
+    let removed = 0;
     try {
-      const [prods, cats] = await Promise.all([
-        get("/menu-products").catch(() => []),
-        get("/product-categories").catch(() => []),
-      ]);
-      const products = Array.isArray(prods) ? prods : [];
-      const catList = Array.isArray(cats) ? cats : [];
-
-      const groups = {};
-      for (const p of products) {
-        (groups[`${norm(p.category)}|${norm(p.name)}`] ||= []).push(p);
-      }
-      const toDelete = [];
-      for (const k of Object.keys(groups)) {
-        const arr = groups[k];
-        if (arr.length <= 1) continue;
-        arr.sort((a, b) => (Number(a.categoryId) - Number(b.categoryId)) || (Number(a.id) - Number(b.id)));
-        toDelete.push(...arr.slice(1)); // оставляем самый старый экземпляр
-      }
-      const delIds = new Set(toDelete.map((p) => p.id));
-      const keptCatIds = new Set(products.filter((p) => !delIds.has(p.id)).map((p) => Number(p.categoryId)));
-
-      const catGroups = {};
-      for (const c of catList) (catGroups[`${c.typeId}|${norm(c.name)}`] ||= []).push(c);
-      const foldersToDelete = [];
-      for (const k of Object.keys(catGroups)) {
-        const arr = catGroups[k];
-        if (arr.length <= 1) continue;
-        for (const c of arr) if (!keptCatIds.has(Number(c.id))) foldersToDelete.push(c);
-      }
-
+      const [items, folders] = await Promise.all([get("/menu-products"), get("/product-categories")]);
+      ensurePoint();
+      const { toDelete, foldersToDelete } = menuDuplicates(items, folders);
       if (!toDelete.length && !foldersToDelete.length) {
-        alert("Дублей не найдено 👍");
+        alert("Точных дублей нет.");
         return;
       }
-      if (!window.confirm(`Убрать дубли?\n\nТоваров-дублей: ${toDelete.length}\nПустых папок-дублей: ${foldersToDelete.length}\n\nОстанется по одному экземпляру каждого. Отменить нельзя.`)) return;
+      if (!window.confirm(`Удалить одинаковые товары (${toDelete.length}) и пустые папки-дубли (${foldersToDelete.length})?\\n\\nСохраним товары с разными ценами или составами. Отменить удаление нельзя.`)) return;
 
-      for (const p of toDelete) { try { await del(`/menu-products/${p.id}`); } catch { /* пропускаем сбойные */ } }
-      for (const c of foldersToDelete) { try { await del(`/product-categories/${c.id}`); } catch { /* пропускаем */ } }
-
-      await load();
-      alert(`Готово ✅\nУдалено дублей: товаров ${toDelete.length}, папок ${foldersToDelete.length}.`);
+      for (const product of toDelete) {
+        ensurePoint();
+        await del(`/menu-products/${product.id}`);
+        removed++;
+      }
+      for (const folder of foldersToDelete) {
+        ensurePoint();
+        await del(`/product-categories/${folder.id}?emptyOnly=1`);
+        removed++;
+      }
+      alert(`Удалено товаров — ${toDelete.length}, пустых папок — ${foldersToDelete.length}.`);
     } catch (e) {
-      setError(e.message || "Не удалось убрать дубли");
+      if (removed) await load().catch(() => {});
+      setError((removed ? `Уже удалено — ${removed}. ` : "") + (e.message || "Не удалось проверить дубли."));
+      return;
     }
+    await load().catch(e => setError(e.message || "Обновите каталог."));
   };
 
   const SORT_LABELS = { profit: "По прибыли", margin: "По марже", qty: "По продажам", revenue: "По выручке", name: "По названию" };
@@ -1291,6 +1033,7 @@ export default function WorkPage() {
     <div className="work-page pb-nav sm:pb-10">
       <div className="catalog-page-inner">
         <WorkspaceHeading icon={Boxes} title="Товары и меню"
+        description={`Продажи за ${new Date(`${currentSalesMonth}-01T12:00:00`).toLocaleDateString("ru-RU", { month: "long", year: "numeric" })}`}
         actions={<>
             <div className="relative">
               <button type="button" className="catalog-button" aria-expanded={moreOpen} aria-label="Действия с меню" onClick={() => setMoreOpen((v) => !v)}>
@@ -1303,12 +1046,12 @@ export default function WorkPage() {
                     {[
                       { icon: Settings, label: "Разделы и категории", action: () => setStructureModal(true) },
                       isOwner && { icon: Copy, label: "Перенос в другую точку", action: () => setTransferModal(true) },
-                      { icon: FileUp, label: "Импорт из PDF", action: () => setPdfImportModal(true) },
-                      { icon: FileUp, label: "Импорт Excel", action: () => setImportModal(true) },
-                      { icon: FileUp, label: "Экспорт Excel", action: exportExcel },
+                      getSession()?.role !== "worker" && { icon: FileUp, label: "Импорт товаров и меню", action: () => setImportModal(true) },
+                      { icon: FileUp, label: "Экспорт CSV для Excel", action: exportExcel },
                     ].filter(Boolean).map(({ icon: Icon, label, action }) => (
                       <button type="button" key={label} onClick={() => { setMoreOpen(false); action(); }}><Icon size={16} />{label}</button>
                     ))}
+                    {isOwner && <button type="button" onClick={() => { setMoreOpen(false); removeMenuDuplicates(); }}><Copy size={16} />Проверить дубли</button>}
                   </div>
                 </>
               )}
@@ -1318,21 +1061,20 @@ export default function WorkPage() {
       />
 
         <section className="catalog-overview" aria-label="Продажи за текущий месяц" aria-busy={initialLoading}>
-          <div className="catalog-period"><span className="catalog-eyebrow">Результаты меню</span><span>{new Date(`${currentSalesMonth}-01T12:00:00`).toLocaleDateString("ru-RU", { month: "long", year: "numeric" })}</span></div>
           <div className="catalog-metrics workspace-metrics">
             <div className="catalog-metric">
               <div className="catalog-metric-label"><Wallet size={16} />Выручка</div>
-              <strong>{initialLoading ? "—" : formatMoney(monthTotals.revenue)}</strong>
-              <span>По продажам за месяц</span>
+              <strong>{initialLoading ? "—" : formatMoney(monthTotals.revenue)}<small>₽</small></strong>
+              <span>После скидок</span>
             </div>
             <div className="catalog-metric">
               <div className="catalog-metric-label"><PackageX size={16} />Себестоимость</div>
-              <strong>{initialLoading ? "—" : formatMoney(monthTotals.cost)}</strong>
+              <strong>{initialLoading ? "—" : formatMoney(monthTotals.cost)}<small>₽</small></strong>
               <span>Зафиксирована в чеках</span>
             </div>
             <div data-emphasis className={`catalog-metric catalog-metric-profit ${heroLoss ? "is-loss" : ""}`}>
               <div className="catalog-metric-label">{heroLoss ? <TrendingDown size={16} /> : <TrendingUp size={16} />}Валовая прибыль</div>
-              <strong>{initialLoading ? "—" : formatMoney(monthTotals.cleanProfit)}</strong>
+              <strong>{initialLoading ? "—" : formatMoney(monthTotals.cleanProfit)}<small>₽</small></strong>
               <div className="catalog-profit-caption"><span>{monthMargin === null ? "Нет продаж за месяц" : `Маржа ${Math.round(monthMargin)}%`}</span><TrendSparkline values={dailyProfit.map((d) => d.profit)} color={heroTrendColor} className="h-6 w-24" /></div>
             </div>
             <div className="catalog-metric">
@@ -1341,7 +1083,6 @@ export default function WorkPage() {
               <span>Позиций в меню · {products.length}</span>
             </div>
           </div>
-          <p className="catalog-metrics-note">Валовая прибыль за месяц равна выручке за вычетом себестоимости. Расходы точки не включены.</p>
         </section>
 
         {error && <div className="catalog-error" role="alert"><AlertTriangle size={18} /><p>{error}</p><button type="button" onClick={() => load().catch((e) => setError(e.message))}>Повторить</button></div>}
@@ -1373,7 +1114,7 @@ export default function WorkPage() {
                   aria-label="Найти товар"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Поиск по названию товара…"
+                  placeholder="Найти товар"
                 />
                 {search && (
                   <button type="button" onClick={() => setSearch("")} aria-label="Очистить поиск">
@@ -1467,6 +1208,12 @@ export default function WorkPage() {
               </div>
             ) : displayRows.length ? (
               <div className={`catalog-products catalog-view-${catalogView}`}>
+                {catalogView === "list" && (
+                  <div className="catalog-columns" aria-hidden="true">
+                    <span>Товар</span><span>Цена</span><span>Себест., ₽</span>
+                    <span>Продано</span><span>Прибыль, ₽</span><span>Маржа</span><span>Действия</span>
+                  </div>
+                )}
                 {displayRows.map((product) => (
                   <ProductCard key={product.id} p={product} onEdit={openEditProduct} onDuplicate={duplicateProduct} onDelete={deleteProduct} />
                 ))}
@@ -1503,7 +1250,7 @@ export default function WorkPage() {
         </div>
 
         {transferModal && <MenuTransferModal onClose={() => setTransferModal(false)} />}
-        {pdfImportModal && <MenuPdfImportModal onClose={() => setPdfImportModal(false)} onImported={() => load()} />}
+
 
       {filterModal && (
         <Modal title="Фильтр товаров" onClose={() => setFilterModal(false)}>
@@ -1696,49 +1443,16 @@ export default function WorkPage() {
       )}
 
       {importModal && (
-        <Modal title="Импорт Excel" onClose={() => setImportModal(false)}>
-          <div className="space-y-4">
-            <p className="text-sm text-(color:--text-muted)">
-              Загрузите CSV-файл, который открывается в Excel. Колонки:
-              Название, Тип, Папка, Себестоимость, Цена продажи, Состав.
-            </p>
-            <p className="text-xs text-(color:--text-muted)">
-              Колонка «Состав» необязательна — ингредиенты через «|», у каждого
-              количество в конце, напр.: <span className="text-(color:--text-muted)">Куриное филе 90 г | Булочка 80 г | Соус 20 г</span>.
-              Ингредиенты, совпавшие по названию со складом, свяжутся и посчитают
-              себестоимость; остальные останутся «без привязки».
-            </p>
-
-            <button onClick={exportExcel} className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) w-full">
-              Выгрузить текущие товары в файл
-            </button>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".csv,.txt"
-              onChange={importExcel}
-              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) w-full"
-            />
-          </div>
-
-          {/* Обслуживание меню — необратимое действие, отделено от загрузки файла */}
-          <div className="mt-6 border-t border-(--border) pt-4">
-            <p className="mb-3 text-sm font-semibold text-(color:--text-muted)">Обслуживание меню</p>
-            <button onClick={removeMenuDuplicates} className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))] transition hover:bg-(--surface-hover) w-full">
-              Убрать дубли (если импорт запускали несколько раз)
-            </button>
-          </div>
-
-          <div className="mt-6 flex gap-3">
-            <button
-              onClick={() => setImportModal(false)}
-              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) flex-1"
-            >
-              Закрыть
-            </button>
-          </div>
-        </Modal>
+        <MenuImportModal
+          selectedType={selectedType?.name}
+          selectedFolder={selectedFolder?.name}
+          onClose={() => setImportModal(false)}
+          onImported={() => {
+            // A recipe may change even if the price and calculated cost have not.
+            delete sigRef.current.products;
+            return load();
+          }}
+        />
       )}
 
       {typeModal && (

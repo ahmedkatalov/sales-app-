@@ -8,9 +8,18 @@
 .sa-page svg.lucide { flex-shrink: 0; stroke-width: 1.7; }
 .sa-page :is(input,button):focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
 .sa-access { display: grid; place-items: center; padding-block: 2rem; }
-.sa-access > section { width: min(100%, 29rem); }
+.sa-access > section { width: min(100%, 29rem); min-width: 0; }
+.sa-access .workspace-heading { flex-wrap: nowrap; gap: .65rem; }
+.sa-access .workspace-heading-copy h1 { font-size: clamp(1.13rem, 3.2vw, 1.45rem); overflow-wrap: anywhere; }
+.sa-access .workspace-heading-actions { flex: 0 0 auto; width: auto; }
+.sa-access .workspace-heading-actions > button { width: 2.65rem; }
+.sa-access .workspace-primary { min-height: 2.9rem; margin-top: .5rem; }
+.sa-page input:focus-visible { border-color: var(--ui-focus); outline: 1px solid var(--ui-focus); outline-offset: -2px; }
+@media (max-width: 400px) {
+  .sa-access .workspace-heading-icon { display: none; }
+}
 .sa-content { max-width: 66rem; margin-inline: auto; }
-.sa-panel { border: 1px solid var(--border); border-radius: var(--ui-radius-lg, var(--radius-xl)); background: var(--surface-opaque); padding: clamp(1rem, 3vw, 1.75rem); }
+.sa-panel { border: 1px solid var(--ui-rule); border-radius: var(--ui-radius-lg); background: var(--surface-opaque); padding: clamp(1rem, 3vw, 1.75rem); }
 .sa-form { display: flex; flex-direction: column; gap: .75rem; }
 .sa-form > label, .sa-fields > label { font-size: .84rem; font-weight: 540; }
 .sa-fields > label { display: grid; align-content: start; gap: .5rem; }
@@ -25,10 +34,10 @@
 .sa-create h2 { margin-bottom: 1rem; font-size: 1.18rem; font-weight: 620; }
 .sa-fields { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: .85rem; }
 .sa-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .55rem; margin-top: 1rem; }
-.sa-list { border: 1px solid var(--border); border-radius: var(--ui-radius-lg, var(--radius-xl)); background: var(--surface-opaque); }
+.sa-list { border: 1px solid var(--ui-rule); border-radius: var(--ui-radius-lg); background: var(--surface-opaque); }
 .sa-record { display: flex; align-items: center; gap: .9rem; padding: .85rem 1.1rem; }
 .sa-record + .sa-record { border-top: 1px solid var(--ui-rule, var(--border)); }
-.sa-record-icon { flex-shrink: 0; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border: 1px solid var(--ui-rule, var(--border)); border-radius: var(--ui-radius, var(--radius-lg)); background: var(--surface-2); color: var(--text-muted); }
+.sa-record-icon { flex-shrink: 0; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: var(--ui-radius); background: var(--brand-soft); color: var(--ui-accent); }
 .sa-record-name { flex: 1; min-width: 0; }
 .sa-record-name h2 { font-size: .98rem; font-weight: 610; overflow-wrap: anywhere; }
 .sa-record-name p, .sa-record-count { color: var(--text-muted); font-size: .78rem; margin-top: .2rem; }

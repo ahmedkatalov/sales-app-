@@ -12,14 +12,14 @@ import (
 func TestAITenantVPNConnection(t *testing.T) {
 	tdb := aiSettingsTestDB(t)
 	t.Setenv("AI_PROXY_URL", "")
-	fallback := aiConfig{APIKey: "test-server-fallback-key", Model: "server-model", BaseURL: aiProviderURLs["odirouter"]}
+	fallback := aiConfig{APIKey: "test-server-fallback-key", Model: "server-model", BaseURL: aiProviderURLs["openrouter"]}
 	wsExec(t, tdb, "INSERT INTO ai_settings(id, api_key, model, base_url) VALUES(1, ?, ?, ?)", fallback.APIKey, fallback.Model, fallback.BaseURL)
 	applyAISettingsFromDB()
 
 	const apiKey = "test-owner-provider-key"
 	const password = "test-vpn-password"
 	const vpnKey = "socks5://test-user:" + password + "@proxy.example:1080"
-	var draft = `{"provider":"odirouter","model":"initial-owner-model","apiKey":"` + apiKey + `","vpnMode":"vpn","vpnKey":"` + vpnKey + `"}`
+	var draft = `{"provider":"openrouter","model":"initial-owner-model","apiKey":"` + apiKey + `","vpnMode":"vpn","vpnKey":"` + vpnKey + `"}`
 	previousBuilder := buildAIVPNTransport
 	t.Cleanup(func() { buildAIVPNTransport = previousBuilder })
 	directCalls, vpnCalls := 0, 0
@@ -35,7 +35,7 @@ func TestAITenantVPNConnection(t *testing.T) {
 		}
 		return aiTestTransport(func(r *http.Request) (*http.Response, error) {
 			vpnCalls++
-			if r.URL.Hostname() != "api.odirouter.ai" || r.Header.Get("Authorization") != "Bearer "+apiKey {
+			if r.URL.Hostname() != "openrouter.ai" || r.Header.Get("Authorization") != "Bearer "+apiKey {
 				t.Error("VPN transport received the wrong provider or API key")
 			}
 			if blocked {
@@ -43,12 +43,12 @@ func TestAITenantVPNConnection(t *testing.T) {
 			}
 			var body string
 			switch {
-			case r.Method == "GET" && r.URL.Path == "/v1/models/catalog":
-				if r.URL.Query().Get("keyword") != "fixture" {
-					t.Error("catalog request omitted the model search")
+			case r.Method == "GET" && r.URL.Path == "/api/v1/models":
+				if r.URL.RawQuery != "" {
+					t.Error("search should be local for OpenRouter")
 				}
 				body = `{"data":[{"id":"fixture-model","input_modalities":["text","image"],"category":"llm"}],"total":1}`
-			case r.Method == "POST" && r.URL.Path == "/v1/chat/completions":
+			case r.Method == "POST" && r.URL.Path == "/api/v1/chat/completions":
 				var request struct {
 					Model string `json:"model"`
 				}

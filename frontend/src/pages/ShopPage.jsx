@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus, RefreshCw, Search, ReceiptText, Trash2, X } from "lucide-react";
 import { apiGet, apiPost } from "../api";
+import { canReplaceCart, cashPayment, checkoutTotals, lineTotal, saveCheckout } from "../utils/checkout";
 import { formatMoney } from "../utils/format";
 import ThemeToggle from "../components/ThemeToggle";
 import PurchaseReceiptDialog from "../components/PurchaseReceiptDialog";
@@ -25,7 +26,7 @@ export default function ShopPage() {
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [purchaseReceipt, setPurchaseReceipt] = useState(null);
-  const saleClientRef = useRef(""); // идемпотентность продажи: стабильный ключ попытки, сбрасывается после успеха
+  const saleClientRef = useRef(null); // идемпотентность продажи: стабильный ключ попытки, сбрасывается после успеха
   const pageRef = useRef(null);
   const mobile = useMediaQuery("(max-width: 1000px)");
   useDialogFocus(pageRef, mobile && cartOpen, ".shop-cart-sheet .shop-cart");
@@ -42,6 +43,7 @@ export default function ShopPage() {
   const safe_employees = Array.isArray(employees) ? employees : [];
   const safe_cards = Array.isArray(cards) ? cards : [];
   const safe_cart = Array.isArray(cart) ? cart : [];
+  const quantities = new Map(safe_cart.map(item => [item.productId, item.qty]));
 
   const load = async () => {
     setLoading(true);
@@ -65,6 +67,7 @@ export default function ShopPage() {
   }, []);
 
   const addToCart = (product) => {
+    if (submitting) return;
     const existing = safe_cart.find((i) => i.productId === product.id);
 
     if (existing) {
@@ -90,7 +93,17 @@ export default function ShopPage() {
     setCartOpen(true);
   };
 
+  const clearLastItem = () => {
+    if (!canReplaceCart(saleClientRef)) return false;
+    saleClientRef.current = null;
+    setDiscount(0);
+    setCashGiven("");
+    setCardId("");
+    return true;
+  };
+
   const decreaseQty = (productId) => {
+    if (submitting || (safe_cart.length === 1 && safe_cart[0].qty === 1 && !clearLastItem())) return;
     setCart((prev) =>
       prev
         .map((i) => (i.productId === productId ? { ...i, qty: i.qty - 1 } : i))
@@ -99,25 +112,20 @@ export default function ShopPage() {
   };
 
   const increaseQty = (productId) => {
+    if (submitting) return;
     setCart((prev) =>
       prev.map((i) => (i.productId === productId ? { ...i, qty: i.qty + 1 } : i))
     );
   };
 
   const removeFromCart = (productId) => {
+    if (submitting || (safe_cart.length === 1 && !clearLastItem())) return;
     setCart((prev) => prev.filter((i) => i.productId !== productId));
   };
 
-  const subtotal = useMemo(
-    () => (Array.isArray(cart) ? cart : []).reduce((s, i) => s + Number(i.qty || 0) * Number(i.price || 0), 0),
-    [cart]
-  );
-
-  const discountAmount = (subtotal * discount) / 100;
-  const total = subtotal - discountAmount;
-  const cashNum = Number(cashGiven || 0);
-  const hasCash = String(cashGiven).trim() !== "";
-  const changeAmount = cashNum - total;
+  const { subtotal, discountAmount, total, valid } = checkoutTotals(safe_cart, discount);
+  const { received: cashNum, change: changeAmount, validAmount, insufficient } = cashPayment(total, cashGiven);
+  const hasCash = cashGiven !== "";
 
   const categories = useMemo(() => {
     return [
@@ -175,31 +183,22 @@ export default function ShopPage() {
       return;
     }
 
-    if (
-      paymentType === "cash" &&
-      String(cashGiven).trim() !== "" &&
-      Number(cashGiven) < total
-    ) {
-      window.notify?.("Клиент дал меньше суммы к оплате", "error");
+    if (!valid || (paymentType === "cash" && (!validAmount || insufficient))) {
+      window.notify?.("Проверьте сумму к оплате", "error");
       return;
     }
 
     setSubmitting(true);
     try {
-      if (!saleClientRef.current) {
-        saleClientRef.current = crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      }
-      const completed = await apiPost("/sales", {
+      const completed = await saveCheckout(apiPost, saleClientRef, "/sales", {
         employeeId: Number(employeeId),
         paymentType,
         cardId: paymentType === "transfer" ? Number(cardId) : 0,
         discountPercent: discount,
-        cashGiven: Number(cashGiven || 0),
-        clientRef: saleClientRef.current,
+        cashGiven: paymentType === "cash" ? cashNum : 0,
         items: cart,
       });
 
-      saleClientRef.current = ""; // успех — следующий чек получит новый ключ
       window.notify?.("Продажа завершена", "success");
 
       setCart([]);
@@ -295,7 +294,7 @@ export default function ShopPage() {
               </div>
 
               <p className="text-sm font-semibold tabular-nums">
-                {formatMoney(item.qty * item.price)} ₽
+                {formatMoney(lineTotal(item))} ₽
               </p>
             </div>
           </div>
@@ -361,7 +360,7 @@ export default function ShopPage() {
             aria-label="Сумма от клиента"
             onChange={(e) => setCashGiven(e.target.value)}
             placeholder="Сумма от клиента"
-            type="number"
+            type="text"
             inputMode="decimal"
             className="ui-control w-full"
           />
@@ -399,6 +398,7 @@ export default function ShopPage() {
             </span>
           </div>
 
+          {paymentType === "cash" && !validAmount && <p role="alert">Введите сумму с точностью до копеек</p>}
           {paymentType === "cash" && hasCash && cashNum >= total && (
             <div className="shop-change">
               <span>Сдача</span>
@@ -417,7 +417,7 @@ export default function ShopPage() {
         <button
           type="button"
           onClick={confirmSale}
-          disabled={submitting || !safe_cart.length}
+          disabled={submitting || !safe_cart.length || !valid || (paymentType === "cash" && (!validAmount || insufficient))}
           className="w-full workspace-primary"
         >
           {submitting ? "Провожу…" : "Провести продажу"}
@@ -503,10 +503,12 @@ export default function ShopPage() {
                       key={p.id}
                       type="button"
                       onClick={() => addToCart(p)}
-                      className="shop-product"
+                      className={`shop-product${quantities.has(p.id) ? " is-in-cart" : ""}`}
                     >
                       <strong>{p.name}</strong>
-                      <span>{formatMoney(p.price)} ₽<Plus size={17} /></span>
+                      <span>{formatMoney(p.price)} ₽<span className="shop-product-add">
+                        {quantities.has(p.id) ? `×${quantities.get(p.id)}` : <Plus size={17} />}
+                      </span></span>
                     </button>
                   ))}
                 </div>

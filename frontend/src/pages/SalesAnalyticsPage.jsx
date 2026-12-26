@@ -1,7 +1,8 @@
+import ReportPeriod from "../components/ReportPeriod";
 import "../components/ReportUI.css";
 import WorkspaceHeading from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, CalendarDays, ChevronDown, ChevronRight, Clock3, Loader2, MapPin, Package, ReceiptText, RefreshCw, Search, SlidersHorizontal, TrendingUp, Wallet, X } from "lucide-react";
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, CalendarDays, ChevronDown, Loader2, MapPin, Package, ReceiptText, RefreshCw, Search, SlidersHorizontal, TrendingUp, Wallet, X } from "lucide-react";
 import { get, getCurrentWorkspace } from "../api";
 import { SalesHours, SalesPayments, SalesProducts, SalesTrend } from "../components/SalesCharts";
 import { formatMoney } from "../utils/format";
@@ -22,7 +23,7 @@ function SaleReceipt({ sale }) {
       <dl className="sls-receipt-totals">
         <div><dt>До скидки</dt><dd>{money(sale.subtotal)} ₽</dd></div>
         {salesNumber(sale.discountAmount) > 0 && <div><dt>Скидка{salesNumber(sale.discountPercent) > 0 ? ` ${salesPercent(salesNumber(sale.discountPercent))}%` : ""}</dt><dd>−{money(sale.discountAmount)} ₽</dd></div>}
-        <div className="is-total"><dt>Оплачено</dt><dd>{money(sale.total)} ₽</dd></div>
+        <div className="is-total"><dt>{sale.paymentType === "debt" ? "Продано в долг" : "Оплачено"}</dt><dd>{money(sale.total)} ₽</dd></div>
         {sale.paymentType === "cash" && <>
           <div><dt>Внесено наличными</dt><dd>{money(sale.cashGiven)} ₽</dd></div>
           <div><dt>Сдача</dt><dd>{money(sale.changeAmount)} ₽</dd></div>
@@ -44,7 +45,7 @@ function SalesHistory({ sales }) {
   return (
     <section className="sls-panel sls-history" aria-label="История чеков">
       <div className="sls-section-heading"><div><h2>История чеков <span>{sales.length}</span></h2></div><ReceiptText size={22} /></div>
-      <div className="sls-history-toolbar"><label className="sls-search"><Search size={17} /><input aria-label="Поиск чеков" placeholder="Номер чека, товар, продавец или карта…" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(20); }} />{query && <button type="button" aria-label="Очистить поиск чеков" onClick={() => { setQuery(""); setLimit(20); }}><X size={15} /></button>}</label><select aria-label="Способ оплаты чека" value={payment} onChange={(event) => { setPayment(event.target.value); setLimit(20); }}><option value="all">Любая оплата</option><option value="cash">Наличные</option><option value="transfer">Перевод</option>{sales.some((sale) => !["cash", "transfer"].includes(sale.paymentType)) && <option value="other">Другой способ</option>}</select></div>
+      <div className="sls-history-toolbar"><label className="sls-search"><Search size={17} /><input aria-label="Поиск чеков" placeholder="Номер чека, товар, продавец или карта…" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(20); }} />{query && <button type="button" aria-label="Очистить поиск чеков" onClick={() => { setQuery(""); setLimit(20); }}><X size={15} /></button>}</label><select aria-label="Способ оплаты чека" value={payment} onChange={(event) => { setPayment(event.target.value); setLimit(20); }}><option value="all">Любая оплата</option><option value="cash">Наличные</option><option value="transfer">Перевод</option>{sales.some((sale) => sale.paymentType === "debt") && <option value="debt">В долг</option>}{sales.some((sale) => !["cash", "transfer", "debt"].includes(sale.paymentType)) && <option value="other">Другой способ</option>}</select></div>
       <div className="sls-history-result"><span>{query || payment !== "all" ? "Найдено" : "За период"}: {filtered.length} чеков · {money(total)} ₽</span>{(query || payment !== "all") && <button type="button" onClick={reset}>Сбросить фильтры<X size={12} /></button>}</div>
       {filtered.length ? <><div className="sls-receipt-columns" aria-hidden="true"><span>Чек / дата</span><span>Товары</span><span>Оплата</span><span>Сумма</span></div><div className="sls-receipts">{filtered.slice(0, limit).map((sale) => {
         const expanded = openId === sale.id;
@@ -58,8 +59,6 @@ function SalesHistory({ sales }) {
 export default function SalesAnalyticsPage({ workspaceName }) {
   const [presets] = useState(() => salesPresets());
   const [period, setPeriod] = useState(() => ({ from: presets[3].from, to: presets[3].to }));
-  const [draft, setDraft] = useState(period);
-  const [periodOpen, setPeriodOpen] = useState(false);
   const [snapshot, setSnapshot] = useState(null);
   const [loading, setLoading] = useState(true);
   const [failure, setFailure] = useState(null);
@@ -75,7 +74,6 @@ export default function SalesAnalyticsPage({ workspaceName }) {
   const hours = useMemo(() => salesHours(sales), [sales]);
   const highlights = useMemo(() => salesHighlights(sales), [sales]);
   const pointName = workspaceName || getCurrentWorkspace()?.name || "Текущая точка";
-  const draftError = salesPeriodError(draft);
   const load = useCallback(async () => {
     const requestKey = salesPeriodKey(period), seq = ++seqRef.current;
     setLoading(true); setFailure(null);
@@ -100,8 +98,7 @@ export default function SalesAnalyticsPage({ workspaceName }) {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [load]);
-  const choosePeriod = (next) => { setPeriod({ from: next.from, to: next.to }); setPeriodOpen(false); };
-  const changeDraft = (field, value) => setDraft((old) => ({ ...old, [field]: value }));
+  const choosePeriod = (next) => { setPeriod({ from: next.from, to: next.to }); };
   const products = Array.isArray(stats?.topProducts) ? stats.topProducts : EMPTY;
   const extras = Array.isArray(stats?.extraItems) ? stats.extraItems : EMPTY;
 
@@ -109,31 +106,22 @@ export default function SalesAnalyticsPage({ workspaceName }) {
     <div className="sales-page report-ui pb-nav sm:pb-10">
       <WorkspaceHeading icon={ReceiptText} title="Продажи" context={<><MapPin size={13} />{pointName}</>}
         actions={<>
-            <button type="button" className="sls-button" disabled={loading} onClick={load} aria-label="Обновить продажи"><RefreshCw size={16} className={loading ? "animate-spin" : ""} />{loading ? "Обновляем…" : "Обновить"}</button>
+            <button type="button" className="sls-button" disabled={loading} onClick={load} aria-label="Обновить продажи"><RefreshCw size={16} className={loading ? "animate-spin" : ""} /><span>{loading ? "Обновляем…" : "Обновить"}</span></button>
         </>}
       />
-      <section className="sls-period sls-panel" aria-label="Период продаж">
-        <div className="sls-period-toolbar workspace-period"><div role="group" aria-label="Быстрый выбор периода">{presets.map((preset) => <button type="button" key={preset.id} aria-pressed={salesPeriodKey(preset) === key} onClick={() => choosePeriod(preset)}>{preset.label}</button>)}</div><button type="button" className="sls-date-button" aria-expanded={periodOpen} aria-controls="sales-custom-period" onClick={() => { setDraft(period); setPeriodOpen((old) => !old); }}><CalendarDays size={16} />Свой период<ChevronDown size={14} /></button></div>
-        {periodOpen && (
-          <form id="sales-custom-period" className="sls-custom-period" onSubmit={(event) => { event.preventDefault(); if (!draftError) choosePeriod(draft); }}>
-            <label>С даты<input type="date" aria-label="Начало периода продаж" value={draft.from} onInput={(event) => changeDraft("from", event.currentTarget.value)} onChange={(event) => changeDraft("from", event.target.value)} /></label>
-            <label>По дату<input type="date" aria-label="Конец периода продаж" value={draft.to} onInput={(event) => changeDraft("to", event.currentTarget.value)} onChange={(event) => changeDraft("to", event.target.value)} /></label>
-            <button type="submit" className="sls-primary" disabled={!!draftError}>Применить<ChevronRight size={16} /></button>
-            {draftError && <p role="alert">{draftError}</p>}
-          </form>
-        )}
-        <div className="sls-period-caption"><span><Clock3 size={12} />{salesPeriodLabel(period)}</span><span>{loading ? "Загружаем отчёт…" : available ? "По рабочей дате точки" : "Данные не загружены"}</span></div>
-      </section>
+      <ReportPeriod subject="продаж" presets={presets} period={period}
+        label={salesPeriodLabel(period)} validate={salesPeriodError} onChoose={choosePeriod}
+        caption={loading ? "Загружаем отчёт…" : available ? "По рабочей дате точки" : "Данные не загружены"} />
       {error && <div className="sls-error" role="alert"><AlertTriangle size={18} /><span>{error}{available ? " Показан последний загруженный отчёт за этот период." : ""}</span><button type="button" disabled={loading} onClick={load}>Повторить<RefreshCw size={14} /></button></div>}
       <section className="sls-metrics workspace-metrics" aria-label="Сводка продаж">
-        {[{ label: "Выручка", value: m.revenue, unit: "₽", Icon: Wallet, sub: "После скидок", accent: true }, { label: "Прибыль от продаж", value: m.profit, unit: "₽", Icon: m.profit < 0 ? ArrowDownRight : TrendingUp, sub: m.margin == null ? "Выручка минус себестоимость" : `${salesPercent(m.margin)}% от выручки · без расходов`, tone: m.profit < 0 ? "negative" : "positive" }, { label: "Чеки", value: m.count, Icon: ReceiptText }, { label: "Средний чек", value: m.average, unit: "₽", Icon: ArrowUpRight }].map(({ label, value, unit, Icon, sub, accent, tone }) => <div key={label} className={`sls-panel ${accent ? "is-accent" : ""}`}><span>{label}<Icon size={17} /></span><strong className={tone ? `sls-${tone}` : ""}>{available && value != null ? money(value) : "—"}{unit && <small>{unit}</small>}</strong>{sub && <p>{sub}</p>}</div>)}
+        {[{ label: "Выручка", value: m.revenue, unit: "₽", Icon: Wallet, sub: "С учётом скидок и долгов", accent: true }, { label: "Валовая прибыль", value: m.profit, unit: "₽", Icon: m.profit < 0 ? ArrowDownRight : TrendingUp, sub: m.margin == null ? "Выручка минус себестоимость" : `${salesPercent(m.margin)}% от выручки · без расходов`, tone: m.profit < 0 ? "negative" : "positive" }, { label: "Чеки", value: m.count, Icon: ReceiptText }, { label: "Средний чек", value: m.average, unit: "₽", Icon: ArrowUpRight }].map(({ label, value, unit, Icon, sub, accent, tone }) => <div key={label} className={`sls-panel ${accent ? "is-accent" : ""}`}><span>{label}<Icon size={17} /></span><strong className={tone ? `sls-${tone}` : ""}>{available && value != null ? money(value) : "—"}{unit && <small>{unit}</small>}</strong>{sub && <p>{sub}</p>}</div>)}
       </section>
       {!available ? <section className="sls-panel"><SalesEmpty loading={loading} title={loading ? "Собираем отчёт о продажах" : "Отчёт пока недоступен"}>{loading ? "Загружаем выручку, товары и чеки за выбранный период." : "Нажмите «Повторить» или выберите другой период."}</SalesEmpty></section> : !m.count && !sales.length ? <section className="sls-panel"><SalesEmpty title="За этот период продаж не было">Выберите другие даты. Здесь появятся графики, популярные товары и история чеков.</SalesEmpty></section> : <>
         {m.count !== sales.length && <p className="sls-data-notice"><AlertTriangle size={15} />Сводка и список чеков различаются. Обновите отчёт: графики построены по {sales.length} загруженным чекам.</p>}
-        <div className="sls-main-grid"><SalesTrend series={series} revenue={m.revenue} count={m.count} average={m.average} /><SalesPayments metrics={m} /></div>
+        <div className="sls-main-grid"><SalesTrend series={series} /><SalesPayments metrics={m} /></div>
         <div className="sls-highlights"><div><span className="sls-highlight-icon"><TrendingUp size={17} /></span><span>Лучший день<strong>{highlights.best ? shortSalesDate(highlights.best.day) : "—"}<small>{highlights.best ? `${money(highlights.best.revenue)} ₽ выручки` : "Нет дат в чеках"}</small></strong></span></div><div><span className="sls-highlight-icon"><CalendarDays size={17} /></span><span>В среднем за день с продажами<strong>{money(highlights.average)} ₽<small>Дней с чеками: {highlights.activeDays}</small></strong></span></div><div><span className="sls-highlight-icon"><Package size={17} /></span><span>Себестоимость продаж<strong>{m.cost == null ? "—" : `${money(m.cost)} ₽`}</strong></span></div></div>
         <div className="sls-secondary-grid"><SalesProducts products={products} extras={extras} /><SalesHours rows={hours} /></div>
-        <div className="sls-method-note"><SlidersHorizontal size={15} /><p>Прибыль от продаж = выручка − себестоимость проданных товаров. Расходы кофейни здесь не вычитаются. Для точной себестоимости проверьте состав товаров.</p></div>
+        <div className="sls-method-note"><SlidersHorizontal size={15} /><p>Валовая прибыль = выручка − себестоимость проданных товаров. Расходы точки учитываются в финансовом отчёте. Для точной себестоимости проверьте состав товаров.</p></div>
         <SalesHistory key={key} sales={sales} />
       </>}
     </div>

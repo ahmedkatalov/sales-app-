@@ -2,35 +2,38 @@ package main
 
 import (
 	"database/sql"
-	"github.com/gin-gonic/gin"
+	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 func normalizeWarehouseUnit(unit string, quantity float64, minQuantity float64) (string, float64, float64) {
-	unit = strings.TrimSpace(strings.ToLower(unit))
+	unit = strings.TrimSuffix(strings.TrimSpace(strings.ToLower(unit)), ".")
 
 	switch unit {
-	case "kg", "кг":
+	case "kg", "кг", "килограмм", "килограмма", "килограммов":
 		return "g", quantity * 1000, minQuantity * 1000
-	case "g", "гр", "г":
+	case "g", "гр", "г", "грамм", "грамма", "граммов":
 		return "g", quantity, minQuantity
-	case "l", "л", "liter", "литр":
+	case "l", "л", "liter", "литр", "литра", "литров":
 		return "ml", quantity * 1000, minQuantity * 1000
-	case "ml", "мл":
+	case "ml", "мл", "миллилитр", "миллилитра", "миллилитров":
 		return "ml", quantity, minQuantity
-	case "pcs", "piece", "шт", "штука", "штук":
+	case "", "pcs", "piece", "шт", "штука", "штуки", "штук":
 		return "pcs", quantity, minQuantity
-	case "bottle", "бут", "бутылка", "бутылки":
+	case "bottle", "бут", "бутылка", "бутылки", "бутылок":
 		return "bottle", quantity, minQuantity
-	case "pack", "упак", "упаковка", "упаковки":
+	case "pack", "упак", "уп", "упаковка", "упаковки", "упаковок":
 		return "pack", quantity, minQuantity
-	case "box", "кор", "коробка", "коробки":
+	case "box", "кор", "коробка", "коробки", "коробок":
 		return "box", quantity, minQuantity
 	default:
-		return "pcs", quantity, minQuantity
+		return "", 0, 0
 	}
 }
 
@@ -64,6 +67,10 @@ func normalizePurchaseQuantity(item WarehouseItem, existingStorageUnit string) (
 	purchaseUnitRaw := purchaseUnitFromItem(item)
 	purchaseUnit, normalizedPurchaseQty, _ := normalizeWarehouseUnit(purchaseUnitRaw, item.Quantity, 0)
 
+	if purchaseUnit == "" || storageUnit == "" {
+		return storageUnit, 0, minQuantity, "", sql.ErrNoRows
+	}
+
 	baseQuantity := normalizedPurchaseQty
 	note := ""
 
@@ -96,7 +103,7 @@ func normalizePurchaseQuantity(item WarehouseItem, existingStorageUnit string) (
 }
 
 func guessOnePieceToBase(name string, storageUnit string) float64 {
-	n := normalizeWarehouseName(name)
+	n := strings.ToLower(name)
 	storageUnit = strings.TrimSpace(strings.ToLower(storageUnit))
 
 	if storageUnit == "g" {
@@ -167,6 +174,10 @@ func convertRecipeToStorage(q rowQuerier, accID int, warehouseItemID int, inputQ
 	from, normalizedQty, _ := normalizeWarehouseUnit(inputUnit, inputQty, 0)
 	storageUnit = strings.TrimSpace(strings.ToLower(storageUnit))
 
+	if from == "" {
+		return 0, "Неизвестная единица измерения для " + name, sql.ErrNoRows
+	}
+
 	converted := normalizedQty
 	note := "Без конвертации"
 
@@ -196,12 +207,13 @@ func convertRecipeToStorage(q rowQuerier, accID int, warehouseItemID int, inputQ
 		note += "; потери +" + strconv.FormatFloat(lossPercent, 'f', 2, 64) + "%"
 	}
 
+	if math.IsInf(converted, 0) || math.IsNaN(converted) {
+		return 0, "Проверьте количество ингредиента " + name, sql.ErrNoRows
+	}
 	return converted, note, nil
 }
 
 func getWarehouseItems(c *gin.Context) {
-	cleanupWarehouseItemNames(accountID(c))
-
 	rows, err := db.Query(`
 		SELECT id, account_id, name, unit, quantity, price, unit_cost,
 		       IFNULL(supplier, ''), IFNULL(expiry_date, ''), IFNULL(min_quantity, 0), IFNULL(note, ''), IFNULL(hidden, 0), IFNULL(created_at, ''), IFNULL(control_mode, 'exact'), IFNULL(loss_percent, 0), IFNULL(inventory_method, 'fifo'), IFNULL(packaging_quantity, 1)
@@ -217,12 +229,6 @@ func getWarehouseItems(c *gin.Context) {
 	defer rows.Close()
 
 	items := []WarehouseItem{}
-	type rename struct {
-		id, accID int
-		name      string
-	}
-	renames := []rename{}
-
 	for rows.Next() {
 		var item WarehouseItem
 		var hiddenInt int
@@ -251,80 +257,107 @@ func getWarehouseItems(c *gin.Context) {
 		}
 
 		item.Hidden = hiddenInt == 1
-		cleanName := cleanAIProductName(item.Name)
-		if cleanName != "" && cleanName != item.Name {
-			item.Name = cleanName
-			renames = append(renames, rename{id: item.ID, accID: item.AccountID, name: cleanName})
-		}
 		items = append(items, item)
 	}
-	// Закрываем rows до UPDATE — иначе db.Exec внутри открытого rows
-	// заблокировал бы единственное соединение (SetMaxOpenConns(1)).
-	rows.Close()
-	for _, r := range renames {
-		_, _ = db.Exec(`UPDATE warehouse_items SET name = ? WHERE id = ? AND account_id = ?`, r.name, r.id, r.accID)
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
-
 	c.JSON(http.StatusOK, items)
 }
 
-func createWarehouseItem(c *gin.Context) {
-	var item WarehouseItem
+// SQLite lower() в обычной сборке не меняет регистр кириллицы. Сверяем
+// полные имена без нечёткого поиска: «Лимон» и «Сироп лимон» — разное сырьё.
+func findWarehouseItemTx(tx *sql.Tx, accID int, unit, name string) (int, error) {
+	rows, err := tx.Query(`
+		SELECT id, name FROM warehouse_items
+		WHERE account_id = ? AND unit = ? AND IFNULL(hidden, 0) = 0 AND IFNULL(deleted, 0) = 0
+		ORDER BY id DESC
+	`, accID, unit)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		var candidate string
+		if err := rows.Scan(&id, &candidate); err != nil {
+			return 0, err
+		}
+		if strings.EqualFold(strings.Join(strings.Fields(candidate), " "), name) {
+			return id, nil
+		}
+	}
+	return 0, rows.Err()
+}
 
+func createWarehouseItem(c *gin.Context) {
+	saveWarehousePurchase(c, 0)
+}
+
+func purchaseWarehouseItem(c *gin.Context) {
+	itemID, err := strconv.Atoi(c.Param("id"))
+	if err != nil || itemID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Укажите товар склада"})
+		return
+	}
+	saveWarehousePurchase(c, itemID)
+}
+
+// Партия, движение и итог по сырью должны сохраняться одной операцией.
+func saveWarehousePurchase(c *gin.Context, itemID int) {
+	var item WarehouseItem
 	if err := c.ShouldBindJSON(&item); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-
-	item.Name = cleanAIProductName(item.Name)
-	if item.Name == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "warehouse item name required"})
-		return
-	}
-
-	if item.Quantity <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "quantity must be greater than zero"})
-		return
-	}
-
-	item.AccountID = accountID(c)
-	cleanupWarehouseItemNames(item.AccountID)
-	storageUnit, baseQuantity, minQuantity, purchaseNote, normErr := normalizePurchaseQuantity(item, "")
-	if normErr != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Проверь единицы закупки: для г/мл можно закупать в г/кг/мл/л или в штуках с заполненным весом/объёмом 1 штуки"})
-		return
-	}
-	item.Unit = storageUnit
-	item.Quantity = baseQuantity
-	item.MinQuantity = minQuantity
-	if purchaseNote != "" {
-		if strings.TrimSpace(item.Note) != "" {
-			item.Note += "; " + purchaseNote
-		} else {
-			item.Note = purchaseNote
+	create := itemID == 0
+	if create {
+		item.Name = strings.Join(strings.Fields(item.Name), " ")
+		if item.Name == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Укажите название сырья"})
+			return
 		}
 	}
-
-	if item.Price < 0 {
-		item.Price = 0
+	if item.Quantity <= 0 || item.MinQuantity < 0 || item.Price < 0 || item.Price > maxSaleCents/100.0 || item.LossPercent < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Проверьте количество, стоимость закупки и минимальный остаток"})
+		return
 	}
-
-	if item.Quantity > 0 {
-		item.UnitCost = item.Price / item.Quantity
+	item.Price = roundMoney(item.Price)
+	accID := accountID(c)
+	tx, err := db.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
-
+	defer tx.Rollback()
+	var existingUnit string
+	if !create {
+		if err := tx.QueryRow(`SELECT unit FROM warehouse_items WHERE id = ? AND account_id = ? AND IFNULL(deleted,0)=0`, itemID, accID).Scan(&existingUnit); err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Товар склада не найден"})
+			return
+		}
+		if item.Unit == "" {
+			item.Unit = existingUnit
+		}
+	}
+	unit, qty, minQty, note, err := normalizePurchaseQuantity(item, existingUnit)
+	if err != nil || math.IsInf(qty, 0) || math.IsInf(minQty, 0) || math.IsInf(item.Price/qty, 0) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Проверьте количество и единицы закупки. Для пересчёта упаковок укажите вес или объём одной штуки."})
+		return
+	}
+	if strings.TrimSpace(item.Note) != "" {
+		note = item.Note + "; " + note
+	}
 	now := time.Now().Format(time.RFC3339)
-
-	var itemID int
-	findErr := db.QueryRow(`
-		SELECT id
-		FROM warehouse_items
-		WHERE account_id = ? AND lower(name) = lower(?) AND unit = ? AND IFNULL(hidden, 0) = 0 AND IFNULL(deleted, 0) = 0
-		ORDER BY id DESC
-		LIMIT 1
-	`, item.AccountID, item.Name, item.Unit).Scan(&itemID)
-
-	if findErr != nil || itemID == 0 {
+	if create {
+		itemID, err = findWarehouseItemTx(tx, accID, unit, item.Name)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	if itemID == 0 {
 		if item.ControlMode == "" {
 			item.ControlMode = "exact"
 		}
@@ -334,65 +367,84 @@ func createWarehouseItem(c *gin.Context) {
 		if item.PackagingQuantity <= 0 {
 			item.PackagingQuantity = 1
 		}
-		res, err := db.Exec(`
+		res, err := tx.Exec(`
 			INSERT INTO warehouse_items(account_id, name, unit, quantity, price, unit_cost, supplier, expiry_date, min_quantity, note, created_at, control_mode, loss_percent, inventory_method, packaging_quantity)
 			VALUES(?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, item.AccountID, item.Name, item.Unit, item.Supplier, item.ExpiryDate, item.MinQuantity, item.Note, now, item.ControlMode, item.LossPercent, item.InventoryMethod, item.PackagingQuantity)
-
+		`, accID, item.Name, unit, item.Supplier, item.ExpiryDate, minQty, note, now, item.ControlMode, item.LossPercent, item.InventoryMethod, item.PackagingQuantity)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-
-		id, _ := res.LastInsertId()
+		id, err := res.LastInsertId()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
 		itemID = int(id)
-	} else {
-		// Если это повторная закупка уже существующего сырья, обновляем настройки учёта.
-		// Это важно для сценариев вроде: сырьё хранится в граммах, а новая закупка введена как
-		// "5 упаковок × 100 г" — коэффициент упаковки должен остаться у товара для рецептов.
-		if item.PackagingQuantity > 0 {
-			// Сохраняем коэффициент упаковки, но НЕ затираем уже настроенные режим/потери/метод
-			// значениями из формы создания (там дефолты от единицы).
-			_, _ = db.Exec(`
-				UPDATE warehouse_items
-				SET packaging_quantity = ?,
-				    control_mode = CASE WHEN ? != '' THEN ? ELSE control_mode END,
-				    loss_percent = CASE WHEN ? > 0 THEN ? ELSE loss_percent END,
-				    inventory_method = CASE WHEN ? != '' THEN ? ELSE inventory_method END
-				WHERE id = ? AND account_id = ?
-			`, item.PackagingQuantity, item.ControlMode, item.ControlMode, item.LossPercent, item.LossPercent, item.InventoryMethod, item.InventoryMethod, itemID, item.AccountID)
+	} else if minQty > 0 || item.PackagingQuantity > 1 {
+		// Формы пополнения передают свои значения по умолчанию. Сохраняем
+		// ранее заданные потери, метод учёта и размер упаковки.
+		if _, err := tx.Exec(`
+			UPDATE warehouse_items
+			SET min_quantity = CASE WHEN ? > 0 THEN ? ELSE min_quantity END,
+			    packaging_quantity = CASE WHEN ? > 1 THEN ? ELSE packaging_quantity END
+			WHERE id = ? AND account_id = ?
+		`, minQty, minQty, item.PackagingQuantity, item.PackagingQuantity, itemID, accID); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
 		}
 	}
-
-	cbRes, err := db.Exec(`
+	batch, err := tx.Exec(`
 		INSERT INTO stock_batches(account_id, warehouse_item_id, quantity, remaining_quantity, purchase_price, unit_cost, supplier, expiry_date, note, purchase_ref, created_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, item.AccountID, itemID, item.Quantity, item.Quantity, item.Price, item.UnitCost, item.Supplier, item.ExpiryDate, item.Note, strings.TrimSpace(item.PurchaseRef), now)
-
+	`, accID, itemID, qty, qty, item.Price, item.Price/qty, item.Supplier, item.ExpiryDate, note, strings.TrimSpace(item.PurchaseRef), now)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	cbBatchID, _ := cbRes.LastInsertId()
-
-	_, _ = db.Exec(`
+	batchID, err := batch.LastInsertId()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	reason := "Новая закупка"
+	if create {
+		reason = "Приход"
+	}
+	if _, err := tx.Exec(`
 		INSERT INTO warehouse_movements(account_id, warehouse_item_id, movement_type, quantity, reason, note, created_at)
-		VALUES(?, ?, 'in', ?, 'Приход', ?, ?)
-	`, item.AccountID, itemID, item.Quantity, item.Note, now)
+		VALUES(?, ?, 'in', ?, ?, ?, ?)
+	`, accID, itemID, qty, reason, note, now); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	saved, err := closeWarehouseUpdate(tx, itemID, accID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if create {
+		linkUnlinkedRecipes(accID, itemID, saved.Name)
+	}
+	saved.LastBatchID = int(batchID)
+	c.JSON(http.StatusOK, saved)
+}
 
-	recalcWarehouseItem(itemID, item.AccountID)
-	// Автоматически линкуем виртуальные ингредиенты рецептов с этим товаром
-	go linkUnlinkedRecipes(item.AccountID, itemID, item.Name)
+func closeWarehouseUpdate(tx *sql.Tx, itemID, accID int) (WarehouseItem, error) {
+	var item WarehouseItem
+	if err := recalcWarehouseItemTx(tx, itemID, accID); err != nil {
+		return item, err
+	}
 	var hiddenInt int
-	_ = db.QueryRow(`
+	err := tx.QueryRow(`
 		SELECT id, account_id, name, unit, quantity, price, unit_cost, IFNULL(supplier, ''), IFNULL(expiry_date, ''), IFNULL(min_quantity, 0), IFNULL(note, ''), IFNULL(hidden, 0), IFNULL(created_at, ''), IFNULL(control_mode, 'exact'), IFNULL(loss_percent, 0), IFNULL(inventory_method, 'fifo'), IFNULL(packaging_quantity, 1)
-		FROM warehouse_items
-		WHERE id = ? AND account_id = ?
-	`, itemID, item.AccountID).Scan(&item.ID, &item.AccountID, &item.Name, &item.Unit, &item.Quantity, &item.Price, &item.UnitCost, &item.Supplier, &item.ExpiryDate, &item.MinQuantity, &item.Note, &hiddenInt, &item.CreatedAt, &item.ControlMode, &item.LossPercent, &item.InventoryMethod, &item.PackagingQuantity)
+		FROM warehouse_items WHERE id = ? AND account_id = ?
+	`, itemID, accID).Scan(&item.ID, &item.AccountID, &item.Name, &item.Unit, &item.Quantity, &item.Price, &item.UnitCost, &item.Supplier, &item.ExpiryDate, &item.MinQuantity, &item.Note, &hiddenInt, &item.CreatedAt, &item.ControlMode, &item.LossPercent, &item.InventoryMethod, &item.PackagingQuantity)
+	if err != nil {
+		return item, err
+	}
 	item.Hidden = hiddenInt == 1
-	item.LastBatchID = int(cbBatchID)
-
-	c.JSON(http.StatusOK, item)
+	return item, tx.Commit()
 }
 
 func getWarehouseMovements(c *gin.Context) {
@@ -409,7 +461,7 @@ func getWarehouseMovements(c *gin.Context) {
 			IFNULL(m.note, ''),
 			IFNULL(m.created_at, '')
 		FROM warehouse_movements m
-		LEFT JOIN warehouse_items w ON w.id = m.warehouse_item_id
+		LEFT JOIN warehouse_items w ON w.id = m.warehouse_item_id AND w.account_id = m.account_id
 		WHERE m.account_id = ?
 		ORDER BY m.id DESC
 		LIMIT 300
@@ -464,17 +516,23 @@ func writeOffWarehouseItem(c *gin.Context) {
 	}
 
 	if req.Quantity <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "quantity must be greater than zero"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Количество должно быть больше нуля"})
 		return
 	}
 
+	tx, err := db.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer tx.Rollback()
 	var available float64
-	if err := db.QueryRow(`SELECT quantity FROM warehouse_items WHERE id = ? AND account_id = ?`, id, accID).Scan(&available); err != nil {
+	if err := tx.QueryRow(`SELECT quantity FROM warehouse_items WHERE id = ? AND account_id = ? AND IFNULL(deleted, 0) = 0`, id, accID).Scan(&available); err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Сырьё не найдено"})
 		return
 	}
 
-	if available < req.Quantity {
+	if available+stockTolerance < req.Quantity {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Недостаточно остатка на складе"})
 		return
 	}
@@ -483,11 +541,15 @@ func writeOffWarehouseItem(c *gin.Context) {
 		req.Reason = "Утиль"
 	}
 
-	if err := consumeWarehouseFIFO(accID, id, req.Quantity, req.Reason, req.Note, "writeoff", time.Now().Format(time.RFC3339)); err != nil {
+	if _, err := consumeWarehouseFIFOTx(tx, accID, id, req.Quantity, req.Reason, req.Note, "writeoff", time.Now().Format(time.RFC3339)); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Недостаточно остатка на складе"})
 		return
 	}
 
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
@@ -500,49 +562,56 @@ func inventoryWarehouseItem(c *gin.Context) {
 	accID := accountID(c)
 
 	var req struct {
-		ActualQuantity float64 `json:"actualQuantity"`
-		Note           string  `json:"note"`
+		ActualQuantity *float64 `json:"actualQuantity"`
+		Note           string   `json:"note"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if req.ActualQuantity < 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Фактический остаток не может быть отрицательным"})
+	if req.ActualQuantity == nil || *req.ActualQuantity < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Укажите фактический остаток от нуля"})
 		return
 	}
 
+	tx, err := db.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer tx.Rollback()
 	var system, unitCost float64
-	if err := db.QueryRow(`SELECT quantity, IFNULL(unit_cost, 0) FROM warehouse_items WHERE id = ? AND account_id = ?`, id, accID).Scan(&system, &unitCost); err != nil {
+	if err := tx.QueryRow(`SELECT quantity, IFNULL(unit_cost, 0) FROM warehouse_items WHERE id = ? AND account_id = ? AND IFNULL(deleted, 0) = 0`, id, accID).Scan(&system, &unitCost); err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Сырьё не найдено"})
 		return
 	}
 
-	const eps = 0.000001
-	diff := req.ActualQuantity - system
+	diff := *req.ActualQuantity - system
 	now := time.Now().Format(time.RFC3339)
 	note := strings.TrimSpace(req.Note)
 
 	switch {
-	case diff < -eps:
+	case diff < -stockTolerance:
 		// Недостача — списываем разницу по FIFO (она всегда ≤ учётного остатка)
-		if err := consumeWarehouseFIFO(accID, id, -diff, "Инвентаризация: недостача", note, "inventory", now); err != nil {
+		if _, err := consumeWarehouseFIFOTx(tx, accID, id, -diff, "Инвентаризация: недостача", note, "inventory", now); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Не удалось провести недостачу"})
 			return
 		}
-	case diff > eps:
+	case diff > stockTolerance:
 		// Излишек — приходуем корректирующей партией по себестоимости.
 		// Если позиция была обнулена (unit_cost = 0), берём последнюю известную
 		// цену из партий, иначе излишек оценился бы в 0 и занизил себестоимость.
 		if unitCost <= 0 {
-			_ = db.QueryRow(`SELECT unit_cost FROM stock_batches WHERE account_id = ? AND warehouse_item_id = ? AND unit_cost > 0 ORDER BY id DESC LIMIT 1`, accID, id).Scan(&unitCost)
+			err := tx.QueryRow(`SELECT unit_cost FROM stock_batches WHERE account_id = ? AND warehouse_item_id = ? AND quantity > 0 AND unit_cost > 0 ORDER BY id DESC LIMIT 1`, accID, id).Scan(&unitCost)
+			if err != nil && err != sql.ErrNoRows {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+				return
+			}
 		}
-		tx, err := db.Begin()
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		if math.IsInf(diff, 0) || math.IsInf(diff*unitCost, 0) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Проверьте фактический остаток"})
 			return
 		}
-		defer tx.Rollback()
 		if _, err := tx.Exec(`
 			INSERT INTO stock_batches(account_id, warehouse_item_id, quantity, remaining_quantity, purchase_price, unit_cost, supplier, expiry_date, note, created_at)
 			VALUES(?, ?, ?, ?, ?, ?, '', '', 'Инвентаризация: излишек', ?)
@@ -561,241 +630,222 @@ func inventoryWarehouseItem(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		if err := tx.Commit(); err != nil {
+	default:
+		// Совпало — фиксируем факт сверки в движениях
+		if _, err := tx.Exec(`
+			INSERT INTO warehouse_movements(account_id, warehouse_item_id, movement_type, quantity, reason, note, created_at)
+			VALUES(?, ?, 'inventory', 0, 'Инвентаризация: совпало', ?, ?)
+		`, accID, id, note, now); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-	default:
-		// Совпало — фиксируем факт сверки в движениях
-		_, _ = db.Exec(`
-			INSERT INTO warehouse_movements(account_id, warehouse_item_id, movement_type, quantity, reason, note, created_at)
-			VALUES(?, ?, 'inventory', 0, 'Инвентаризация: совпало', ?, ?)
-		`, accID, id, note, now)
 	}
 
 	var newQty float64
-	_ = db.QueryRow(`SELECT quantity FROM warehouse_items WHERE id = ? AND account_id = ?`, id, accID).Scan(&newQty)
-	c.JSON(http.StatusOK, gin.H{"success": true, "quantity": newQty, "previous": system, "diff": req.ActualQuantity - system})
+	if err := tx.QueryRow(`SELECT quantity FROM warehouse_items WHERE id = ? AND account_id = ? AND IFNULL(deleted, 0) = 0`, id, accID).Scan(&newQty); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "quantity": newQty, "previous": system, "diff": *req.ActualQuantity - system})
 }
 
-func recalcWarehouseItem(itemID int, accID int) {
-	var qty float64
-	var value float64
-	_ = db.QueryRow(`
-		SELECT IFNULL(SUM(remaining_quantity), 0), IFNULL(SUM(remaining_quantity * unit_cost), 0)
-		FROM stock_batches
-		WHERE warehouse_item_id = ? AND account_id = ?
-	`, itemID, accID).Scan(&qty, &value)
+const stockTolerance = 0.000001
 
-	unitCost := 0.0
-	if qty > 0 {
-		unitCost = value / qty
-	}
-
-	_, _ = db.Exec(`
-		UPDATE warehouse_items
-		SET quantity = ?, price = ?, unit_cost = ?
-		WHERE id = ? AND account_id = ?
-	`, qty, value, unitCost, itemID, accID)
+type stockLot struct {
+	id                  int
+	remaining, unitCost float64
 }
 
-func consumeWarehouseFIFO(accID int, itemID int, qty float64, reason string, note string, movementType string, createdAt string) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
+// Партии дефицита погашаются самыми ранними доступными поставками.
+// Не переписываем партию и не меняем привязку резерва: при отмене ожидания
+// возврат в исходную партию восстановит и количество, и стоимость по FIFO.
+func offsetStockDeficits(lots []stockLot) {
+	credit := 0
+	for i := range lots {
+		for lots[i].remaining < 0 {
+			for credit < len(lots) && lots[credit].remaining <= 0 {
+				credit++
+			}
+			if credit == len(lots) {
+				return
+			}
+			covered := math.Min(-lots[i].remaining, lots[credit].remaining)
+			lots[i].remaining += covered
+			lots[credit].remaining -= covered
+		}
 	}
-	defer tx.Rollback()
-	if _, err := consumeWarehouseFIFOTx(tx, accID, itemID, qty, reason, note, movementType, createdAt); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
-func consumeWarehouseFIFOTx(tx *sql.Tx, accID int, itemID int, qty float64, reason string, note string, movementType string, createdAt string) (float64, error) {
-	remaining := qty
+func openStockLotsTx(tx *sql.Tx, accID, itemID int) ([]stockLot, error) {
 	rows, err := tx.Query(`
 		SELECT id, remaining_quantity, IFNULL(unit_cost, 0)
 		FROM stock_batches
-		WHERE account_id = ? AND warehouse_item_id = ? AND remaining_quantity > 0
+		WHERE account_id = ? AND warehouse_item_id = ? AND remaining_quantity <> 0
 		ORDER BY datetime(created_at), id
 	`, accID, itemID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-
-	type batchNeed struct {
-		ID       int
-		Take     float64
-		UnitCost float64
-	}
-	needs := []batchNeed{}
-	totalCost := 0.0
-
-	for rows.Next() && remaining > 0.000001 {
-		var batchID int
-		var available float64
-		var unitCost float64
-		if err := rows.Scan(&batchID, &available, &unitCost); err != nil {
-			return 0, err
+	defer rows.Close()
+	var lots []stockLot
+	for rows.Next() {
+		var lot stockLot
+		if err := rows.Scan(&lot.id, &lot.remaining, &lot.unitCost); err != nil {
+			return nil, err
 		}
-
-		take := available
-		if take > remaining {
-			take = remaining
-		}
-
-		needs = append(needs, batchNeed{ID: batchID, Take: take, UnitCost: unitCost})
-		totalCost += take * unitCost
-		remaining -= take
+		lots = append(lots, lot)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return 0, err
+		return nil, err
 	}
-	if err := rows.Close(); err != nil {
-		return 0, err
-	}
+	offsetStockDeficits(lots)
+	return lots, nil
+}
 
-	// Списываем всё доступное из партий (FIFO).
-	for _, need := range needs {
+func stockBalance(lots []stockLot) (qty, value, unitCost float64) {
+	for _, lot := range lots {
+		qty += lot.remaining
+		value += lot.remaining * lot.unitCost
+	}
+	if math.Abs(qty) < 1e-10 {
+		return 0, 0, 0
+	}
+	return qty, value, value / qty
+}
+
+func recalcWarehouseItemTx(tx *sql.Tx, itemID int, accID int) error {
+	lots, err := openStockLotsTx(tx, accID, itemID)
+	if err != nil {
+		return err
+	}
+	qty, value, unitCost := stockBalance(lots)
+	if math.IsInf(qty, 0) || math.IsInf(value, 0) || math.IsNaN(value) || math.IsInf(unitCost, 0) {
+		return sql.ErrNoRows
+	}
+	res, err := tx.Exec(`
+		UPDATE warehouse_items SET quantity = ?, price = ?, unit_cost = ?
+		WHERE id = ? AND account_id = ?
+	`, qty, value, unitCost, itemID, accID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+type stockReservation struct {
+	pendingID       int64
+	productID, line int
+}
+
+func consumeWarehouseFIFOTx(tx *sql.Tx, accID int, itemID int, qty float64, reason string, note string, movementType string, createdAt string) (float64, error) {
+	return deductStockTx(tx, accID, itemID, qty, reason, note, movementType, createdAt, nil)
+}
+
+func reserveWarehouseFIFOTx(tx *sql.Tx, pendingSaleID int64, accID, productID, saleItemIndex, itemID int, qty float64, createdAt string) (float64, error) {
+	reservation := &stockReservation{pendingID: pendingSaleID, productID: productID, line: saleItemIndex}
+	return deductStockTx(tx, accID, itemID, qty, "Резерв ожидания оплаты", "Ожидание оплаты #"+strconv.FormatInt(pendingSaleID, 10), "reserve", createdAt, reservation)
+}
+
+// Прямая продажа и ожидание используют одинаковые партии и себестоимость.
+// Ручное списание и инвентаризация никогда не должны создавать дефицит.
+func deductStockTx(tx *sql.Tx, accID, itemID int, qty float64, reason, note, movementType, createdAt string, reservation *stockReservation) (float64, error) {
+	if qty <= 0 || math.IsInf(qty, 0) || math.IsNaN(qty) {
+		return 0, sql.ErrNoRows
+	}
+	lots, err := openStockLotsTx(tx, accID, itemID)
+	if err != nil {
+		return 0, err
+	}
+	totalCost := 0.0
+	record := func(batchID int64, take, unitCost float64) error {
+		totalCost += take * unitCost
+		if math.IsInf(totalCost, 0) || math.IsNaN(totalCost) {
+			return sql.ErrNoRows
+		}
+		if reservation == nil {
+			return nil
+		}
+		_, err := tx.Exec(`
+			INSERT INTO pending_sale_reservations(pending_sale_id, account_id, product_id, sale_item_index, warehouse_item_id, batch_id, quantity, unit_cost, total_cost, created_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, reservation.pendingID, accID, reservation.productID, reservation.line, itemID, batchID, take, unitCost, take*unitCost, createdAt)
+		return err
+	}
+	remaining := qty
+	for _, lot := range lots {
+		if remaining <= 0 {
+			break
+		}
+		if lot.remaining <= 0 {
+			continue
+		}
+		take := math.Min(lot.remaining, remaining)
 		res, err := tx.Exec(`
-			UPDATE stock_batches
-			SET remaining_quantity = remaining_quantity - ?
-			WHERE id = ? AND account_id = ? AND remaining_quantity + 0.000001 >= ?
-		`, need.Take, need.ID, accID, need.Take)
+			UPDATE stock_batches SET remaining_quantity = remaining_quantity - ?
+			WHERE id = ? AND account_id = ? AND warehouse_item_id = ? AND remaining_quantity >= ?
+		`, take, lot.id, accID, itemID, take)
 		if err != nil {
 			return 0, err
 		}
-		affected, _ := res.RowsAffected()
-		if affected == 0 {
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
 			return 0, sql.ErrNoRows
 		}
-	}
-
-	// Не хватило склада — продажу НЕ блокируем. Создаём отрицательную партию-овердрафт:
-	// остаток товара уходит в минус (видно как предупреждение), а нехватку оцениваем по
-	// текущей себестоимости (может быть 0, если склада не было — стоимость неизвестна).
-	// При следующей закупке минус автоматически перекроется.
-	if remaining > 0.000001 {
-		var unitCost float64
-		_ = tx.QueryRow(`SELECT IFNULL(unit_cost, 0) FROM warehouse_items WHERE id = ? AND account_id = ?`, itemID, accID).Scan(&unitCost)
-		if _, err := tx.Exec(`
-			INSERT INTO stock_batches(account_id, warehouse_item_id, quantity, remaining_quantity, purchase_price, unit_cost, note, created_at)
-			VALUES(?, ?, ?, ?, 0, ?, ?, ?)
-		`, accID, itemID, -remaining, -remaining, unitCost, "Продажа без остатка (в минус)", createdAt); err != nil {
+		if err := record(int64(lot.id), take, lot.unitCost); err != nil {
 			return 0, err
 		}
-		totalCost += remaining * unitCost
-		remaining = 0
+		remaining -= take
 	}
-
+	if remaining > stockTolerance || remaining == qty {
+		deficit := "Продажа без остатка (в минус)"
+		if reservation != nil {
+			deficit = "Резерв без остатка (в минус)"
+		} else if movementType != "sale" {
+			return 0, sql.ErrNoRows
+		}
+		// Для остатков старой версии закешированная цена могла стать отрицательной
+		// при погашении дефицита более дешёвой закупкой. Оцениваем по партиям.
+		balance, _, unitCost := stockBalance(lots)
+		if balance == 0 || unitCost < 0 {
+			if err := tx.QueryRow(`
+				SELECT COALESCE((
+					SELECT unit_cost FROM stock_batches
+					WHERE account_id = ? AND warehouse_item_id = ? AND quantity > 0
+					ORDER BY datetime(created_at) DESC, id DESC LIMIT 1
+				), unit_cost, 0)
+				FROM warehouse_items WHERE id = ? AND account_id = ?
+			`, accID, itemID, itemID, accID).Scan(&unitCost); err != nil {
+				return 0, err
+			}
+			unitCost = math.Max(0, unitCost)
+		}
+		res, err := tx.Exec(`
+			INSERT INTO stock_batches(account_id, warehouse_item_id, quantity, remaining_quantity, purchase_price, unit_cost, note, created_at)
+			VALUES(?, ?, ?, ?, 0, ?, ?, ?)
+		`, accID, itemID, -remaining, -remaining, unitCost, deficit, createdAt)
+		if err != nil {
+			return 0, err
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return 0, err
+		}
+		if err := record(id, remaining, unitCost); err != nil {
+			return 0, err
+		}
+	}
 	if _, err := tx.Exec(`
 		INSERT INTO warehouse_movements(account_id, warehouse_item_id, movement_type, quantity, reason, note, created_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?)
 	`, accID, itemID, movementType, qty, reason, note, createdAt); err != nil {
 		return 0, err
 	}
-
-	if err := recalcWarehouseItemTx(tx, itemID, accID); err != nil {
-		return 0, err
-	}
-	return totalCost, nil
-}
-
-func reserveWarehouseFIFOTx(tx *sql.Tx, pendingSaleID int64, accID, productID, saleItemIndex, itemID int, qty float64, createdAt string) (float64, error) {
-	remaining := qty
-	rows, err := tx.Query(`
-		SELECT id, remaining_quantity, IFNULL(unit_cost, 0)
-		FROM stock_batches
-		WHERE account_id = ? AND warehouse_item_id = ? AND remaining_quantity > 0
-		ORDER BY datetime(created_at), id
-	`, accID, itemID)
-	if err != nil {
-		return 0, err
-	}
-
-	type batchNeed struct {
-		ID       int
-		Take     float64
-		UnitCost float64
-	}
-	needs := []batchNeed{}
-	totalCost := 0.0
-
-	for rows.Next() && remaining > 0.000001 {
-		var batchID int
-		var available float64
-		var unitCost float64
-		if err := rows.Scan(&batchID, &available, &unitCost); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		take := available
-		if take > remaining {
-			take = remaining
-		}
-		needs = append(needs, batchNeed{ID: batchID, Take: take, UnitCost: unitCost})
-		totalCost += take * unitCost
-		remaining -= take
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return 0, err
-	}
-	if err := rows.Close(); err != nil {
-		return 0, err
-	}
-	for _, need := range needs {
-		res, err := tx.Exec(`
-			UPDATE stock_batches
-			SET remaining_quantity = remaining_quantity - ?
-			WHERE id = ? AND account_id = ? AND remaining_quantity + 0.000001 >= ?
-		`, need.Take, need.ID, accID, need.Take)
-		if err != nil {
-			return 0, err
-		}
-		affected, _ := res.RowsAffected()
-		if affected == 0 {
-			return 0, sql.ErrNoRows
-		}
-		if _, err := tx.Exec(`
-			INSERT INTO pending_sale_reservations(pending_sale_id, account_id, product_id, sale_item_index, warehouse_item_id, batch_id, quantity, unit_cost, total_cost, created_at)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, pendingSaleID, accID, productID, saleItemIndex, itemID, need.ID, need.Take, need.UnitCost, need.Take*need.UnitCost, createdAt); err != nil {
-			return 0, err
-		}
-	}
-
-	// Не хватило склада — резерв НЕ блокируем: отрицательная партия-овердрафт + резерв на неё,
-	// чтобы остаток ушёл в минус (предупреждение). При отмене ожидания резерв вернётся — минус исчезнет.
-	if remaining > 0.000001 {
-		var unitCost float64
-		_ = tx.QueryRow(`SELECT IFNULL(unit_cost, 0) FROM warehouse_items WHERE id = ? AND account_id = ?`, itemID, accID).Scan(&unitCost)
-		res, err := tx.Exec(`
-			INSERT INTO stock_batches(account_id, warehouse_item_id, quantity, remaining_quantity, purchase_price, unit_cost, note, created_at)
-			VALUES(?, ?, ?, ?, 0, ?, ?, ?)
-		`, accID, itemID, -remaining, -remaining, unitCost, "Резерв без остатка (в минус)", createdAt)
-		if err != nil {
-			return 0, err
-		}
-		negBatchID, _ := res.LastInsertId()
-		if _, err := tx.Exec(`
-			INSERT INTO pending_sale_reservations(pending_sale_id, account_id, product_id, sale_item_index, warehouse_item_id, batch_id, quantity, unit_cost, total_cost, created_at)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, pendingSaleID, accID, productID, saleItemIndex, itemID, negBatchID, remaining, unitCost, remaining*unitCost, createdAt); err != nil {
-			return 0, err
-		}
-		totalCost += remaining * unitCost
-		remaining = 0
-	}
-
-	if _, err := tx.Exec(`
-		INSERT INTO warehouse_movements(account_id, warehouse_item_id, movement_type, quantity, reason, note, created_at)
-		VALUES(?, ?, 'reserve', ?, 'Резерв ожидания оплаты', ?, ?)
-	`, accID, itemID, qty, "Ожидание оплаты #"+strconv.FormatInt(pendingSaleID, 10), createdAt); err != nil {
-		return 0, err
-	}
-
 	if err := recalcWarehouseItemTx(tx, itemID, accID); err != nil {
 		return 0, err
 	}
@@ -831,50 +881,34 @@ func releasePendingSaleReservationsTx(tx *sql.Tx, pendingSaleID int, accID int, 
 		return err
 	}
 
+	changed := make(map[int]bool)
 	for _, r := range reservations {
-		if _, err := tx.Exec(`
+		res, err := tx.Exec(`
 			UPDATE stock_batches
 			SET remaining_quantity = remaining_quantity + ?
-			WHERE id = ? AND account_id = ?
-		`, r.Quantity, r.BatchID, accID); err != nil {
+			WHERE id = ? AND account_id = ? AND warehouse_item_id = ?
+		`, r.Quantity, r.BatchID, accID, r.WarehouseItemID)
+		if err != nil {
 			return err
 		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return sql.ErrNoRows
+		}
+		changed[r.WarehouseItemID] = true
 		if _, err := tx.Exec(`
 			INSERT INTO warehouse_movements(account_id, warehouse_item_id, movement_type, quantity, reason, note, created_at)
 			VALUES(?, ?, 'release', ?, 'Отмена резерва ожидания оплаты', ?, ?)
 		`, accID, r.WarehouseItemID, r.Quantity, "Ожидание оплаты #"+strconv.Itoa(pendingSaleID), createdAt); err != nil {
 			return err
 		}
-		if err := recalcWarehouseItemTx(tx, r.WarehouseItemID, accID); err != nil {
+	}
+	for itemID := range changed {
+		if err := recalcWarehouseItemTx(tx, itemID, accID); err != nil {
 			return err
 		}
 	}
 
 	_, err = tx.Exec(`DELETE FROM pending_sale_reservations WHERE pending_sale_id = ? AND account_id = ?`, pendingSaleID, accID)
-	return err
-}
-
-func recalcWarehouseItemTx(tx *sql.Tx, itemID int, accID int) error {
-	var qty float64
-	var value float64
-	if err := tx.QueryRow(`
-		SELECT IFNULL(SUM(remaining_quantity), 0), IFNULL(SUM(remaining_quantity * unit_cost), 0)
-		FROM stock_batches
-		WHERE warehouse_item_id = ? AND account_id = ?
-	`, itemID, accID).Scan(&qty, &value); err != nil {
-		return err
-	}
-
-	unitCost := 0.0
-	if qty > 0 {
-		unitCost = value / qty
-	}
-
-	_, err := tx.Exec(`
-		UPDATE warehouse_items
-		SET quantity = ?, price = ?, unit_cost = ?
-		WHERE id = ? AND account_id = ?
-	`, qty, value, unitCost, itemID, accID)
 	return err
 }
 
@@ -887,7 +921,7 @@ func getWarehouseBatches(c *gin.Context) {
 		       IFNULL(supplier, ''), IFNULL(expiry_date, ''), IFNULL(note, ''), IFNULL(created_at, '')
 		FROM stock_batches
 		WHERE account_id = ? AND warehouse_item_id = ?
-		ORDER BY datetime(created_at) DESC, id DESC
+		ORDER BY datetime(created_at), id
 	`, accID, itemID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -896,6 +930,7 @@ func getWarehouseBatches(c *gin.Context) {
 	defer rows.Close()
 
 	list := []gin.H{}
+	var lots []stockLot
 	for rows.Next() {
 		var id int
 		var warehouseItemID int
@@ -913,6 +948,10 @@ func getWarehouseBatches(c *gin.Context) {
 			return
 		}
 
+		lots = append(lots, stockLot{id: id, remaining: remainingQuantity, unitCost: unitCost})
+		if quantity <= 0 {
+			continue // Дефицит отражён в движениях. Это не закупка.
+		}
 		list = append(list, gin.H{
 			"id":                id,
 			"warehouseItemId":   warehouseItemID,
@@ -927,6 +966,19 @@ func getWarehouseBatches(c *gin.Context) {
 		})
 	}
 
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	offsetStockDeficits(lots)
+	available := make(map[int]float64, len(lots))
+	for _, lot := range lots {
+		available[lot.id] = lot.remaining
+	}
+	for _, batch := range list {
+		batch["remainingQuantity"] = available[batch["id"].(int)]
+	}
+	slices.Reverse(list)
 	c.JSON(http.StatusOK, list)
 }
 
@@ -940,8 +992,14 @@ func updateWarehouseItem(c *gin.Context) {
 		return
 	}
 
+	tx, err := db.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer tx.Rollback()
 	var existing WarehouseItem
-	if err := db.QueryRow(`
+	if err := tx.QueryRow(`
 		SELECT id, account_id, name, unit, quantity, price, unit_cost, IFNULL(min_quantity, 0), IFNULL(note, ''), IFNULL(control_mode, 'exact'), IFNULL(loss_percent, 0), IFNULL(inventory_method, 'fifo'), IFNULL(packaging_quantity, 1)
 		FROM warehouse_items
 		WHERE id = ? AND account_id = ?
@@ -979,7 +1037,7 @@ func updateWarehouseItem(c *gin.Context) {
 		lossPercent = existing.LossPercent
 	}
 
-	_, err := db.Exec(`
+	_, err = tx.Exec(`
 		UPDATE warehouse_items
 		SET name = ?, min_quantity = ?, note = ?, control_mode = ?, loss_percent = ?, inventory_method = ?, packaging_quantity = ?
 		WHERE id = ? AND account_id = ?
@@ -992,142 +1050,155 @@ func updateWarehouseItem(c *gin.Context) {
 	if req.Price > 0 {
 		var batchID int
 		var qty float64
-		if err := db.QueryRow(`
+		if err := tx.QueryRow(`
 			SELECT id, quantity
 			FROM stock_batches
-			WHERE warehouse_item_id = ? AND account_id = ?
+			WHERE warehouse_item_id = ? AND account_id = ? AND quantity > 0
+			  AND IFNULL(note,'') <> 'Инвентаризация: излишек'
 			ORDER BY datetime(created_at) DESC, id DESC
 			LIMIT 1
 		`, id, accID).Scan(&batchID, &qty); err == nil && batchID > 0 && qty > 0 {
 			unitCost := req.Price / qty
-			_, _ = db.Exec(`
+			if _, err := tx.Exec(`
 				UPDATE stock_batches
 				SET purchase_price = ?, unit_cost = ?
 				WHERE id = ? AND account_id = ?
-			`, req.Price, unitCost, batchID, accID)
+			`, req.Price, unitCost, batchID, accID); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+				return
+			}
 		}
 	}
 
-	recalcWarehouseItem(id, accID)
-
-	var item WarehouseItem
-	var hiddenInt int
-	_ = db.QueryRow(`
-		SELECT id, account_id, name, unit, quantity, price, unit_cost, IFNULL(supplier, ''), IFNULL(expiry_date, ''), IFNULL(min_quantity, 0), IFNULL(note, ''), IFNULL(hidden, 0), IFNULL(created_at, ''), IFNULL(control_mode, 'exact'), IFNULL(loss_percent, 0), IFNULL(inventory_method, 'fifo'), IFNULL(packaging_quantity, 1)
-		FROM warehouse_items
-		WHERE id = ? AND account_id = ?
-	`, id, accID).Scan(&item.ID, &item.AccountID, &item.Name, &item.Unit, &item.Quantity, &item.Price, &item.UnitCost, &item.Supplier, &item.ExpiryDate, &item.MinQuantity, &item.Note, &hiddenInt, &item.CreatedAt, &item.ControlMode, &item.LossPercent, &item.InventoryMethod, &item.PackagingQuantity)
-	item.Hidden = hiddenInt == 1
-	c.JSON(http.StatusOK, item)
-}
-
-func deleteLastWarehousePurchase(c *gin.Context) {
-	id, _ := strconv.Atoi(c.Param("id"))
-	accID := accountID(c)
-
-	var batchID int
-	var qty float64
-	var remaining float64
-	var createdAt string
-	// Берём последнюю ЗАКУПКУ, а не любую партию: партии излишка инвентаризации
-	// (note='Инвентаризация: излишек') исключаем, чтобы «удалить последнюю закупку»
-	// не стёрло корректировку инвентаризации.
-	if err := db.QueryRow(`
-		SELECT id, quantity, remaining_quantity, IFNULL(created_at, '')
-		FROM stock_batches
-		WHERE warehouse_item_id = ? AND account_id = ?
-		  AND IFNULL(note, '') <> 'Инвентаризация: излишек'
-		ORDER BY datetime(created_at) DESC, id DESC
-		LIMIT 1
-	`, id, accID).Scan(&batchID, &qty, &remaining, &createdAt); err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Закупка по этому товару не найдена"})
-		return
-	}
-
-	if remaining < qty-0.000001 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Последнюю закупку уже частично списали. Сначала проверьте списания/продажи по этому товару."})
-		return
-	}
-
-	_, err := db.Exec(`DELETE FROM stock_batches WHERE id = ? AND account_id = ?`, batchID, accID)
+	item, err := closeWarehouseUpdate(tx, id, accID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-
-	_, _ = db.Exec(`
-		DELETE FROM warehouse_movements
-		WHERE id IN (
-			SELECT id FROM warehouse_movements
-			WHERE warehouse_item_id = ? AND account_id = ? AND movement_type = 'in'
-			  AND IFNULL(reason, '') NOT LIKE 'Инвентаризац%'
-			ORDER BY datetime(created_at) DESC, id DESC
-			LIMIT 1
-		)
-	`, id, accID)
-
-	recalcWarehouseItem(id, accID)
-	c.JSON(http.StatusOK, gin.H{"success": true})
+	c.JSON(http.StatusOK, item)
 }
 
-// cancelWarehousePurchase — отмена КОНКРЕТНОЙ закупки (партии) из истории закупок:
-// снимает добавленный товар со склада и, если это была последняя партия своей
-// закупки (purchase_ref), снимает связанный расход ИИ-закупки.
+func deleteLastWarehousePurchase(c *gin.Context) {
+	reverseWarehousePurchase(c, true)
+}
+
 func cancelWarehousePurchase(c *gin.Context) {
+	reverseWarehousePurchase(c, false)
+}
+
+// Отмена по номеру партии и отмена последней закупки должны одинаково
+// учитывать проданные позиции, резерв и общий расход по накладной.
+func reverseWarehousePurchase(c *gin.Context, last bool) {
 	itemID, _ := strconv.Atoi(c.Param("id"))
 	batchID, _ := strconv.Atoi(c.Param("batchId"))
 	accID := accountID(c)
-
-	var qty, remaining, batchPrice float64
-	var purchaseRef, note string
-	if err := db.QueryRow(`
-		SELECT quantity, remaining_quantity, IFNULL(purchase_price, 0), IFNULL(purchase_ref, ''), IFNULL(note, '')
-		FROM stock_batches
-		WHERE id = ? AND warehouse_item_id = ? AND account_id = ?
-	`, batchID, itemID, accID).Scan(&qty, &remaining, &batchPrice, &purchaseRef, &note); err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Закупка не найдена"})
-		return
-	}
-
-	// Инвентаризационный излишек — не закупка.
-	if strings.Contains(note, "Инвентаризация") {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Это корректировка инвентаризации, а не закупка."})
-		return
-	}
-	// Частично проданную/списанную закупку нельзя чисто отменить.
-	if remaining < qty-0.000001 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Из этой закупки уже часть продали или списали — отменить нельзя. Скорректируйте остаток через инвентаризацию."})
-		return
-	}
-
-	if _, err := db.Exec(`DELETE FROM stock_batches WHERE id = ? AND account_id = ?`, batchID, accID); err != nil {
+	tx, err := db.Begin()
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-
-	// Запись отмены в движения (аудит: видно, что закупку сняли).
-	_, _ = db.Exec(`
-		INSERT INTO warehouse_movements(account_id, warehouse_item_id, movement_type, quantity, reason, note, created_at)
-		VALUES(?, ?, 'out', ?, 'Отмена закупки', ?, ?)
-	`, accID, itemID, qty, note, time.Now().Format(time.RFC3339))
-
-	expenseRemoved := 0.0
-	if purchaseRef != "" {
-		var remainingBatches int
-		_ = db.QueryRow(`SELECT COUNT(*) FROM stock_batches WHERE account_id = ? AND purchase_ref = ?`, accID, purchaseRef).Scan(&remainingBatches)
-		if remainingBatches == 0 {
-			// Отменили последнюю позицию закупки — снимаем весь связанный расход.
-			_ = db.QueryRow(`SELECT IFNULL(SUM(amount), 0) FROM global_expenses WHERE account_id = ? AND purchase_ref = ?`, accID, purchaseRef).Scan(&expenseRemoved)
-			_, _ = db.Exec(`DELETE FROM global_expenses WHERE account_id = ? AND purchase_ref = ?`, accID, purchaseRef)
-		} else if batchPrice > 0 {
-			// Выборочная отмена одной позиции — уменьшаем общий расход закупки на её цену.
-			_, _ = db.Exec(`UPDATE global_expenses SET amount = MAX(amount - ?, 0) WHERE account_id = ? AND purchase_ref = ?`, batchPrice, accID, purchaseRef)
-			expenseRemoved = batchPrice
+	defer tx.Rollback()
+	if last {
+		if err := tx.QueryRow(`
+			SELECT id FROM stock_batches
+			WHERE warehouse_item_id = ? AND account_id = ? AND quantity > 0
+			  AND IFNULL(note, '') <> 'Инвентаризация: излишек'
+			ORDER BY datetime(created_at) DESC, id DESC LIMIT 1
+		`, itemID, accID).Scan(&batchID); err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Закупка по этому товару не найдена"})
+			return
 		}
 	}
+	var qty, price float64
+	var ref, note string
+	if err := tx.QueryRow(`
+		SELECT quantity, IFNULL(purchase_price, 0), IFNULL(purchase_ref, ''), IFNULL(note, '')
+		FROM stock_batches WHERE id = ? AND warehouse_item_id = ? AND account_id = ?
+	`, batchID, itemID, accID).Scan(&qty, &price, &ref, &note); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Закупка не найдена"})
+		return
+	}
+	if qty <= 0 || note == "Инвентаризация: излишек" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Отменить можно только закупку"})
+		return
+	}
+	lots, err := openStockLotsTx(tx, accID, itemID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	var remaining float64
+	for _, lot := range lots {
+		if lot.id == batchID {
+			remaining = lot.remaining
+			break
+		}
+	}
+	var reserved bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pending_sale_reservations WHERE account_id=? AND batch_id=?)`, accID, batchID).Scan(&reserved); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if reserved || remaining <= 0 || remaining < qty-stockTolerance {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Партия уже использована или зарезервирована. Для корректировки проведите пересчёт."})
+		return
+	}
+	if _, err := tx.Exec(`DELETE FROM stock_batches WHERE id = ? AND account_id = ? AND warehouse_item_id = ?`, batchID, accID, itemID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO warehouse_movements(account_id, warehouse_item_id, movement_type, quantity, reason, note, created_at)
+		VALUES(?, ?, 'out', ?, 'Отмена закупки', ?, ?)
+	`, accID, itemID, qty, note, time.Now().Format(time.RFC3339)); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	var removed float64
+	if ref != "" {
+		removed, err = reversePurchaseExpenseTx(tx, accID, ref, price)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	if err := recalcWarehouseItemTx(tx, itemID, accID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "expenseRemoved": removed})
+}
 
-	recalcWarehouseItem(itemID, accID)
-	c.JSON(http.StatusOK, gin.H{"success": true, "expenseRemoved": expenseRemoved})
+func reversePurchaseExpenseTx(tx *sql.Tx, accID int, ref string, price float64) (float64, error) {
+	var remainingBatches int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM stock_batches WHERE account_id = ? AND purchase_ref = ?`, accID, ref).Scan(&remainingBatches); err != nil {
+		return 0, err
+	}
+	if remainingBatches == 0 {
+		var total float64
+		if err := tx.QueryRow(`SELECT IFNULL(SUM(amount),0) FROM global_expenses WHERE account_id = ? AND purchase_ref = ?`, accID, ref).Scan(&total); err != nil {
+			return 0, err
+		}
+		_, err := tx.Exec(`DELETE FROM global_expenses WHERE account_id = ? AND purchase_ref = ?`, accID, ref)
+		return roundMoney(total), err
+	}
+	// Одна накладная имеет один общий расход. Уменьшаем сумму один раз.
+	var expenseID int
+	var amount float64
+	err := tx.QueryRow(`SELECT id, amount FROM global_expenses WHERE account_id = ? AND purchase_ref = ? ORDER BY id LIMIT 1`, accID, ref).Scan(&expenseID, &amount)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	removed := math.Min(price, amount)
+	_, err = tx.Exec(`UPDATE global_expenses SET amount = ? WHERE account_id = ? AND id = ?`, roundMoney(amount-removed), accID, expenseID)
+	return roundMoney(removed), err
 }
 
 func getDeletedWarehouseItems(c *gin.Context) {
@@ -1195,10 +1266,16 @@ func deleteWarehouseItem(c *gin.Context) {
 	note := strings.TrimSpace(req.Note)
 	now := time.Now().Format(time.RFC3339)
 
+	tx, err := db.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer tx.Rollback()
 	var name string
 	var qty float64
 	var unit string
-	if err := db.QueryRow(`
+	if err := tx.QueryRow(`
 		SELECT name, quantity, unit
 		FROM warehouse_items
 		WHERE id = ? AND account_id = ? AND IFNULL(deleted, 0) = 0
@@ -1207,7 +1284,17 @@ func deleteWarehouseItem(c *gin.Context) {
 		return
 	}
 
-	_, err := db.Exec(`
+	var reserved bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pending_sale_reservations WHERE account_id=? AND warehouse_item_id=?)`, accID, id).Scan(&reserved); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if reserved {
+		c.JSON(http.StatusConflict, gin.H{"error": "Сырьё зарезервировано. Сначала оплатите или отмените ожидающий заказ."})
+		return
+	}
+
+	_, err = tx.Exec(`
 		UPDATE warehouse_items
 		SET deleted = 1, hidden = 1, deleted_at = ?, delete_reason = ?, delete_note = ?
 		WHERE id = ? AND account_id = ?
@@ -1217,10 +1304,29 @@ func deleteWarehouseItem(c *gin.Context) {
 		return
 	}
 
-	_, _ = db.Exec(`
+	// Сохраняем состав в рецепте, но больше не списываем удалённое сырьё.
+	// При новом приходе ингредиент можно будет снова привязать по имени.
+	if _, err := tx.Exec(`
+		UPDATE product_recipes
+		SET warehouse_item_id = 0, ingredient_name = ?,
+			input_quantity = COALESCE(NULLIF(input_quantity, 0), quantity),
+			input_unit = COALESCE(NULLIF(input_unit, ''), ?), conversion_note = 'pending_link'
+		WHERE account_id = ? AND warehouse_item_id = ?
+	`, name, unit, accID, id); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if _, err := tx.Exec(`
 		INSERT INTO warehouse_movements(account_id, warehouse_item_id, movement_type, quantity, reason, note, created_at)
 		VALUES(?, ?, 'delete', ?, ?, ?, ?)
-	`, accID, id, qty, reason, note, now)
+	`, accID, id, qty, reason, note, now); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{"success": true, "deletedAt": now, "name": name, "quantity": qty, "unit": unit, "reason": reason, "note": note})
 }
@@ -1484,161 +1590,4 @@ func getSimilarWarehouseItems(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, list)
-}
-
-func purchaseWarehouseItem(c *gin.Context) {
-	itemID, _ := strconv.Atoi(c.Param("id"))
-	accID := accountID(c)
-
-	var req WarehouseItem
-
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	if req.Quantity <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "quantity must be greater than zero"})
-		return
-	}
-
-	var existing WarehouseItem
-	if err := db.QueryRow(`
-		SELECT id, account_id, name, unit, IFNULL(min_quantity, 0)
-		FROM warehouse_items
-		WHERE id = ? AND account_id = ?
-	`, itemID, accID).Scan(
-		&existing.ID,
-		&existing.AccountID,
-		&existing.Name,
-		&existing.Unit,
-		&existing.MinQuantity,
-	); err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Товар склада не найден"})
-		return
-	}
-
-	storageUnit, baseQuantity, minQuantity, purchaseNote, normErr := normalizePurchaseQuantity(req, existing.Unit)
-	if normErr != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Проверь единицы закупки: для г/мл можно закупать в г/кг/мл/л или в штуках с заполненным весом/объёмом 1 штуки"})
-		return
-	}
-	req.Unit = storageUnit
-	req.Quantity = baseQuantity
-	req.MinQuantity = minQuantity
-	if purchaseNote != "" {
-		if strings.TrimSpace(req.Note) != "" {
-			req.Note += "; " + purchaseNote
-		} else {
-			req.Note = purchaseNote
-		}
-	}
-
-	if req.Unit != existing.Unit {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Единица измерения не совпадает с товаром"})
-		return
-	}
-
-	if req.Price < 0 {
-		req.Price = 0
-	}
-
-	unitCost := 0.0
-	if req.Quantity > 0 {
-		unitCost = req.Price / req.Quantity
-	}
-
-	now := time.Now().Format(time.RFC3339)
-
-	batchRes, err := db.Exec(`
-		INSERT INTO stock_batches(account_id, warehouse_item_id, quantity, remaining_quantity, purchase_price, unit_cost, supplier, expiry_date, note, purchase_ref, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, accID, itemID, req.Quantity, req.Quantity, req.Price, unitCost, req.Supplier, req.ExpiryDate, req.Note, strings.TrimSpace(req.PurchaseRef), now)
-
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	newBatchID, _ := batchRes.LastInsertId()
-
-	if req.MinQuantity > 0 || req.PackagingQuantity > 0 {
-		// loss_percent НЕ трогаем при закупке: он настраивается при создании/редактировании
-		// товара, а форма закупки присылает дефолт от единицы (мл=5, г=3) и затирала бы, напр., 10%.
-		_, _ = db.Exec(`
-			UPDATE warehouse_items
-			SET min_quantity = CASE WHEN ? > 0 THEN ? ELSE min_quantity END,
-			    packaging_quantity = CASE WHEN ? > 0 THEN ? ELSE packaging_quantity END,
-			    control_mode = CASE WHEN ? != '' THEN ? ELSE control_mode END,
-			    inventory_method = CASE WHEN ? != '' THEN ? ELSE inventory_method END
-			WHERE id = ? AND account_id = ?
-		`, req.MinQuantity, req.MinQuantity, req.PackagingQuantity, req.PackagingQuantity, req.ControlMode, req.ControlMode, req.InventoryMethod, req.InventoryMethod, itemID, accID)
-	}
-
-	_, _ = db.Exec(`
-		INSERT INTO warehouse_movements(account_id, warehouse_item_id, movement_type, quantity, reason, note, created_at)
-		VALUES(?, ?, 'in', ?, 'Новая закупка', ?, ?)
-	`, accID, itemID, req.Quantity, req.Note, now)
-
-	recalcWarehouseItem(itemID, accID)
-
-	var item WarehouseItem
-	var hiddenInt int
-	_ = db.QueryRow(`
-		SELECT id, account_id, name, unit, quantity, price, unit_cost, IFNULL(supplier, ''), IFNULL(expiry_date, ''), IFNULL(min_quantity, 0), IFNULL(note, ''), IFNULL(hidden, 0), IFNULL(created_at, ''), IFNULL(control_mode, 'exact'), IFNULL(loss_percent, 0), IFNULL(inventory_method, 'fifo'), IFNULL(packaging_quantity, 1)
-		FROM warehouse_items
-		WHERE id = ? AND account_id = ?
-	`, itemID, accID).Scan(
-		&item.ID,
-		&item.AccountID,
-		&item.Name,
-		&item.Unit,
-		&item.Quantity,
-		&item.Price,
-		&item.UnitCost,
-		&item.Supplier,
-		&item.ExpiryDate,
-		&item.MinQuantity,
-		&item.Note,
-		&hiddenInt,
-		&item.CreatedAt,
-		&item.ControlMode,
-		&item.LossPercent,
-		&item.InventoryMethod,
-		&item.PackagingQuantity,
-	)
-	item.Hidden = hiddenInt == 1
-	item.LastBatchID = int(newBatchID)
-
-	c.JSON(http.StatusOK, item)
-}
-
-func cleanupWarehouseItemNames(accID int) {
-	rows, err := db.Query(`SELECT id, name FROM warehouse_items WHERE account_id = ?`, accID)
-	if err != nil {
-		return
-	}
-
-	type rename struct {
-		id   int
-		name string
-	}
-	updates := []rename{}
-	for rows.Next() {
-		var id int
-		var name string
-		if err := rows.Scan(&id, &name); err != nil {
-			continue
-		}
-		cleanName := cleanAIProductName(name)
-		if cleanName != "" && cleanName != name {
-			updates = append(updates, rename{id: id, name: cleanName})
-		}
-	}
-	// Закрываем rows до UPDATE: иначе db.Exec внутри открытого rows
-	// заблокировал бы единственное соединение (SetMaxOpenConns(1)).
-	rows.Close()
-
-	for _, u := range updates {
-		_, _ = db.Exec(`UPDATE warehouse_items SET name = ? WHERE id = ? AND account_id = ?`, u.name, u.id, accID)
-	}
 }

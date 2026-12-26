@@ -76,12 +76,9 @@ func requestLoginOTP(c *gin.Context) {
 		return
 	}
 
-	if !checkPassword(hashedPassword, req.Password) {
-		// Совместимость с plaintext паролями
-		if hashedPassword != req.Password {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Неверный логин или пароль"})
-			return
-		}
+	if !checkUserPassword(userID, hashedPassword, req.Password) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Неверный логин или пароль"})
+		return
 	}
 
 	// 2. Получаем email
@@ -208,14 +205,9 @@ func confirmLoginOTP(c *gin.Context) {
 		return
 	}
 
-	// 6. Инвалидируем код
-	db.Exec(`UPDATE login_otp_codes SET used_at = ? WHERE id = ?`,
-		time.Now().Format(time.RFC3339), otpID)
-
-	// 7. Создаём сессию (переиспользуем логику из login)
+	// Код погашается при записи сессии.
 	var u User
 	var accountName string
-	var hashedPassword string
 
 	err = db.QueryRow(`
 		SELECT
@@ -225,7 +217,6 @@ func confirmLoginOTP(c *gin.Context) {
 			IFNULL(u.workspace_id, 0),
 			IFNULL(u.data_account_id, 0),
 			u.username,
-			u.password,
 			u.role,
 			IFNULL(a.name, '')
 		FROM users u
@@ -233,82 +224,14 @@ func confirmLoginOTP(c *gin.Context) {
 		WHERE u.id = ?
 	`, userID).Scan(
 		&u.ID, &u.AccountID, &u.OwnerAccountID, &u.WorkspaceID, &u.DataAccountID,
-		&u.Username, &hashedPassword, &u.Role, &accountName,
+		&u.Username, &u.Role, &accountName,
 	)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Ошибка получения данных пользователя"})
 		return
 	}
 
-	if u.Role == "" || u.Role == "admin" {
-		u.Role = "owner"
-	}
-	if u.Role == "workspace" {
-		u.Role = "worker"
-	}
-	if u.OwnerAccountID == 0 {
-		u.OwnerAccountID = u.AccountID
-	}
-
-	token, err := generateToken()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось создать сессию"})
-		return
-	}
-	storeSession(token, u.ID)
-
-	if u.Role == "branch_admin" || u.Role == "worker" {
-		var w Workspace
-		var isMainInt int
-
-		err := db.QueryRow(`
-			SELECT id, account_id, name, IFNULL(is_main, 0), created_at
-			FROM workspaces
-			WHERE id = ? AND account_id = ?
-		`, u.WorkspaceID, u.OwnerAccountID).Scan(&w.ID, &w.AccountID, &w.Name, &isMainInt, &w.CreatedAt)
-
-		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Рабочая точка не найдена"})
-			return
-		}
-
-		w.IsMain = isMainInt == 1
-		w.DataAccountID = workspaceDataAccountID(w.AccountID, w.ID)
-
-		c.JSON(http.StatusOK, gin.H{
-			"token":              token,
-			"id":                 u.ID,
-			"accountId":          u.AccountID,
-			"ownerAccountId":     u.OwnerAccountID,
-			"username":           u.Username,
-			"role":               u.Role,
-			"defaultWorkspaceId": w.ID,
-			"workspaceId":        w.ID,
-			"dataAccountId":      w.DataAccountID,
-			"workspaceName":      w.Name,
-			"ownerName":          accountName,
-			"workspace":          w,
-			"canSwitchBranches":  false,
-		})
-		return
-	}
-
-	mainWorkspace := ensureMainWorkspace(u.AccountID, accountName)
-
-	c.JSON(http.StatusOK, gin.H{
-		"token":              token,
-		"id":                 u.ID,
-		"accountId":          u.AccountID,
-		"ownerAccountId":     u.AccountID,
-		"username":           u.Username,
-		"role":               "owner",
-		"defaultWorkspaceId": mainWorkspace.ID,
-		"dataAccountId":      mainWorkspace.DataAccountID,
-		"workspaceName":      mainWorkspace.Name,
-		"ownerName":          accountName,
-		"workspace":          mainWorkspace,
-		"canSwitchBranches":  true,
-	})
+	finishLogin(c, u, accountName, otpID)
 }
 
 // maskEmail — маскируем email: li***@coffee.com

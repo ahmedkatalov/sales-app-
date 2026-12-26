@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Bot, Check, ExternalLink, Eye, EyeOff, Image, List, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { Bot, Check, ExternalLink, Eye, EyeOff, Image, List, RefreshCw, Search } from 'lucide-react';
 import { post, put } from '../api';
 import useProfileResource from '../utils/useProfileResource';
-import { AI_PROVIDERS, AI_VPN_MODES, aiDraft, aiSettingsPayload } from '../utils/aiSettings';
+import { AI_PROVIDERS, AI_VPN_MODES, aiDraft, aiProvider, aiSettingsPayload, formatAIAmount } from '../utils/aiSettings';
 import Modal from './Modal';
 import { ProfilePanel as Panel, ProfileResource as Resource, ProfileSuccess } from './ProfileUI';
+import { AIBalance, AILimits, AIUsage } from './AIBilling';
 import './AISettings.css';
 
 function routeLabel(mode, serverVPN) {
@@ -21,35 +22,45 @@ function redactError(message, fields) {
   return text;
 }
 
+function Price({ model }) {
+  if (!Number.isFinite(model?.inputRub) || !Number.isFinite(model?.outputRub)) return null;
+  return <small className="pr-ai-price">{model.tiered ? 'Базовый тариф · ' : ''}Вход {formatAIAmount(model.inputRub, 'RUB')} · Выход {formatAIAmount(model.outputRub, 'RUB')} за 1 млн токенов</small>;
+}
+
 function ModelCatalog({ provider, modelId, catalog, error, busy, query, setQuery, loadModels, onPick, onClose }) {
   const [photosOnly, setPhotosOnly] = useState(false);
   const normalizedQuery = query.trim().toLocaleLowerCase();
-  const submittedQuery = query.trim() === catalog?.query;
+  const [sort, setSort] = useState('name');
   const matches = catalog?.models.filter(model =>
-    (!photosOnly || model.vision) && (submittedQuery || `${model.name || ''} ${model.id}`.toLocaleLowerCase().includes(normalizedQuery))
+    (!photosOnly || model.vision) && `${model.name || ''} ${model.id}`.toLocaleLowerCase().includes(normalizedQuery)
   ) ?? [];
+  if (sort === 'price') matches.sort((a, b) => (a.inputRub ?? Infinity) - (b.inputRub ?? Infinity));
+  if (sort === 'context') matches.sort((a, b) => (b.contextLength || 0) - (a.contextLength || 0));
 
   return (
     <div className="pr-modal-scope">
       <Modal title="Выбрать модель" section={provider?.baseUrl ? `Каталог ${provider.name}` : undefined} legacyLight={false} wide onClose={onClose}>
         <div className="pr-ai-catalog">
-          <form className="pr-ai-catalog-tools" onSubmit={event => { event.preventDefault(); loadModels(); }}>
+          <div className="pr-ai-catalog-tools">
             <label className="pr-search">
               <Search size={16} aria-hidden="true" />
               <input type="search" aria-label="Поиск модели в каталоге" value={query} onChange={event => setQuery(event.target.value)} placeholder="Название или ID модели" />
             </label>
-            <button type="submit" className="pr-button" disabled={busy}>
+            <button type="button" className="pr-icon-button" aria-label="Обновить каталог" onClick={loadModels} disabled={busy}>
               <RefreshCw size={15} className={busy ? 'pr-spin' : ''} aria-hidden="true" />
-              {busy ? 'Загружаю…' : 'Поиск по каталогу'}
             </button>
-          </form>
-
+          </div>
           <div className="pr-ai-catalog-info">
+            <select aria-label="Сортировка моделей" value={sort} onChange={event => setSort(event.target.value)}>
+              <option value="name">По названию</option>
+              {catalog?.models.some(model => Number.isFinite(model.inputRub)) && <option value="price">По цене входных токенов</option>}
+              <option value="context">Больше контекста</option>
+            </select>
             <label className="pr-ai-photo-filter">
               <input type="checkbox" checked={photosOnly} onChange={event => setPhotosOnly(event.target.checked)} />
               Только с поддержкой фото
             </label>
-            {catalog && <span>{catalog.models.length} из {catalog.total}</span>}
+            {catalog && <span>{matches.length} из {catalog.total}</span>}
           </div>
 
           {error && <p className="pr-field-error" role="alert">{error}</p>}
@@ -58,7 +69,7 @@ function ModelCatalog({ provider, modelId, catalog, error, busy, query, setQuery
             <div className="pr-ai-models" aria-label="Модели провайдера">
               {matches.map(model => (
                 <button key={model.id} type="button" disabled={busy} aria-label={`Выбрать модель ${model.id}`} aria-pressed={modelId === model.id} onClick={() => onPick(model.id)}>
-                  <span><strong>{model.name || model.id}</strong><code>{model.id}</code></span>
+                  <span><strong>{model.name || model.id}</strong><code>{model.id}</code><Price model={model} /></span>
                   <span>
                     {model.vision && <small><Image size={13} aria-hidden="true" />Фото</small>}
                     {model.contextLength > 0 && <small>{model.contextLength.toLocaleString('ru-RU')} токенов</small>}
@@ -69,14 +80,9 @@ function ModelCatalog({ provider, modelId, catalog, error, busy, query, setQuery
             </div>
           )}
           {!busy && catalog && matches.length === 0 && (
-            <p className="pr-inline-note">
-              {submittedQuery ? 'Среди загруженных моделей совпадений нет.' : 'Нажмите «Поиск по каталогу», чтобы найти другие модели.'}
-            </p>
+            <p className="pr-inline-note">Совпадений нет. Измените поиск или снимите фильтр фото.</p>
           )}
-          {submittedQuery && catalog?.hasMore && (
-            <button type="button" className="pr-button" disabled={busy} onClick={() => loadModels(true)}>Загрузить ещё модели</button>
-          )}
-          <p className="pr-inline-note">Если модель отсутствует в каталоге, её ID можно указать вручную.</p>
+          <p className="pr-inline-note">Если модели нет в списке, введите её ID вручную. {catalog?.models.some(model => model.tiered) && 'Для длинных запросов базовый тариф может меняться.'}</p>
         </div>
       </Modal>
     </div>
@@ -85,7 +91,10 @@ function ModelCatalog({ provider, modelId, catalog, error, busy, query, setQuery
 
 export default function AISettings({ dataAccountId }) {
   const resource = useProfileResource('/settings/ai', dataAccountId, true, false);
-  const [fields, setFields] = useState(() => aiDraft({ provider: 'odirouter' }));
+  const [draft, setDraft] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const [tested, setTested] = useState(false);
+  const [usageRevision, setUsageRevision] = useState(0);
   const [showAPIKey, setShowAPIKey] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -99,17 +108,13 @@ export default function AISettings({ dataAccountId }) {
 
   const saved = resource.data;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  useEffect(() => {
-    if (!saved) return;
-    setFields(aiDraft(saved));
-    setShowAPIKey(false);
-  }, [saved]);
-
-  const preset = AI_PROVIDERS.find(provider => provider.id === fields.provider);
-  const savedDraft = saved ? aiDraft(saved) : null;
+  const savedDraft = aiDraft(saved || {});
+  const fields = draft || savedDraft;
+  const preset = aiProvider(fields.provider);
+  const current = aiProvider(saved?.provider) || aiProvider('custom');
   const dirty = !!fields.apiKey || !!fields.vpnKey || fields.removeVPNKey ||
     fields.baseUrl !== savedDraft?.baseUrl || fields.model !== savedDraft?.model || fields.vpnMode !== savedDraft?.vpnMode;
-  const sameEndpoint = fields.baseUrl.replace(/\/+$/, '') === savedDraft?.baseUrl.replace(/\/+$/, '');
+  const sameEndpoint = fields.baseUrl.replace(/\/+$/, '') === saved?.baseUrl.replace(/\/+$/, '');
   const savedVPNKey = !!saved?.hasVPNKey && !fields.removeVPNKey;
   const draftRoute = fields.removeVPNKey && fields.vpnMode === 'vpn' ? 'direct' : fields.vpnMode;
   const canReuseAPIKey = sameEndpoint && saved?.hasKey && (draftRoute !== 'vpn' || saved.hasOwnAPIKey !== false);
@@ -117,20 +122,22 @@ export default function AISettings({ dataAccountId }) {
   const selectedModel = catalog?.models.find(model => model.id === fields.model.trim());
 
   const update = changes => {
-    setFields(previous => ({ ...previous, ...changes }));
+    setDraft({ ...fields, ...changes });
     setFeedback(null);
   };
 
   const updateConnection = changes => {
     update(changes);
+    setRevision(n => n + 1);
+    setTested(false);
     setCatalog(null);
     setCatalogError('');
   };
 
   const changeProvider = id => {
-    const provider = AI_PROVIDERS.find(item => item.id === id);
-    const baseUrl = provider.baseUrl || (fields.provider === 'custom' ? fields.baseUrl : '');
-    updateConnection({ provider: id, baseUrl, model: baseUrl === savedDraft?.baseUrl ? savedDraft.model : '', apiKey: '' });
+    if (fields.provider === id) return;
+    const provider = id === savedDraft.provider ? savedDraft : aiProvider(id);
+    updateConnection({ provider: id, baseUrl: provider.baseUrl, model: provider.model, apiKey: '' });
     setShowAPIKey(false);
     setQuery('');
   };
@@ -154,25 +161,27 @@ export default function AISettings({ dataAccountId }) {
     }
   };
 
-  const loadModels = (more = false) => run('catalog', async () => {
+  const loadModels = () => run('catalog', async () => {
     setCatalogError('');
-    const payload = aiSettingsPayload(fields, saved, false);
-    const requestedQuery = more ? catalog.query : query.trim();
-    const requestedPage = more ? catalog.page + 1 : 1;
-    const result = await post('/settings/ai/models', { ...payload, query: requestedQuery, page: requestedPage }, { dataAccountId, timeoutMs: 35000 });
+    const payload = aiSettingsPayload(fields, saved, false, true);
+    const result = await post('/settings/ai/models', payload, { dataAccountId, timeoutMs: 35000 });
     if (!Array.isArray(result?.models) || result.models.some(model => typeof model?.id !== 'string' || !model.id)) {
       throw new Error('Не удалось прочитать каталог.');
     }
     if (!mounted.current) return;
-    const models = [...new Map([...(more ? catalog.models : []), ...result.models].map(model => [model.id, model])).values()];
-    setCatalog({
-      models,
-      page: result.page || requestedPage,
-      hasMore: !!result.hasMore,
-      total: Number.isFinite(result.total) ? result.total : models.length,
-      query: requestedQuery,
-    });
+    setCatalog({ models: result.models, total: result.models.length });
   });
+
+  const reset = () => {
+    setDraft(null);
+    setRevision(n => n + 1);
+    setTested(false);
+    setFeedback(null);
+    setCatalog(null);
+    setCatalogError('');
+    setQuery('');
+    setShowAPIKey(false);
+  };
 
   const openCatalog = () => {
     setCatalogOpen(true);
@@ -186,8 +195,7 @@ export default function AISettings({ dataAccountId }) {
       const result = await put('/settings/ai', payload, { dataAccountId });
       if (!result?.ok) throw new Error('Сохранение не подтверждено сервером.');
       if (!mounted.current) return;
-      setFields(previous => ({ ...previous, apiKey: '', vpnKey: '', removeVPNKey: false }));
-      setShowAPIKey(false);
+      reset();
       setFeedback({ ok: true, text: 'Настройки сохранены. Новые запросы ИИ будут использовать выбранную модель и маршрут.' });
       await resource.reload();
     });
@@ -197,102 +205,123 @@ export default function AISettings({ dataAccountId }) {
     const payload = aiSettingsPayload(fields, saved);
     const result = await post('/settings/ai/test', payload, { dataAccountId, timeoutMs: 35000 });
     if (!mounted.current) return;
+    if (result?.ok) {
+      setTested(true);
+      setRevision(n => n + 1);
+      setUsageRevision(n => n + 1);
+    }
     setFeedback(result?.ok
-      ? { ok: true, text: `${result.model || fields.model} отвечает. Маршрут «${routeLabel(payload.vpnMode, saved?.serverVPN)}».${dirty ? ' Сохраните настройки, чтобы применить изменения.' : ''}` }
+      ? { ok: true, text: `${result.model || fields.model} отвечает${result.latencyMs ? ` за ${result.latencyMs} мс` : ''}. Маршрут «${routeLabel(payload.vpnMode, saved?.serverVPN)}».${dirty ? ' Сохраните настройки, чтобы применить изменения.' : ''}` }
       : { ok: false, text: redactError(result?.error || 'Модель не ответила.', fields) });
   });
 
   return (
-    <Panel title="ИИ и модели" icon={Bot} className="pr-ai-settings" desc="Настройте модель для помощника, подсказок и распознавания документов.">
+    <Panel title="ИИ и модели" icon={Bot} className="pr-ai-settings" desc="Одно подключение для помощника и распознавания документов во всех точках компании."
+      action={dirty && <button className="pr-ai-link" type="button" disabled={!!busy} onClick={reset}>Отменить изменения</button>}>
       <Resource resource={resource}>
-        {saved && (
+        {current.retired ? (
+          <p className="pr-ai-warning" role="status">OdiRouter прекратил работу. Сохранена модель {saved?.model}. Для перехода выберите другой сервис и вставьте его ключ.</p>
+        ) : saved?.hasKey && (
           <div className="pr-ai-current">
-            <ShieldCheck size={20} aria-hidden="true" />
-            <div>
-              <small>Текущее подключение</small>
-              <strong>{AI_PROVIDERS.find(provider => provider.id === savedDraft.provider)?.name} · {saved.model || 'Модель не выбрана'}</strong>
-              <span>{routeLabel(savedDraft.vpnMode, saved.serverVPN)} · {saved.hasKey ? 'API-ключ задан' : 'Введите API-ключ'}</span>
-            </div>
-            {dirty && <span className="pr-badge">Есть изменения</span>}
+            <span>Сейчас используется</span>
+            <strong>{current.name} · {saved.model}</strong>
+            <span>{routeLabel(saved.vpnMode, saved.serverVPN)} · {saved.hasOwnAPIKey ? saved.keyMasked : 'Ключ сервера'}</span>
           </div>
         )}
-
         <form onSubmit={save} autoComplete="off">
           <fieldset disabled={!resource.ready || !!busy}>
-            <div className="pr-form-grid">
-              <label className="pr-label">
-                Провайдер ИИ
-                <select value={fields.provider} onChange={event => changeProvider(event.target.value)}>
-                  {AI_PROVIDERS.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
-                </select>
-              </label>
-              <label className="pr-label">
-                Базовый API-адрес
-                <input value={fields.baseUrl} readOnly={fields.provider !== 'custom'} onChange={event => updateConnection({ baseUrl: event.target.value, apiKey: '' })} placeholder="https://provider.example/v1" autoComplete="off" inputMode="url" />
-              </label>
-            </div>
-            {preset?.docs && <a className="pr-ai-docs" href={preset.docs} target="_blank" rel="noreferrer">Инструкция {preset.name}<ExternalLink size={13} aria-hidden="true" /></a>}
-            <div className="pr-label">
-              <label htmlFor={apiKeyId}>API-ключ провайдера</label>
-              <div className="pr-secret">
-                <input id={apiKeyId} type={showAPIKey ? 'text' : 'password'} value={fields.apiKey} onChange={event => updateConnection({ apiKey: event.target.value })} placeholder={canReuseAPIKey ? 'Пустое поле сохраняет ключ' : 'Вставьте ключ провайдера'} autoComplete="new-password" spellCheck={false} />
-                <button type="button" className="pr-icon-button" aria-label={showAPIKey ? 'Скрыть API-ключ' : 'Показать API-ключ'} onClick={() => setShowAPIKey(value => !value)}>
-                  {showAPIKey ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
-                </button>
-              </div>
-            </div>
-            {needsOwnAPIKey && <p className="pr-inline-note">Для VPN введите свой API-ключ провайдера. Сейчас используется ключ сервера.</p>}
-
-            <section className="pr-ai-section" aria-label="Подключение через VPN">
-              <h3>Маршрут запросов</h3>
-              <p className="pr-inline-note">Выбор маршрута применяется только к запросам ИИ.</p>
-              <div className="pr-ai-modes" role="group" aria-label="Маршрут запросов ИИ">
-                {AI_VPN_MODES.map(mode => (
-                  <button key={mode.id} type="button" className="pr-button" aria-pressed={draftRoute === mode.id} onClick={() => updateConnection({ vpnMode: mode.id, ...(mode.id === 'vpn' ? { removeVPNKey: false } : {}) })}>{mode.label}</button>
-                ))}
-              </div>
-              {fields.vpnMode === 'default' && <p className="pr-inline-note">{saved?.serverVPN ? 'Сейчас на сервере настроен прокси для ИИ.' : 'На сервере задано прямое подключение.'}</p>}
-              {(fields.vpnMode === 'vpn' || saved?.hasVPNKey || fields.vpnKey) && (
-                <div className="pr-ai-vpn-key">
-                  <label className="pr-label">
-                    Ключ или ссылка VPN
-                    <input type="password" value={fields.vpnKey} onChange={event => updateConnection({ vpnKey: event.target.value, removeVPNKey: false })} placeholder={savedVPNKey ? 'Пустое поле сохраняет ключ' : 'Вставьте ссылку или адрес прокси'} autoComplete="new-password" spellCheck={false} />
-                  </label>
-                  <p className="pr-inline-note">Поддерживаются HTTPS-подписки, VLESS и прокси HTTP(S) / SOCKS5.</p>
-                  {saved?.hasVPNKey && (
-                    <div className="pr-ai-key-status">
-                      <small>{fields.removeVPNKey ? 'Ключ удалится после сохранения' : 'На сервере сохранён ключ VPN'}</small>
-                      <button type="button" className="pr-button" onClick={() => updateConnection(fields.removeVPNKey
-                        ? { removeVPNKey: false }
-                        : { removeVPNKey: true, vpnKey: '' }
-                      )}>{fields.removeVPNKey ? 'Отменить удаление' : 'Удалить сохранённый ключ'}</button>
-                    </div>
+            <div className="pr-ai-connection">
+              <fieldset className="pr-ai-provider-field">
+                <legend>Провайдер</legend>
+                <div className="pr-ai-providers">
+                  {AI_PROVIDERS.filter(item => !item.retired).map(item =>
+                    <button key={item.id} type="button" aria-pressed={fields.provider === item.id} onClick={() => changeProvider(item.id)}>
+                      <strong>{item.name}{fields.provider === item.id && <Check size={15} aria-hidden="true" />}</strong>
+                      <span>{item.detail}</span>
+                    </button>
                   )}
                 </div>
-              )}
-            </section>
+              </fieldset>
+              {!preset.retired && <div className="pr-ai-fields">
+                {preset.id === 'custom' && (
+                  <label className="pr-label">
+                    Базовый адрес API, совместимого с OpenAI
+                    <input value={fields.baseUrl} onChange={event => updateConnection({ baseUrl: event.target.value, apiKey: '' })} placeholder="https://provider.example/v1" autoComplete="off" inputMode="url" />
+                  </label>
+                )}
+                <div className="pr-label">
+                  <div className="pr-ai-line">
+                    <label htmlFor={apiKeyId}>API-ключ {preset.id !== 'custom' && preset.name}</label>
+                    {preset.keysUrl && <a className="pr-ai-link" href={preset.keysUrl} target="_blank" rel="noopener noreferrer">Получить ключ<ExternalLink size={13} aria-hidden="true" /></a>}
+                  </div>
+                  <div className="pr-secret">
+                    <input id={apiKeyId} type={showAPIKey ? 'text' : 'password'} value={fields.apiKey} onChange={event => updateConnection({ apiKey: event.target.value })} placeholder={canReuseAPIKey ? (saved?.keyMasked || 'Ключ сервера') + ' · Вставьте для замены' : preset.placeholder || 'Вставьте ключ провайдера'} autoComplete="new-password" spellCheck={false} />
+                    <button type="button" className="pr-icon-button" aria-label={showAPIKey ? 'Скрыть API-ключ' : 'Показать API-ключ'} onClick={() => setShowAPIKey(value => !value)}>
+                      {showAPIKey ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                    </button>
+                  </div>
+                </div>
+                {needsOwnAPIKey && <p className="pr-inline-note">Для VPN введите свой API-ключ провайдера. Сейчас используется ключ сервера.</p>}
 
-            <section className="pr-ai-section" aria-label="Модель">
-              <div className="pr-ai-model-control">
-                <label className="pr-label">
-                  ID модели
-                  <input value={fields.model} onChange={event => update({ model: event.target.value })} placeholder="Точный ID модели" autoComplete="off" spellCheck={false} />
-                </label>
-                <button type="button" className="pr-button" onClick={openCatalog}><List size={16} aria-hidden="true" />Выбрать модель</button>
-              </div>
-              <p className="pr-inline-note">
-                {selectedModel?.vision ? 'Выбранная модель поддерживает изображения.' : 'Для распознавания фото выбирайте модель с отметкой «Фото».'}
-              </p>
-            </section>
-
-            <div className="pr-actions">
-              <button type="button" className="pr-button" onClick={check}>{busy === 'test' ? 'Проверяю…' : 'Проверить подключение'}</button>
-              <button type="submit" className="pr-primary" disabled={!dirty}><Check size={15} aria-hidden="true" />{busy === 'save' ? 'Сохраняю…' : 'Сохранить подключение'}</button>
+                <div className="pr-ai-model-control">
+                  <label className="pr-label">
+                    ID модели
+                    <input value={fields.model} onChange={event => update({ model: event.target.value })} placeholder="Точный ID модели" autoComplete="off" spellCheck={false} />
+                  </label>
+                  <button type="button" className="pr-button" onClick={openCatalog}><List size={16} aria-hidden="true" />Выбрать модель</button>
+                </div>
+                <p className="pr-inline-note">{selectedModel?.vision ? 'Модель поддерживает изображения.' : 'Для распознавания чеков нужна модель с поддержкой фото.'}</p>
+                <Price model={selectedModel} />
+              </div>}
+              {resource.ready && !preset.retired && <AIBalance key={revision} provider={preset} fields={fields} saved={saved} dataAccountId={dataAccountId}
+                automatic={sameEndpoint && !fields.apiKey && !fields.vpnKey && !fields.removeVPNKey && draftRoute === saved.vpnMode}
+                tested={tested} />}
             </div>
+            {!preset.retired && <>
+              <details className="pr-ai-section">
+                <summary>Подключение и VPN <span>{routeLabel(draftRoute, saved?.serverVPN)}</span></summary>
+                <div className="pr-ai-line">
+                  <code>{fields.baseUrl}</code>
+                  {preset.docs && <a className="pr-ai-link" href={preset.docs} target="_blank" rel="noopener noreferrer">Документация<ExternalLink size={13} aria-hidden="true" /></a>}
+                </div>
+                <div className="pr-ai-modes" role="group" aria-label="Маршрут запросов ИИ">
+                  {AI_VPN_MODES.map(mode => (
+                    <button key={mode.id} type="button" className="pr-button" aria-pressed={draftRoute === mode.id} onClick={() => updateConnection({ vpnMode: mode.id, ...(mode.id === 'vpn' ? { removeVPNKey: false } : {}) })}>{mode.label}</button>
+                  ))}
+                </div>
+                {fields.vpnMode === 'default' && <p className="pr-inline-note">{saved?.serverVPN ? 'Сейчас на сервере настроен прокси для ИИ.' : 'На сервере задано прямое подключение.'}</p>}
+                {(fields.vpnMode === 'vpn' || saved?.hasVPNKey || fields.vpnKey) && (
+                  <div className="pr-ai-vpn-key">
+                    <label className="pr-label">
+                      Ключ или ссылка VPN
+                      <input type="password" value={fields.vpnKey} onChange={event => updateConnection({ vpnKey: event.target.value, removeVPNKey: false })} placeholder={savedVPNKey ? 'Пустое поле сохраняет ключ' : 'Вставьте ссылку или адрес прокси'} autoComplete="new-password" spellCheck={false} />
+                    </label>
+                    <p className="pr-inline-note">Поддерживаются HTTPS-подписки, VLESS и прокси HTTP(S) / SOCKS5.</p>
+                    {saved?.hasVPNKey && (
+                      <div className="pr-ai-key-status">
+                        <small>{fields.removeVPNKey ? 'Ключ удалится после сохранения' : 'На сервере сохранён ключ VPN'}</small>
+                        <button type="button" className="pr-button" onClick={() => updateConnection(fields.removeVPNKey
+                          ? { removeVPNKey: false }
+                          : { removeVPNKey: true, vpnKey: '' }
+                        )}>{fields.removeVPNKey ? 'Отменить удаление' : 'Удалить сохранённый ключ'}</button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </details>
+              <div className="pr-ai-save">
+                <p className="pr-inline-note">Проверка отправит короткий запрос. Провайдер может списать плату по тарифу модели.</p>
+                <div className="pr-actions">
+                  <button type="button" className="pr-button" onClick={check}>{busy === 'test' ? 'Проверяю…' : 'Проверить модель'}</button>
+                  <button type="submit" className="pr-primary" disabled={!dirty}><Check size={15} aria-hidden="true" />{busy === 'save' ? 'Сохраняю…' : 'Сохранить'}</button>
+                </div>
+              </div>
+            </>}
           </fieldset>
         </form>
-        <p className="pr-inline-note">Подключение действует для всех точек компании. Проверка отправляет короткий тестовый запрос и не меняет настройки.</p>
         {feedback && (feedback.ok ? <ProfileSuccess text={feedback.text} /> : <p className="pr-field-error" role="alert">{feedback.text}</p>)}
+        {(preset.id === 'aitunnel' || current.id === 'aitunnel') && <AILimits dataAccountId={dataAccountId} />}
+        <AIUsage key={usageRevision} dataAccountId={dataAccountId} />
       </Resource>
 
       {catalogOpen && (

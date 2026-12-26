@@ -29,7 +29,8 @@ func TestMonthItemLedgerWeightedNetRevenue(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := increaseMonthItemTx(tx, 1, item, discountFactor, "2026-08-01T00:00:00+03:00"); err != nil {
+		item.NetTotal = item.Price * item.Qty * discountFactor
+		if err := increaseMonthItemTx(tx, 1, item, "2026-08", "2026-08-01T00:00:00+03:00"); err != nil {
 			tx.Rollback()
 			t.Fatalf("increaseMonthItemTx: %v", err)
 		}
@@ -62,5 +63,42 @@ func TestMonthItemLedgerWeightedNetRevenue(t *testing.T) {
 	}
 	if rev := p2 * q2; math.Abs(rev-180) > 0.01 {
 		t.Fatalf("выручка со скидкой: ожидали 180, получили %.2f", rev)
+	}
+}
+
+func TestMonthCopyRollbackAndScope(t *testing.T) {
+	r := setupReceiptTest(t)
+	r.POST("/months", createMonth)
+	r.POST("/months/copy-items", copyItemsToMonth)
+	wsExec(t, db, `INSERT INTO folders(id,account_id,name) VALUES (10,?,'Бар'),(11,?,'Другая точка')`, receiptTestA, receiptTestB)
+	wsExec(t, db, `INSERT INTO months(id,folder_id,month) VALUES (1,10,'2026-03'),(2,10,'2026-04'),(3,10,'2026-05'),(4,11,'2026-03')`)
+	wsExec(t, db, `INSERT INTO items(folder_id,month_id,name,cost,price,qty) VALUES (10,1,'Чай',5,50,12),(10,2,'Кофе',12,90,4)`)
+	post := func(path, body string, status int) {
+		t.Helper()
+		w := receiptTestRequest(r, "POST", path, body, 7, receiptTestA)
+		if w.Code != status {
+			t.Fatalf("%s: got %d want %d %s", body, w.Code, status, w.Body)
+		}
+	}
+	const copyPath = "/months/copy-items"
+	for _, source := range []string{"2", "3", "4", "99"} {
+		post(copyPath, `{"folderId":10,"fromMonthId":`+source+`,"toMonthId":2,"deleteBefore":true}`, 400)
+	}
+	post("/months", `{"folderId":10,"month":"2026-06","fromMonthId":4}`, 400)
+	if wsCount(t, db, `SELECT COUNT(*) FROM months WHERE month='2026-06'`) != 0 {
+		t.Fatal("partial month created")
+	}
+	const replace = `{"folderId":10,"fromMonthId":1,"toMonthId":2,"deleteBefore":true}`
+	wsExec(t, db, `CREATE TRIGGER reject_copy BEFORE INSERT ON items BEGIN SELECT RAISE(ABORT,'test'); END`)
+	post(copyPath, replace, 500)
+	if wsCount(t, db, `SELECT COUNT(*) FROM items WHERE month_id=2 AND name='Кофе' AND qty=4`) != 1 {
+		t.Fatal("original month lost")
+	}
+	wsExec(t, db, `DROP TRIGGER reject_copy`)
+	post(copyPath, replace, 200)
+	if wsCount(t, db, `SELECT COUNT(*) FROM items WHERE month_id=2 AND name='Чай' AND price=50 AND cost=5 AND qty=0`) != 1 ||
+		wsCount(t, db, `SELECT COUNT(*) FROM items WHERE month_id=1 AND qty=12`) != 1 ||
+		wsCount(t, db, `SELECT COUNT(*) FROM items`) != 2 {
+		t.Fatal("copy changed sales quantity")
 	}
 }

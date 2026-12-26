@@ -1,8 +1,29 @@
+import { parseCash } from "./checkout.js";
 import { num } from "./format.js";
 
 export function debtTimestamp(value) {
   const timestamp = Date.parse(value || "");
   return Number.isFinite(timestamp) ? timestamp : null;
+}
+
+export function parseDebtAmount(value) {
+  const amount = parseCash(String(value).trim().replace(/^[.,]/, "0."));
+  return amount > 0 ? amount : NaN;
+}
+
+const cents = (record) => Math.round(num(record.amount) * 100);
+const sumCents = (records) => records.reduce((sum, record) => sum + cents(record), 0);
+
+// В журнале платёж относится к клиенту. Для оценки давности считаем, что
+// сначала покрываются старые покупки, даже если статус в базе остался open.
+function oldestOutstanding(open, paidCents) {
+  const ordered = [...open].sort((a, b) =>
+    (debtTimestamp(a.createdAt) ?? -Infinity) - (debtTimestamp(b.createdAt) ?? -Infinity) || num(a.id) - num(b.id));
+  for (const record of ordered) {
+    paidCents -= cents(record);
+    if (paidCents < 0) return debtTimestamp(record.createdAt);
+  }
+  return null;
 }
 
 // The backend balance is the sum of open purchases minus the payment journal.
@@ -23,14 +44,13 @@ export function buildDebtCustomers({ customers = [], debts = [], payments = [] }
 
   return [...groups.values()].filter((group) => group.records.length || group.payments.length).map((group) => {
     const open = group.records.filter((record) => record.status === "open");
-    const openAmount = open.reduce((sum, record) => sum + num(record.amount), 0);
-    const legacyPaid = group.records.filter((record) => record.status === "paid").reduce((sum, record) => sum + num(record.amount), 0);
-    const journalPaid = group.payments.reduce((sum, payment) => sum + num(payment.amount), 0);
-    const borrowed = openAmount + legacyPaid;
-    const paid = journalPaid + legacyPaid;
-    const remaining = Math.max(0, openAmount - journalPaid);
-    const openDates = open.map((record) => debtTimestamp(record.createdAt)).filter((date) => date !== null);
-    const firstOpenAt = openDates.length ? Math.min(...openDates) : null;
+    const openAmount = sumCents(open);
+    const legacyPaid = sumCents(group.records.filter((record) => record.status === "paid"));
+    const journalPaid = sumCents(group.payments);
+    const borrowed = (openAmount + legacyPaid) / 100;
+    const paid = (journalPaid + legacyPaid) / 100;
+    const remaining = Math.max(0, openAmount - journalPaid) / 100;
+    const firstOpenAt = remaining ? oldestOutstanding(open, journalPaid) : null;
     const activityDates = [...group.records, ...group.payments].map((entry) => debtTimestamp(entry.createdAt)).filter((date) => date !== null);
     const lastActivity = activityDates.length ? Math.max(...activityDates) : debtTimestamp(group.createdAt);
     return {

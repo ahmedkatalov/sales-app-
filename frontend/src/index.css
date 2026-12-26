@@ -4,23 +4,28 @@
 @source "!../ngix.conf";
 
 :root {
-  --brand: oklch(0.58 0.224 262);
-  --brand-2: oklch(0.51 0.236 264);
-  --ui-panel-base: #18191b;
-  --ui-canvas-base: #08090a;
-  --surface: color-mix(in srgb, var(--ui-panel-base) 58%, var(--appearance-surface, var(--ui-panel-base)));
-  --page-bg: color-mix(in srgb, var(--surface) 72%, var(--appearance-bg, var(--ui-canvas-base)));
-  --text: #f1f5f9;
-  --text-muted: #a4a9b2;
+  --brand: #59dbb2;
+  --brand-2: #99a6ff;
+  --ui-panel-base: #191d22;
+  --ui-canvas-base: #0f1216;
+  --surface: var(--appearance-surface, var(--ui-panel-base));
+  --page-bg: var(--appearance-bg, var(--ui-canvas-base));
+  --text: #f3f5f8;
+  --text-muted: #a4afbd;
   --surface-opaque: var(--surface);
-  --surface-2: color-mix(in srgb, var(--surface) 96%, var(--text));
-  --surface-hover: color-mix(in srgb, var(--surface) 92%, var(--text));
-  --ui-rule: color-mix(in srgb, var(--surface) 89%, var(--text));
-  --border: color-mix(in srgb, var(--surface) 83%, var(--text));
-  --brand-soft: color-mix(in oklab, var(--surface-2) 92%, var(--brand));
-  --overlay-backdrop: rgb(8 9 12 / .64);
-  --shadow-card: 0 2px 5px rgb(0 0 0 / .09);
-  --ui-shadow-float: 0 20px 56px -25px rgb(0 0 0 / .48);
+  --surface-2: color-mix(in srgb, var(--surface) 95.5%, var(--text));
+  --surface-hover: color-mix(in srgb, var(--surface) 91%, var(--text));
+  --ui-rule: color-mix(in srgb, var(--surface) 91%, var(--text));
+  --border: color-mix(in srgb, var(--surface) 84%, var(--text));
+  --brand-soft: color-mix(in srgb, var(--ui-accent) 11%, var(--surface));
+  --overlay-backdrop: rgb(3 6 10 / .72);
+  --ui-primary-ink: #081b17;
+  --ui-primary-hover: color-mix(in srgb, var(--ui-primary-bg) 85%, white);
+  --color-emerald-400: #54d6a5;
+  --color-amber-400: #f9bc68;
+  --color-rose-400: #ff8291;
+  --ui-data-blue: #a3adff;
+  --ui-data-amber: #f1b668;
 
   --field: var(--surface-2);
   --field-border: var(--border);
@@ -32,13 +37,22 @@
 }
 
 html[data-theme="light"] {
-  --text: #1e293b;
-  --text-muted: #586171;
-  --surface: #fcfbf8;
-  --page-bg: color-mix(in srgb, var(--surface) 94%, var(--text));
-  --overlay-backdrop: rgb(20 24 31 / .36);
-  --shadow-card: 0 2px 5px rgb(26 31 38 / .045);
-  --ui-shadow-float: 0 20px 56px -25px rgb(26 31 38 / .38);
+  --brand: #08785f;
+  --brand-2: #5d62bf;
+  --ui-primary-ink: #fff;
+  --ui-primary-hover: color-mix(in srgb, var(--ui-primary-bg) 88%, black);
+  --ui-data-blue: #6366c9;
+  --ui-data-amber: #a45c13;
+  --text: #19212c;
+  --text-muted: #5e6a79;
+  --surface: #fff;
+  --page-bg: #f3f5f8;
+  --surface-2: #f6f8fa;
+  --surface-hover: #edf1f5;
+  --ui-rule: #e2e7ec;
+  --border: #d3dae2;
+  --brand-soft: color-mix(in srgb, var(--ui-accent) 9%, var(--surface));
+  --overlay-backdrop: rgb(16 25 39 / .38);
 
   /* ── Инверсия шкалы slate (тёмное ↔ светлое) ──
      В тёмной теме малые номера = светлый текст, большие = тёмный фон.
@@ -99,7 +113,7 @@ html[data-theme="light"] {
   --color-cyan-300: oklch(0.58 0.13 222);
   --color-cyan-400: oklch(0.56 0.14 224);
 
-  /* ── Тёмные «уголки» градиентов → светлые тона ── */
+  /* Светлые фоны для дополнительных цветов. */
   --color-blue-900: oklch(0.93 0.04 256);
   --color-blue-950: oklch(0.95 0.028 255);
   --color-indigo-900: oklch(0.93 0.04 272);
@@ -120,14 +134,7 @@ html[data-theme="light"] :is(
   [class~="bg-red-400"], [class~="bg-red-500"], [class~="bg-red-600"], [class~="bg-red-700"],
   [class~="bg-rose-500"], [class~="bg-rose-600"],
   [class~="bg-cyan-400"], [class~="bg-cyan-500"],
-  [class~="bg-orange-500"], [class~="bg-amber-500"], [class~="bg-amber-600"],
-  [class~="from-blue-500"], [class~="from-blue-600"], [class~="from-blue-700"],
-  [class~="from-indigo-500"], [class~="from-indigo-600"],
-  [class~="from-violet-500"], [class~="from-violet-600"],
-  [class~="from-emerald-500"], [class~="from-emerald-600"],
-  [class~="from-red-500"], [class~="from-red-600"],
-  [class~="from-cyan-400"], [class~="from-cyan-500"],
-  [class~="from-orange-500"], [class~="from-amber-600"]
+  [class~="bg-orange-500"], [class~="bg-amber-500"], [class~="bg-amber-600"]
 ) {
   color: #ffffff;
 }
@@ -136,12 +143,7 @@ html[data-theme="light"] :is(
   [class~="bg-indigo-600"], [class~="bg-violet-500"], [class~="bg-violet-600"],
   [class~="bg-emerald-500"], [class~="bg-emerald-600"], [class~="bg-green-500"],
   [class~="bg-red-500"], [class~="bg-red-600"], [class~="bg-red-700"], [class~="bg-rose-600"],
-  [class~="bg-cyan-500"], [class~="bg-orange-500"], [class~="bg-amber-500"],
-  [class~="from-blue-500"], [class~="from-blue-600"], [class~="from-blue-700"],
-  [class~="from-indigo-500"], [class~="from-indigo-600"],
-  [class~="from-violet-500"], [class~="from-violet-600"],
-  [class~="from-emerald-500"], [class~="from-emerald-600"],
-  [class~="from-red-500"], [class~="from-red-600"]
+  [class~="bg-cyan-500"], [class~="bg-orange-500"], [class~="bg-amber-500"]
 ) :is([class~="text-white"], [class~="text-slate-100"], [class~="text-slate-200"], [class~="text-slate-300"]) {
   color: #ffffff;
 }
@@ -232,6 +234,8 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  font-variant-numeric: lining-nums;
+  accent-color: var(--ui-accent);
 }
 
 :where(svg.lucide) { stroke-width: 1.7; }
@@ -379,7 +383,7 @@ button, [role="button"], nav {
    Показываем только при навигации с клавиатуры (:focus-visible),
    при клике мышью кольцо не мешает. */
 :where(a, button, input, select, textarea, [role="button"], [tabindex]):focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--ui-focus);
   outline-offset: 2px;
 }
 :where(a, button, input, select, textarea):focus:not(:focus-visible) {

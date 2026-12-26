@@ -49,13 +49,30 @@ function isBypassed(url) {
   );
 }
 
-const OFFLINE_HTML =
-  '<!doctype html><meta charset="utf-8">' +
-  '<meta name="viewport" content="width=device-width,initial-scale=1">' +
-  '<body style="font-family:system-ui,-apple-system,sans-serif;background:#060c1c;color:#e2e8f0;display:grid;place-items:center;height:100vh;margin:0;text-align:center">' +
-  '<div><img src="/favicon.svg?v=2" alt="Okvion Sales" width="56" height="56">' +
-  '<h1 style="margin:12px 0 6px;font-size:20px">Нет соединения</h1>' +
-  '<p style="opacity:.65;margin:0">Проверьте интернет и обновите страницу.</p></div></body>';
+const OFFLINE_HTML = `<!doctype html>
+<html lang="ru"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Нет соединения — Okvion Sales</title>
+  <style>
+    :root { color-scheme: dark; background: #0f1216; color: #f3f5f8; --action: #59dbb2; --ink: #081b17; }
+    @media (prefers-color-scheme: light) {
+      :root { color-scheme: light; background: #f3f5f8; color: #19212c; --action: #08785f; --ink: white; }
+    }
+    body { font: 1rem/1.5 system-ui,sans-serif; display: grid; place-items: center; min-height: 100dvh; margin: 0 1rem; text-align: center; }
+    main { max-width: 24rem; }
+    h1 { margin: 1rem 0 .4rem; font-size: 1.55rem; }
+    p { margin: 0 0 1.5rem; opacity: .8; }
+    button { font: inherit; font-weight: 600; border: 0; border-radius: .6rem; padding: .8rem 1.3rem; background: var(--action); color: var(--ink); cursor: pointer; }
+  </style>
+</head><body>
+  <main>
+    <img src="/favicon.svg?v=2" alt="Okvion Sales" width="56" height="56">
+    <h1>Нет соединения</h1>
+    <p>Проверьте интернет и повторите попытку.</p>
+    <button type="button" onclick="location.reload()">Попробовать снова</button>
+  </main>
+</body></html>`;
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;

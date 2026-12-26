@@ -3,7 +3,7 @@ import { AlertTriangle, Banknote, Camera, CreditCard, Loader2, Paperclip, User, 
 import Modal from "./Modal";
 import { fetchBlobUrl } from "../api";
 import { compressImageToDataURL } from "../utils/image";
-import { formatMoney, num } from "../utils/format";
+import { businessISO, formatMoney, num } from "../utils/format";
 import { BASE_PRODUCT_TYPE, HOUSEHOLD_TYPES, OPENING_FIELDS, OWNER_KINDS, parseExpenseAmount, SOURCE_LABELS } from "../utils/expenses";
 
 export function ExpenseError({ children }) {
@@ -68,7 +68,7 @@ export function ExpenseForm({ productTypes, busy, error, onSave, onClose }) {
           <label className="expense-field">Сумма, ₽
             <input className="expense-large-input" value={form.amount} onChange={(event) => change("amount", event.target.value)} placeholder="0" inputMode="decimal" required />
           </label>
-          {form.amount.trim() && !validAmount && <p className="expense-invalid" role="alert">Введите сумму больше нуля</p>}
+          {form.amount.trim() && !validAmount && <p className="expense-invalid" role="alert">Введите положительную сумму с точностью до копейки</p>}
           <p className="expense-field-title">Источник оплаты</p>
           <div className="expense-payment-methods" role="group" aria-label="Источник оплаты нового расхода">
             {[["cash", Banknote], ["card", CreditCard], ["owner", User]].map(([value, Icon]) => (
@@ -109,10 +109,10 @@ export function OwnerEntryForm({ kind, owed, busy, error, onSave, onClose }) {
         <p className="expense-form-summary">{meta.hint}</p>
         <fieldset disabled={busy}>
           <label className="expense-field">Сумма, ₽<input autoFocus inputMode="decimal" className="expense-large-input" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0" required /></label>
-          {amount.trim() && invalid && <p className="expense-invalid" role="alert">{excessive ? `Возврат больше долга перед владельцем (${formatMoney(Math.max(0, owed))} ₽)` : "Введите сумму больше нуля"}</p>}
+          {amount.trim() && invalid && <p className="expense-invalid" role="alert">{excessive ? `Возврат больше долга перед владельцем (${formatMoney(Math.max(0, owed))} ₽)` : "Введите положительную сумму с точностью до копейки"}</p>}
           {kind === "reimbursement" && <button type="button" className="expense-text-button" onClick={() => setAmount(String(Math.max(0, owed)))}>Весь долг · {formatMoney(Math.max(0, owed))} ₽</button>}
-          <label className="expense-field">Дата операции <small>Необязательно</small><input type="date" value={date} onInput={(event) => setDate(event.currentTarget.value)} onChange={(event) => setDate(event.target.value)} /></label>
-          <p className="expense-help">Без даты — текущий момент. Выбранная дата определяет день операции в кассе.</p>
+          <label className="expense-field">Дата операции <small>Необязательно</small><input type="date" max={businessISO()} value={date} onInput={(event) => setDate(event.currentTarget.value)} onChange={(event) => setDate(event.target.value)} /></label>
+          <p className="expense-help">Сегодня или без даты — текущий момент. Для прошлых операций укажите рабочую дату.</p>
           <label className="expense-field">Примечание <small>Необязательно</small><input value={note} onChange={(event) => setNote(event.target.value)} placeholder="Назначение операции" /></label>
         </fieldset>
         <ExpenseError>{error}</ExpenseError>
@@ -140,7 +140,7 @@ export function OpeningBalancesForm({ opening, busy, error, onSave, onClose }) {
           revenue: num(opening?.revenue), expenses: num(opening?.expenses),
         });
       }}>
-        <p className="expense-form-summary">Состояние бизнеса на начало выбранного дня при переходе с другой системы. Эти суммы задают точку отсчёта финансовых отчётов.</p>
+        <p className="expense-form-summary">Состояние бизнеса на начало выбранного дня при переходе с другой системы. Стартовые оценки долгов и склада действуют до первой карточки должника и первой складской позиции соответственно.</p>
         <fieldset disabled={busy}>
           <label className="expense-field">Дата старта учёта<input type="date" value={form.asOfDate} onInput={(event) => change("asOfDate", event.currentTarget.value)} onChange={(event) => change("asOfDate", event.target.value)} required /></label>
           <div className="expense-opening-fields">

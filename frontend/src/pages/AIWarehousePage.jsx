@@ -1749,7 +1749,7 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
       }).join("\n");
       const anyAssumed = prepared.some((x) => x.result?.assumedWeight);
       const assumedHint = anyAssumed ? "\n\nГде вес не был указан — взяла средний (жёлтая пометка). Можно уточнить нужные позиции, остальные оставить как есть." : "";
-      setMessages((prev) => [...prev, { role: "bot", text: `Проверьте закупку перед записью${targetName ? ` на точку «${targetName}»` : ""}:\n${lines}${assumedHint}\n\nЗаписать? Нажмите «Да, записать» или «Отмена».` }]);
+      setMessages((prev) => [...prev, { role: "bot", text: `Проверьте закупку перед записью${targetName ? ` на точку «${targetName}»` : ""}:\n${lines}${assumedHint}\n\nЗаписать? Нажмите «Записать закупку» или «Отмена».` }]);
     } else if (waiting.length === 0) {
       setMessages((prev) => [...prev, { role: "bot", text: "Не понял, что купили. Напишите, например: «апельсин 3кг за 400р»" }]);
     }
@@ -2023,13 +2023,13 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
         </div>
         <div className="assistant-header-actions">
           {hasMultiPoints ? (
-            <label className="assistant-workspace-selector"><MapPin size={14} /><select aria-label="Точка помощника" value={targetWs?.dataAccountId || targetWs?.id || ""} disabled={loading || photoParsing || contextLoading} onChange={(event) => { const point = points.find((point) => String(point.dataAccountId || point.id) === event.target.value); if (point) switchTargetPoint(point); }}>
+            <label className="assistant-workspace-selector"><MapPin size={16} /><select aria-label="Точка помощника" value={targetWs?.dataAccountId || targetWs?.id || ""} disabled={loading || photoParsing || contextLoading} onChange={(event) => { const point = points.find((point) => String(point.dataAccountId || point.id) === event.target.value); if (point) switchTargetPoint(point); }}>
               {points.map((point) => <option key={point.dataAccountId || point.id} value={point.dataAccountId || point.id}>{point.name}</option>)}
             </select></label>
           ) : <span className="assistant-workspace-name"><MapPin size={14} />{targetName || "Текущая точка"}</span>}
-          <button type="button" className="assistant-icon-button assistant-context-toggle" aria-label="Данные точки" aria-expanded={contextOpen} onClick={() => setContextOpen((previous) => !previous)}><PanelLeft size={18} /></button>
-          <button type="button" className="assistant-icon-button" aria-label="Обновить данные точки" disabled={loading || photoParsing || contextLoading} onClick={load}><RefreshCw size={17} className={contextLoading ? "animate-spin" : ""} /></button>
-          <button type="button" className="assistant-icon-button" aria-label="Очистить чат" disabled={loading || photoParsing} onClick={() => setClearConfirmOpen(true)}><Trash2 size={17} /></button>
+          <button type="button" className="assistant-icon-button assistant-context-toggle" title="Данные точки" aria-label="Данные точки" aria-expanded={contextOpen} onClick={() => setContextOpen((previous) => !previous)}><PanelLeft size={18} /></button>
+          <button type="button" className="assistant-icon-button" title="Обновить данные точки" aria-label="Обновить данные точки" disabled={loading || photoParsing || contextLoading} onClick={load}><RefreshCw size={17} className={contextLoading ? "animate-spin" : ""} /></button>
+          <button type="button" className="assistant-icon-button" title="Очистить чат" aria-label="Очистить чат" disabled={loading || photoParsing} onClick={() => setClearConfirmOpen(true)}><Trash2 size={17} /></button>
           <Link to="/warehouse" className="assistant-button assistant-header-warehouse"><Warehouse size={16} />Склад<ArrowLeft size={14} className="assistant-arrow-forward" /></Link>
         </div>
       </header>
@@ -2040,7 +2040,7 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
           {contextLoading && <div className="assistant-conversation-heading" role="status"><Loader2 size={14} className="animate-spin" />Загружаем данные точки…</div>}
           <div className={`assistant-thread ${conversation.length ? "has-messages" : ""}`} ref={messagesRef} role="log" aria-label="Переписка" aria-relevant="additions text" aria-busy={loading}>
             <div className="assistant-thread-content">
-              {conversation.length ? conversation.map(({ message, index }) => <Message key={index} idx={index} msg={message} onCancelCard={cancelPurchaseCard} onAttachPhoto={onAttachPhoto} onDismissPhoto={onDismissPhoto} onOpenImage={setZoomImage} />) : <AssistantWelcome onDraft={draftMessage} />}
+              {conversation.length ? conversation.map(({ message, index }) => <Message key={index} idx={index} msg={message} onCancelCard={cancelPurchaseCard} onAttachPhoto={onAttachPhoto} onDismissPhoto={onDismissPhoto} onOpenImage={setZoomImage} />) : <AssistantWelcome onDraft={draftMessage} draft={input} />}
               {loading && <div className="assistant-thinking" role="status"><Loader2 size={17} className="animate-spin" /><span>Проверяю данные и готовлю ответ…</span></div>}
               <div ref={bottomRef} />
             </div>
@@ -2052,7 +2052,7 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
                 <div className="assistant-purchase-review">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <p className="min-w-0 text-xs font-semibold text-(color:--ui-accent)">
-                      Проверьте закупку{pendingPurchaseConfirmation.wsName || wsName ? ` — запишу на точку «${pendingPurchaseConfirmation.wsName || wsName}»` : ""}
+                      Проверьте закупку{pendingPurchaseConfirmation.wsName || wsName ? ` · ${pendingPurchaseConfirmation.wsName || wsName}` : ""}
                     </p>
                     {pendingPhoto && (
                       <button type="button" onClick={() => setZoomImage(pendingPhoto)}
@@ -2077,7 +2077,7 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
                           )}
                           {canClarifyWeight(x) && (
                             weightOpen[i] ? (
-                              <div className="mt-1.5 flex items-center gap-1.5">
+                              <div className="assistant-weight-editor">
                                 <input type="text" inputMode="decimal" autoFocus value={weightDraft[i] ?? ""}
                                   onChange={(e) => setWeightDraft((p) => ({ ...p, [i]: e.target.value }))}
                                   onKeyDown={(e) => {
@@ -2102,18 +2102,18 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
                       );
                     })}
                   </div>
-                  <div className="assistant-purchase-actions mt-3 flex gap-2">
+                  <div className="assistant-purchase-actions">
                     <button
                       onClick={confirmPendingPurchase}
                       disabled={interactionBlocked}
-                      className="flex-1 min-h-[44px] rounded-[var(--ui-radius)] bg-(--ui-primary-bg) px-3 py-3 text-sm font-semibold text-(color:--ui-primary-ink) transition disabled:opacity-50"
+                      className="workspace-primary"
                     >
-                      Да, записать
+                      Записать закупку
                     </button>
                     <button
                       onClick={cancelPendingPurchase}
                       disabled={loading}
-                      className="flex-1 min-h-[44px] rounded-[var(--ui-radius)] border border-(--border) bg-(--ui-field) px-3 py-3 text-sm font-semibold text-(color:--text) transition hover:bg-(--surface-hover) disabled:opacity-50"
+                      className="assistant-button"
                     >
                       Отмена
                     </button>
@@ -2141,10 +2141,18 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
               )}
 
               </div>
-              {conversation.length > 0 && !pendingPurchaseConfirmation && !pendingItems.length && <div className="assistant-quick-prompts" aria-label="Примеры запросов">{["Что заканчивается?", "Продажи сегодня", "Помоги с меню"].map((prompt) => <button type="button" key={prompt} onClick={() => draftMessage(prompt)}>{prompt}</button>)}</div>}
+              {conversation.length > 0 && !pendingPurchaseConfirmation && !pendingItems.length && (
+                <div className="assistant-quick-prompts" role="group" aria-label="Примеры запросов">
+                  {[["Остатки", "Что заканчивается?"], ["Продажи", "Продажи сегодня"], ["Меню", "Помоги с меню"]].map(([label, prompt]) => (
+                    <button type="button" key={prompt} onClick={() => draftMessage(prompt)} title={prompt}>
+                      <span>{label}</span><span>{prompt}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
               {attachedPhoto && <div className="assistant-attachment"><button type="button" onClick={() => setZoomImage(attachedPhoto)} aria-label="Посмотреть прикреплённую накладную"><img src={attachedPhoto} alt="Прикреплённая накладная" /></button><span><strong>Накладная прикреплена</strong><small>Добавьте комментарий или отправьте фото для распознавания</small></span><button type="button" className="assistant-icon-button" disabled={loading || photoParsing} onClick={() => setAttachedPhoto(null)} aria-label="Убрать фото"><X size={16} /></button></div>}
               <div className="assistant-composer">
-                <textarea ref={inputRef} aria-label="Сообщение помощнику" value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} placeholder={attachedPhoto ? "Комментарий к накладной…" : "Опишите задачу или задайте вопрос…"} rows={2} disabled={loading || photoParsing} />
+                <textarea ref={inputRef} aria-label="Сообщение помощнику" value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} placeholder={attachedPhoto ? "Комментарий к накладной…" : "Задайте вопрос…"} rows={1} disabled={loading || photoParsing} />
                 <div className="assistant-composer-toolbar">
                   <div className="assistant-photo-control">
                     <button type="button" className="assistant-attach-button" aria-label="Прикрепить фото" aria-expanded={photoMenuOpen} aria-controls="assistant-photo-menu" disabled={interactionBlocked} onClick={() => setPhotoMenuOpen((previous) => !previous)}>{photoParsing ? <Loader2 size={18} className="animate-spin" /> : <ImagePlus size={18} />}<span>Фото накладной</span></button>
@@ -2153,7 +2161,10 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
                   <button type="button" className="assistant-send workspace-primary" onClick={() => send()} disabled={interactionBlocked || (!input.trim() && !attachedPhoto)} aria-label="Отправить сообщение">{loading ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}<span>Отправить</span></button>
                 </div>
               </div>
-              <div className="assistant-compose-note"><span><MapPin size={11} />{targetName || "Текущая точка"}</span><span>Enter — отправить · Shift + Enter — новая строка</span></div>
+              <div className="assistant-compose-note">
+                <span><MapPin size={13} />{targetName || "Текущая точка"}</span>
+                <span><kbd>Enter</kbd> отправить <kbd>Shift + Enter</kbd> новая строка</span>
+              </div>
               {historyWarning && <p className="assistant-history-warning" role="status">{historyWarning}</p>}
             </div>
           </div>

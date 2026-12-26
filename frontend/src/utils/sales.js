@@ -48,12 +48,14 @@ export function normalizeSale(sale) {
 export function salesMetrics(stats) {
   const revenue = salesNumber(stats.totalRevenue), count = salesNumber(stats.salesCount);
   const cost = stats.totalCost == null ? null : salesNumber(stats.totalCost);
-  const profit = stats.cleanProfit == null ? cost == null ? null : revenue - cost : salesNumber(stats.cleanProfit);
+  const gross = stats.grossProfit ?? stats.cleanProfit;
+  const profit = gross == null ? cost == null ? null : revenue - cost : salesNumber(gross);
   const discount = salesNumber(stats.totalDiscount);
   const cash = Math.max(0, salesNumber(stats.cashTotal)), transfer = Math.max(0, salesNumber(stats.transferTotal));
-  const other = Math.max(0, revenue - cash - transfer);
-  const paid = cash + transfer + other;
-  return { revenue, count, cost, profit, discount, cash, transfer, other, paid, average: count ? revenue / count : 0, margin: revenue > 0 && profit != null ? profit / revenue * 100 : null, discountPercent: revenue + discount > 0 ? discount / (revenue + discount) * 100 : 0 };
+  const debt = Math.max(0, salesNumber(stats.debtTotal));
+  const paid = (Math.round(cash * 100) + Math.round(transfer * 100)) / 100;
+  const other = Math.max(0, Math.round((revenue - paid - debt) * 100)) / 100;
+  return { revenue, count, cost, profit, discount, cash, transfer, debt, other, paid, average: count ? revenue / count : 0, margin: revenue > 0 && profit != null ? profit / revenue * 100 : null, discountPercent: revenue + discount > 0 ? discount / (revenue + discount) * 100 : 0 };
 }
 export function salesHours(sales) {
   const rows = Array.from({ length: 24 }, (_, hour) => ({ key: String(hour), label: `${String(hour).padStart(2, "0")}:00`, hour, revenue: 0, count: 0, average: null }));
@@ -110,8 +112,8 @@ export function salesHighlights(sales) {
   const rows = [...days.values()];
   return { activeDays: rows.length, average: rows.length ? rows.reduce((sum, day) => sum + day.revenue, 0) / rows.length : 0, best: rows.reduce((best, row) => !best || row.revenue > best.revenue ? row : best, null) };
 }
-export const salePaymentLabel = (sale) => sale.paymentType === "cash" ? "Наличные" : sale.paymentType === "transfer" ? sale.cardName ? `Перевод · ${sale.cardName}` : "Перевод" : "Другой способ";
+export const salePaymentLabel = (sale) => sale.paymentType === "cash" ? "Наличные" : sale.paymentType === "transfer" ? sale.cardName ? `Перевод · ${sale.cardName}` : "Перевод" : sale.paymentType === "debt" ? "В долг" : "Другой способ";
 export function filterSales(sales, query, payment) {
   const search = query.trim().toLowerCase();
-  return sales.filter((sale) => (payment === "all" || (payment === "other" ? !["cash", "transfer"].includes(sale.paymentType) : sale.paymentType === payment)) && (!search || [String(sale.id), `#${sale.id}`, sale.employeeName, sale.cardName, ...sale.items.map((item) => item.name)].some((value) => String(value || "").toLowerCase().includes(search))));
+  return sales.filter((sale) => (payment === "all" || (payment === "other" ? !["cash", "transfer", "debt"].includes(sale.paymentType) : sale.paymentType === payment)) && (!search || [String(sale.id), `#${sale.id}`, sale.employeeName, sale.cardName, ...sale.items.map((item) => item.name)].some((value) => String(value || "").toLowerCase().includes(search))));
 }

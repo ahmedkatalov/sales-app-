@@ -10,7 +10,11 @@ export default function useDialogFocus(rootRef, active, selector, isActiveLayer)
     const focusable = () => [...panel.querySelectorAll('button, a[href], input, textarea, select, summary, [tabindex="0"]')]
       .filter(element => !element.matches(':disabled') && element.tabIndex >= 0 && element.getClientRects().length);
     if ((!isActiveLayer || isActiveLayer()) && !panel.contains(document.activeElement)) {
-      (focusable()[0] || panel).focus({ preventScroll: true });
+      const elements = focusable();
+      // На телефоне поиск не должен открывать клавиатуру поверх списка.
+      const preferred = window.matchMedia?.("(pointer: fine)").matches &&
+        elements.find(element => element.hasAttribute("data-initial-focus"));
+      (preferred || elements[0] || panel).focus({ preventScroll: true });
     }
     const onKey = (event) => {
       if (event.key !== "Tab" || (isActiveLayer && !isActiveLayer())) return;

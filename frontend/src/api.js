@@ -203,6 +203,7 @@ async function request(url, options = {}) {
     // достаточно, но дублируем в query/body (withParams/withBody) для полной надёжности.
     if (dataAccountId) headers["X-Data-Account-ID"] = String(dataAccountId);
 
+    const requestToken = headers.Authorization;
     const res = await fetch(API + withParams(url, dataAccountId), {
       headers,
       ...fetchOptions,
@@ -221,16 +222,16 @@ async function request(url, options = {}) {
     if (res.status === 401) {
       const isAuthRoute = url.startsWith("/auth/");
 
-      if (!isAuthRoute) {
+      if (!isAuthRoute && requestToken && requestToken === authHeaders().Authorization) {
         clearSession();
         // НЕ делаем window.location.reload(): фоновый опрос (каждые 5-30с) не должен
         // внезапно перезагружать страницу и стирать корзину/недозаполненные формы.
         // Сообщаем приложению на уровне React — оно мягко покажет экран входа.
         window.dispatchEvent(new Event("sales-session-expired"));
-        return;
       }
-
-      throw new Error(data?.error || "Неверный логин или пароль");
+      // Отклоняем и запись, и чтение. Иначе касса считает 401 успешной
+      // продажей, очищает корзину и показывает ложное подтверждение.
+      throw Object.assign(new Error(isAuthRoute ? data?.error || "Неверный логин или пароль" : "Сессия истекла. Войдите снова."), { status: 401 });
     }
 
     if (!res.ok) {

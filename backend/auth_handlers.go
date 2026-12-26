@@ -20,30 +20,56 @@ func generateToken() (string, error) {
 }
 
 // Сессии хранятся в SQLite — не сбрасываются при рестарте сервера.
-func storeSession(token string, userID int) {
+// Разовый код и сессию сохраняем одной транзакцией. При ошибке записи
+// код можно использовать снова, а клиент не получит нерабочий токен.
+func issueSession(c *gin.Context, userID, otpID int) string {
+	fail := func() string {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось сохранить сессию. Повторите вход."})
+		return ""
+	}
+	token, err := generateToken()
+	if err != nil {
+		return fail()
+	}
+	tx, err := db.BeginTx(c.Request.Context(), nil)
+	if err != nil {
+		return fail()
+	}
+	defer tx.Rollback()
 	now := time.Now()
-	expiresAt := now.Add(30 * 24 * time.Hour) // 30 дней
-	_, _ = db.Exec(
-		`INSERT OR REPLACE INTO user_sessions(token, user_id, created_at, expires_at) VALUES(?, ?, ?, ?)`,
-		token, userID, now.Format(time.RFC3339), expiresAt.Format(time.RFC3339),
-	)
+	if otpID != 0 {
+		res, err := tx.Exec(`UPDATE login_otp_codes SET used_at=? WHERE id=? AND user_id=?
+			AND used_at IS NULL AND attempts<5 AND datetime(expires_at)>datetime(?)`,
+			now.Format(time.RFC3339), otpID, userID, now.Format(time.RFC3339))
+		if err != nil {
+			return fail()
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Код уже использован или истёк. Запросите новый."})
+			return ""
+		}
+	}
+	_, err = tx.Exec(`INSERT INTO user_sessions(token, user_id, created_at, expires_at) VALUES(?, ?, ?, ?)`,
+		token, userID, now.Format(time.RFC3339), now.Add(30*24*time.Hour).Format(time.RFC3339))
+	if err != nil || tx.Commit() != nil {
+		return fail()
+	}
+	return token
 }
 
 func lookupSession(token string) (int, bool) {
 	var userID int
 	var expiresAt string
 	err := db.QueryRow(
-		`SELECT user_id, expires_at FROM user_sessions WHERE token = ?`, token,
+		`SELECT s.user_id, s.expires_at FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token = ?`, token,
 	).Scan(&userID, &expiresAt)
 	if err != nil {
 		return 0, false
 	}
-	// Проверяем срок действия
-	if exp, err := time.Parse(time.RFC3339, expiresAt); err == nil {
-		if time.Now().After(exp) {
-			deleteSession(token)
-			return 0, false
-		}
+	exp, err := time.Parse(time.RFC3339, expiresAt)
+	if err != nil || !time.Now().Before(exp) {
+		deleteSession(token)
+		return 0, false
 	}
 	return userID, true
 }
@@ -66,6 +92,24 @@ func hashPassword(plain string) (string, error) {
 
 func checkPassword(hash, plain string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(plain)) == nil
+}
+
+// Поддерживаем старые учётные записи до первого входа.
+// Для bcrypt используем только проверку через библиотеку.
+func checkUserPassword(userID int, stored, password string) bool {
+	if password == "" || stored == "" {
+		return false
+	}
+	if strings.HasPrefix(stored, "$2") {
+		return checkPassword(stored, password)
+	}
+	if stored != password {
+		return false
+	}
+	if encoded, err := hashPassword(password); err == nil {
+		_, _ = db.Exec(`UPDATE users SET password=? WHERE id=? AND password=?`, encoded, userID, stored)
+	}
+	return true
 }
 
 // ---------------------------------------------------------------------------
@@ -171,12 +215,10 @@ func registerAdmin(c *gin.Context) {
 	committed = true
 
 	// Выдаём токен сразу после регистрации
-	token, err := generateToken()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось создать сессию"})
+	token := issueSession(c, userID, 0)
+	if token == "" {
 		return
 	}
-	storeSession(token, userID)
 
 	mainWorkspace := Workspace{
 		ID:            wsID,
@@ -259,21 +301,14 @@ func login(c *gin.Context) {
 		return
 	}
 
-	// Проверяем пароль через bcrypt.
-	// Если в БД ещё хранится plaintext (старые записи) — сравниваем напрямую
-	// и сразу перехешируем при успехе.
-	if !checkPassword(hashedPassword, req.Password) {
-		// Пробуем plaintext-совместимость для старых учёток
-		if hashedPassword != req.Password {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Неверный логин или пароль"})
-			return
-		}
-		// Обновляем до bcrypt
-		if newHash, err := hashPassword(req.Password); err == nil {
-			_, _ = db.Exec(`UPDATE users SET password = ? WHERE id = ?`, newHash, u.ID)
-		}
+	if !checkUserPassword(u.ID, hashedPassword, req.Password) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Неверный логин или пароль"})
+		return
 	}
+	finishLogin(c, u, accountName, 0)
+}
 
+func finishLogin(c *gin.Context, u User, accountName string, otpID int) {
 	if u.Role == "" || u.Role == "admin" {
 		u.Role = "owner"
 	}
@@ -283,13 +318,6 @@ func login(c *gin.Context) {
 	if u.OwnerAccountID == 0 {
 		u.OwnerAccountID = u.AccountID
 	}
-
-	token, err := generateToken()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось создать сессию"})
-		return
-	}
-	storeSession(token, u.ID)
 
 	if u.Role == "branch_admin" || u.Role == "worker" {
 		var w Workspace
@@ -306,6 +334,10 @@ func login(c *gin.Context) {
 			return
 		}
 
+		token := issueSession(c, u.ID, otpID)
+		if token == "" {
+			return
+		}
 		w.IsMain = isMainInt == 1
 		w.DataAccountID = workspaceDataAccountID(w.AccountID, w.ID)
 
@@ -328,6 +360,10 @@ func login(c *gin.Context) {
 	}
 
 	mainWorkspace := ensureMainWorkspace(u.AccountID, accountName)
+	token := issueSession(c, u.ID, otpID)
+	if token == "" {
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"token":              token,

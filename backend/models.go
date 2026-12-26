@@ -177,7 +177,8 @@ type SaleItem struct {
 	Price          float64 `json:"price"`
 	Cost           float64 `json:"cost"`
 	Total          float64 `json:"total"`
-	IsExtra        bool    `json:"isExtra"` // доп. товар — учитывается отдельно
+	NetTotal       float64 `json:"netTotal"` // часть итога чека после скидки
+	IsExtra        bool    `json:"isExtra"`  // доп. товар — учитывается отдельно
 }
 
 type Sale struct {
@@ -196,6 +197,7 @@ type Sale struct {
 	ChangeAmount    float64    `json:"changeAmount"`
 	CreatedAt       string     `json:"createdAt"`
 	CustomerName    string     `json:"customerName"`
+	OnlineOrderID   int        `json:"onlineOrderId,omitempty"`
 	ClientRef       string     `json:"clientRef"` // идемпотентность: уникальный ключ попытки продажи от фронта
 	Items           []SaleItem `json:"items"`
 }
@@ -244,12 +246,12 @@ type DebtRecord struct {
 }
 
 type GlobalExpense struct {
-	ID           int     `json:"id"`
-	AccountID    int     `json:"accountId"`
-	EmployeeID   int     `json:"employeeId"`
-	EmployeeName string  `json:"employeeName"`
-	Category     string  `json:"category"`
-	Type         string  `json:"type"`
+	ID            int     `json:"id"`
+	AccountID     int     `json:"accountId"`
+	EmployeeID    int     `json:"employeeId"`
+	EmployeeName  string  `json:"employeeName"`
+	Category      string  `json:"category"`
+	Type          string  `json:"type"`
 	Name          string  `json:"name"`
 	Amount        float64 `json:"amount"`
 	Comment       string  `json:"comment"`
@@ -296,18 +298,18 @@ type Item struct {
 }
 
 type AIAssistantRequest struct {
-	Text  string `json:"text"`
-	Mode  string `json:"mode"`
+	Text   string `json:"text"`
+	Mode   string `json:"mode"`
 	Action string `json:"action"`
 }
 
 type AIAssistantResponse struct {
-	Message       string              `json:"message"`
-	Status        string              `json:"status"`
-	Questions     []string            `json:"questions"`
-	Actions       []AIAssistantAction `json:"actions"`
-	NeedConfirm   bool                `json:"needConfirm"`
-	ConfirmToken  string              `json:"confirmToken"`
+	Message      string              `json:"message"`
+	Status       string              `json:"status"`
+	Questions    []string            `json:"questions"`
+	Actions      []AIAssistantAction `json:"actions"`
+	NeedConfirm  bool                `json:"needConfirm"`
+	ConfirmToken string              `json:"confirmToken"`
 }
 
 type AIAssistantAction struct {

@@ -188,8 +188,8 @@ func callReceiptVisionParser(aiCfg aiConfig, req receiptParseRequest) (receiptRe
 Подсказка пользователя (может быть пустой): %s`, string(itemsJSON), strings.TrimSpace(req.Hint))
 
 	baseURL := aiCfg.BaseURL
-	// Кастомный базовый URL (OpenRouter / odirouter / свой релей) = OpenAI-совместимый.
-	useOpenRouter := aiProvider(baseURL) != "openai"
+	// Кастомный базовый URL (OpenRouter / AITUNNEL / свой релей) = OpenAI-совместимый.
+	useChatCompletions := aiProvider(baseURL) != "openai"
 	// Vision-запрос — мультимодальное сообщение (текст + картинка) в формате
 	// chat/completions (его понимают и OpenRouter, и OpenAI).
 	body := map[string]any{
@@ -211,7 +211,7 @@ func callReceiptVisionParser(aiCfg aiConfig, req receiptParseRequest) (receiptRe
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	httpReq.Header.Set("Content-Type", "application/json")
-	if useOpenRouter {
+	if useChatCompletions {
 		httpReq.Header.Set("HTTP-Referer", "http://localhost:5173")
 		httpReq.Header.Set("X-Title", "Sales App Receipt AI")
 	}
@@ -223,6 +223,7 @@ func callReceiptVisionParser(aiCfg aiConfig, req receiptParseRequest) (receiptRe
 	defer resp.Body.Close()
 
 	data, _ := io.ReadAll(resp.Body)
+	recordAIUsage(aiCfg, model, resp, data)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return receiptResult{}, errors.New(aiProviderErrorText(aiCfg, resp.StatusCode, data))
 	}

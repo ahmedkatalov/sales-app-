@@ -42,6 +42,8 @@ import {
 import { setDayStartHour } from "./utils/format";
 import { setBluetoothPrinterAutoReconnect } from "./utils/bluetoothPrinter";
 import { setP83UsbAutoReconnect } from "./utils/p83UsbPrinter";
+import { useReceiptPrinterSettings } from "./utils/receiptExport";
+import { watchCashRegisterPrinter } from "./utils/receiptPrinterStartup";
 
 const adminLinks = ownerLinks;
 
@@ -86,10 +88,14 @@ export default function App() {
   // Касса работает в режиме киоска: своя шапка с выходом, вся навигация скрыта.
   const isImmersive = isAIWarehouseRoute || isPosRoute;
   const isLoggedIn = Boolean(session);
+  const { printer: receiptPrinterModel, transport: receiptPrinterTransport } = useReceiptPrinterSettings();
   useEffect(() => {
     setP83UsbAutoReconnect(isLoggedIn);
     setBluetoothPrinterAutoReconnect(isLoggedIn);
   }, [isLoggedIn]);
+  useEffect(() => {
+    if (isLoggedIn && isPosRoute && receiptPrinterModel !== "browser") return watchCashRegisterPrinter();
+  }, [isLoggedIn, isPosRoute, receiptPrinterModel, receiptPrinterTransport]);
 
   const toggleDesktopNavMode = () => {
     setDesktopNavMode((current) => {
@@ -177,15 +183,21 @@ export default function App() {
       .catch(() => {});
   }, [session]);
 
-  // Начало рабочего дня точки (во сколько открывается кофейня): держим в модульной
-  // переменной, чтобы все пресеты «сегодня/этот месяц» считали день как бэкенд.
-  // Поточечно — перечитываем при смене точки.
+  // Отчёты инициализируют диапазон дат при первом рендере. Сначала
+  // загружаем настройки выбранной точки, отбрасывая ответы от предыдущей.
+  const dayAccount = workspace?.dataAccountId || session?.dataAccountId || session?.accountId;
+  const [dayReady, setDayReady] = useState(null);
   useEffect(() => {
-    if (!session) { setDayStartHour(0); return; }
-    get("/settings/business-day")
-      .then((r) => setDayStartHour(r?.dayStartHour || 0))
-      .catch(() => setDayStartHour(0));
-  }, [session, workspace]);
+    setDayStartHour(0);
+    setDayReady(null);
+    if (!dayAccount) return;
+    let active = true;
+    get("/settings/business-day", { dataAccountId: dayAccount })
+      .then(result => { if (active) setDayStartHour(result.dayStartHour); })
+      .catch(() => { if (active) window.notify?.("Не удалось загрузить начало рабочего дня. Даты считаются с полуночи.", "warning"); })
+      .finally(() => { if (active) setDayReady(dayAccount); });
+    return () => { active = false; };
+  }, [dayAccount]);
 
   useEffect(() => {
     if (!session) return;
@@ -342,7 +354,9 @@ export default function App() {
             </div>
           </div>
         }>
-        <Routes>
+        {dayAccount && dayReady !== dayAccount && ["/home", "/work", "/finance", "/analytics", "/sales-analytics", "/team", "/expenses", "/debts"].includes(location.pathname)
+          ? <div className="sh-access-loading" role="status">Загружаю настройки точки…</div>
+          : <Routes key={dayAccount}>
           <Route path="/" element={<Navigate to={isWorker ? "/pos" : "/home"} replace />} />
           <Route path="/home" element={isWorker ? <Navigate to="/pos" replace /> : <HomePage />} />
           <Route path="/appearance" element={isWorker ? <Navigate to="/pos" replace /> : <AppearancePage />} />
@@ -362,7 +376,7 @@ export default function App() {
           <Route path="/employees" element={<Navigate to="/profile" replace />} />
           <Route path="/cards" element={<Navigate to="/profile" replace />} />
           <Route path="*" element={<Navigate to={isWorker ? "/pos" : "/home"} replace />} />
-        </Routes>
+        </Routes>}
         </Suspense>
       </AppShell>
 
