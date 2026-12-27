@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -52,17 +53,28 @@ func getEmployeeAnalytics(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Проверьте даты отчёта"})
 		return
 	}
-	off := dayOffset(accountID(c))
 	where, args := salesFilter(c)
+	if raw, ok := c.GetQuery("employeeId"); ok {
+		id, err := strconv.Atoi(raw)
+		if err != nil || id < 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Проверьте номер кассы"})
+			return
+		}
+		employeeSalesHistory(c, id, where, args)
+		return
+	}
+	off := dayOffset(accountID(c))
 	rows, err := db.Query(`
-		SELECT IFNULL(s.employee_id,0), IFNULL(e.name,''), IFNULL(e.created_at,''),
+		SELECT IFNULL(s.employee_id,0), COALESCE(NULLIF(s.employee_name,''),e.name,''), IFNULL(e.created_at,''),
+			IFNULL(s.employee_id,0)>0 AND e.id IS NULL,
 			IFNULL(s.payment_type,''), ROUND(s.total*100), ROUND(IFNULL(s.discount_amount,0)*100),
 			IFNULL((SELECT SUM(si.qty) FROM sale_items si WHERE si.sale_id=s.id),0),
 			s.created_at, strftime('%s',s.created_at), date(s.created_at,'localtime'`+off+`),
 			strftime('%H',s.created_at,'localtime'), strftime('%w',s.created_at,'localtime'`+off+`)
 		FROM sales s
 		LEFT JOIN employees e ON e.id=s.employee_id AND e.account_id=s.account_id
-		WHERE `+strings.Join(where, " AND "), args...)
+		WHERE `+strings.Join(where, " AND ")+`
+		ORDER BY s.id DESC`, args...)
 	if err != nil {
 		financeReadFailed(c)
 		return
@@ -72,6 +84,7 @@ func getEmployeeAnalytics(c *gin.Context) {
 	type seller struct {
 		employeeSalesTotals
 		name, hired, lastSale string
+		deleted               bool
 		biggest, lastTime     int64
 	}
 	type bucket struct {
@@ -87,22 +100,25 @@ func getEmployeeAnalytics(c *gin.Context) {
 		var id, hour, weekday int
 		var amount, discount, timestamp int64
 		var name, hired, payment, created, day string
+		var deleted bool
 		var qty float64
-		if err := rows.Scan(&id, &name, &hired, &payment, &amount, &discount, &qty, &created, &timestamp, &day, &hour, &weekday); err != nil || hour < 0 || hour >= len(hours) || weekday < 0 || weekday >= len(weekdays) {
+		if err := rows.Scan(&id, &name, &hired, &deleted, &payment, &amount, &discount, &qty, &created, &timestamp, &day, &hour, &weekday); err != nil || hour < 0 || hour >= len(hours) || weekday < 0 || weekday >= len(weekdays) {
 			financeReadFailed(c)
 			return
 		}
+		// Группируем по id, включая удалённых продавцов. При смене имени
+		// показываем последнее за выбранный период, не дробя выручку.
 		if team[id] == nil {
-			if strings.TrimSpace(name) == "" {
-				name = "Без продавца"
-			}
-			team[id] = &seller{name: name, hired: hired}
+			team[id] = &seller{name: "Без продавца", hired: hired, deleted: deleted}
 		}
 		person := team[id]
 		person.add(amount, discount, qty, payment)
 		total.add(amount, discount, qty, payment)
 		if person.orders == 1 || timestamp > person.lastTime {
 			person.lastSale, person.lastTime = created, timestamp
+			if id > 0 && strings.TrimSpace(name) != "" {
+				person.name = name
+			}
 		}
 		if amount > person.biggest {
 			person.biggest = amount
@@ -125,6 +141,7 @@ func getEmployeeAnalytics(c *gin.Context) {
 	for id, person := range team {
 		row := person.values()
 		row["id"], row["name"], row["hireDate"] = id, person.name, person.hired
+		row["deleted"] = person.deleted
 		row["lastSaleAt"], row["biggestSale"] = person.lastSale, float64(person.biggest)/100
 		row["share"] = 0.0
 		if total.revenue > 0 {
@@ -155,4 +172,32 @@ func getEmployeeAnalytics(c *gin.Context) {
 	totals := total.values()
 	totals["activeEmployees"] = len(employees)
 	c.JSON(http.StatusOK, gin.H{"totals": totals, "employees": employees, "trend": trend, "byHour": byHour, "byWeekday": byWeekday})
+}
+
+// История кассы использует те же границы рабочего дня, что и сводка.
+// ID остаётся в продажах даже после удаления профиля. 0 — чеки без кассы.
+func employeeSalesHistory(c *gin.Context, id int, where []string, args []any) {
+	const pageSize = 20
+	where = append(where, "IFNULL(s.employee_id,0) = ?")
+	args = append(args, id)
+	if raw, ok := c.GetQuery("before"); ok {
+		before := parsePositiveInt(raw)
+		if before == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Проверьте номер чека"})
+			return
+		}
+		where = append(where, "s.id < ?")
+		args = append(args, before)
+	}
+	page := "s.id IN (SELECT s.id FROM sales s WHERE " + strings.Join(where, " AND ") + " ORDER BY s.id DESC LIMIT ?)"
+	sales, err := querySalesWhere([]string{page}, append(args, pageSize+1))
+	if err != nil {
+		financeReadFailed(c)
+		return
+	}
+	more := len(sales) > pageSize
+	if more {
+		sales = sales[:pageSize]
+	}
+	c.JSON(http.StatusOK, gin.H{"sales": sales, "hasMore": more})
 }

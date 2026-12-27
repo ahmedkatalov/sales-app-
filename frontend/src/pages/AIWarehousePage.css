@@ -322,3 +322,23 @@
   .assistant-composer > textarea { min-height: 2.5rem; padding-block: .45rem; }
   .assistant-pending-area { max-height: 38dvh; }
 }
+
+.assistant-layout.no-warehouse { grid-template-columns: minmax(0, 1fr); }
+.assistant-local { color: var(--text-muted); font-weight: 450; margin-left: .65rem; font-size: .75rem; }
+.assistant-action > p { font-size: .835rem; line-height: 1.5; color: var(--text-muted); }
+.assistant-action > p:first-child { color: var(--assistant-accent); font-weight: 600; }
+.assistant-action > strong { display: block; font-size: 1rem; line-height: 1.45; margin: .25rem 0; }
+.assistant-purchase-total { margin-top: .75rem; font-size: .875rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+.assistant-payment-source { margin-top: .65rem; display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; justify-content: space-between; font-size: .8125rem; }
+.assistant-payment-source select { min-height: 2.45rem; max-width: 100%; background: var(--ui-field); color: var(--text); border-radius: var(--ui-radius); border: 1px solid var(--border); padding-inline: .5rem; }
+.assistant-purchase-actions { background: var(--surface-opaque); }
+.assistant-composer-toolbar { justify-content: flex-start; }
+.assistant-send { margin-left: auto; }
+@media (max-width: 470px) {
+  .assistant-composer-toolbar { gap: .35rem; }
+  .assistant-attach-button { padding-inline: .45rem; gap: .3rem; }
+}
+@media (max-width: 395px) {
+  .assistant-import > span { display: none; }
+  .assistant-import { min-width: 2.6rem; justify-content: center; }
+}

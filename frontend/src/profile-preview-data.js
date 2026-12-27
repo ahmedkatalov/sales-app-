@@ -17,12 +17,13 @@ const demoModels = [
   { id: 'demo-long-model', name: 'Модель с длинным контекстом', contextLength: 256000, vision: false },
 ];
 let scenario = 'normal', reads = {}, mutated = false, nextId = 100, points, users, employees, cards, access, permissions, hours, key, ai;
-let receiptSettings, aiLimits;
+let receiptSettings, aiLimits, resetTimes;
 const defaultReceipts = { enabled: false, mode: 'print', shopName: '', endpoint: '', hasToken: false };
 export function setProfilePreviewScenario(value) {
   scenario = value; reads = {}; mutated = false; nextId = 100; points = structuredClone(profilePreviewPoints); users = structuredClone(seedUsers);
   receiptSettings = new Map();
-  employees = { 900101: [{ id: 21, name: 'Алина', hasPassword: false }, { id: 22, name: 'Михаил', hasPassword: true }, { id: 23, name: 'София', hasPassword: false }], 900102: [{ id: 24, name: 'Продавец парка', hasPassword: false }], 900103: [{ id: 25, name: 'Екатерина', hasPassword: true }] };
+  resetTimes = new Map();
+  employees = { 900101: [{ id: 21, userId: 12, name: 'Алина', hasPassword: false }, { id: 22, userId: 12, name: 'Михаил', hasPassword: true }, { id: 23, userId: 0, name: 'София', hasPassword: false }], 900102: [{ id: 24, name: 'Продавец парка', hasPassword: false }], 900103: [{ id: 25, name: 'Екатерина', hasPassword: true }] };
   cards = { 900101: [{ id: 31, name: 'Сбер · Основная', owner: 'Анна Миронова' }, { id: 32, name: 'Т-Банк · Закупки', owner: 'Noor Coffee' }], 900102: [], 900103: [] };
   access = [{ id: 41, userId: 11, username: 'center.admin', workspaceId: 2, workspaceName: points[1].name, role: 'branch_admin' }];
   permissions = [{ id: 51, userId: 12, workspaceId: 1, pages: JSON.stringify(['/pos', '/pending-payments', '/debts', '/expenses']) }, { id: 52, userId: 13, workspaceId: 2, pages: JSON.stringify(['/pos', '/pending-payments', '/warehouse']) }];
@@ -50,7 +51,11 @@ export function profilePreviewResponse(url, options = {}) {
   if (method === 'GET') {
     reads[path] = (reads[path] || 0) + 1;
     if (scenario === 'load-error' || scenario === 'refresh-error' && mutated || scenario === 'settings-error' && path.startsWith('/settings/') || scenario === 'managed-error' && path === '/employees' && dataId === 900102) return json({ error: 'Демонстрационный сбой загрузки. Попробуйте ещё раз.' }, 503);
-    if (path === '/employees') return json(employees[dataId] || []);
+    if (path === '/employees') {
+      const user = Number(parsed.searchParams.get('userId'));
+      return json((employees[dataId] || []).filter(employee => !user || !employee.userId || employee.userId === user));
+    }
+    if (path === '/settings/cashier') return json({ resetTime: resetTimes.get(dataId) || '07:00' });
     if (path === '/workspace-users') return json(users);
     if (path === '/workspaces') return json(points);
     if (path === '/workspace-access') return json(access);
@@ -93,6 +98,16 @@ export function profilePreviewResponse(url, options = {}) {
   }
   mutated = true;
   if (method === 'PUT' && path === '/account') return json({ ok: true, name: body.name });
+  if (method === 'PUT' && path === '/settings/cashier') {
+    resetTimes.set(dataId, body.resetTime);
+    return json({ ok: true, resetTime: body.resetTime });
+  }
+  if (method === 'PUT' && /^\/employees\/\d+\/assignment$/.test(path)) {
+    const employee = employees[dataId]?.find(e => e.id === Number(path.split('/')[2]));
+    if (!employee) return json({ error: 'Касса не найдена' }, 404);
+    employee.userId = body.userId;
+    return json({ ok: true, userId: body.userId });
+  }
   if (method === 'PUT' && path === '/settings/business-day') { hours[dataId] = body.dayStartHour; return json({ ok: true, dayStartHour: body.dayStartHour }); }
   if (method === 'PUT' && path === '/settings/receipts') {
     const saved = getProfilePreviewReceiptSettings(dataId);
@@ -122,9 +137,9 @@ export function profilePreviewResponse(url, options = {}) {
   if (method === 'POST' && path === '/online-orders/key/rotate') { key = 'demo_rotated_key_not_a_real_credential'; return json({ key }); }
   if (method === 'POST' && path === '/workspaces') { const point = { id: ++nextId, accountId: 900100, dataAccountId: 900000 + nextId, name: body.name, isMain: false }; points.push(point); return json(point); }
   if (method === 'POST' && path === '/workspace-users') { const point = points.find(p => p.id === body.workspaceId); const user = { id: ++nextId, workspaceId: body.workspaceId, workspaceName: point?.name, dataAccountId: point?.dataAccountId, username: body.username, role: body.role }; users.push(user); return json(user); }
-  if (method === 'POST' && path === '/employees') { const employee = { id: ++nextId, name: body.name, hasPassword: !!body.password }; employees[dataId] = [...employees[dataId] || [], employee]; return json(employee); }
+  if (method === 'POST' && path === '/employees') { const employee = { id: ++nextId, userId: body.userId || 0, name: body.name, hasPassword: !!body.password }; employees[dataId] = [...employees[dataId] || [], employee]; return json(employee); }
   if (method === 'POST' && path === '/cards') { const card = { id: ++nextId, name: body.name, owner: body.owner }; cards[dataId] = [...cards[dataId] || [], card]; return json(card); }
-  if (method === 'POST' && path === '/workspace-access') { const point = points.find(p => p.id === body.workspaceId), user = users.find(u => u.id === body.userId); access = access.filter(a => a.userId !== body.userId || a.workspaceId !== body.workspaceId); const row = { ...body, id: ++nextId, username: user?.username, workspaceName: point?.name }; access.push(row); return json(row); }
+  if (method === 'POST' && path === '/workspace-access') { const point = points.find(p => p.id === body.workspaceId), user = users.find(u => u.id === body.userId); access = access.filter(a => a.userId !== body.userId || a.workspaceId !== body.workspaceId); const row = { ...body, id: ++nextId, username: user?.username, workspaceName: point?.name, dataAccountId: point?.dataAccountId }; access.push(row); return json(row); }
   if (method === 'PUT' && path.startsWith('/user-permissions/')) { const userId = Number(path.split('/').at(-1)); const row = { id: ++nextId, userId, workspaceId: body.workspaceId, pages: body.pages }; permissions = permissions.filter(p => p.userId !== userId || p.workspaceId !== body.workspaceId); permissions.push(row); return json(row); }
   if (method === 'DELETE') {
     const id = Number(path.split('/').at(-1));

@@ -3,20 +3,20 @@ import "./POSDialogs.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { del, get, getSession, post } from "../api";
+import { del, get, getCurrentProfile, getSession, post } from "../api";
 import Modal from "../components/Modal";
 import PendingPaymentsModal from "../components/PendingPaymentsModal";
 import PrinterConnection from "../components/PrinterConnection";
 import PurchaseReceiptDialog from "../components/PurchaseReceiptDialog";
 import { asArray, formatMoney, num, businessISO, prettyName } from "../utils/format";
-import { canReplaceCart, cashPayment, checkoutTotals, lineTotal, newClientRef, onlineCartItems, parseCash, saveCheckout } from "../utils/checkout";
+import { canReplaceCart, cashPayment, checkoutCashier, checkoutTotals, lineTotal, newClientRef, onlineCartItems, parseCash, saveCheckout } from "../utils/checkout";
 import { UNIT_LABELS, getWarehouseUnitCost } from "../utils/menu";
-import { useIngredientSuggest } from "../hooks/useIngredientSuggest";
+import { matchSuggestedIngredient, useIngredientSuggest, useMenuSuggestion } from "../hooks/useIngredientSuggest";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import useDialogFocus from "../utils/useDialogFocus";
 import { useReceiptPrinter } from "../utils/receiptPrinter";
 import {
-  AlertTriangle, ArrowRight, Banknote, Beef, CakeSlice, Check, Cherry, ChevronLeft, ChevronRight, ClipboardList,
+  AlertTriangle, ArrowRight, Banknote, Beef, CakeSlice, Check, Cherry, ChevronDown, ChevronLeft, ChevronRight, ClipboardList,
   Clock, Clock3, Coffee, CookingPot, CreditCard, Croissant, CupSoda, EggFried, HandCoins, IceCreamCone, LayoutGrid, Leaf, Lightbulb,
   MapPin, MessageSquare, Minus, Package, PenLine, Plus, Printer, Receipt, ReceiptText, Search, Settings, Trash2, UserRound,
   Pizza, Salad, Sandwich, Soup, Utensils, Wallet, X,
@@ -133,14 +133,14 @@ const convertRecipePreview = (item, quantity, unit) => {
 // Использует бэкенд /ai/ingredient/suggest: исправляет название из знаний модели
 // (даже если позиции нет на складе) и привязывает к складу для верной связки.
 // Список рендерится в портал (fixed), чтобы его не обрезала прокручиваемая модалка.
-function SmartIngredientInputPOS({ value, onChange, warehouseItems = [], onSelectItem }) {
+function SmartIngredientInputPOS({ value, onChange, warehouseItems = [], onSelectItem, advisorEnabled }) {
   const [open, setOpen] = useState(false);
   const [rect, setRect] = useState(null);
   const wrapRef = useRef(null);
   const inputRef = useRef(null);
 
   // AI-подсказки: общий хук (защита от гонок + кэш).
-  const { suggestions: aiSuggestions, loading: aiLoading } = useIngredientSuggest(value, warehouseItems);
+  const { suggestions: aiSuggestions, loading: aiLoading } = useIngredientSuggest(open && advisorEnabled ? value : "", warehouseItems);
 
   const q = (value || "").trim().toLowerCase();
   const localMatches = q.length >= 1
@@ -245,11 +245,25 @@ export default function POSPage(props) {
   return <Register key={routeOrderId ?? "new"} {...props} routeOrderId={routeOrderId} />;
 }
 
-function Register({ currentProfile, ownerName, openProfile, isWorker, employees = [], onProfileChange, onExit, routeOrderId, receiptSettingsPath }) {
+function Register({ currentProfile, ownerName, openProfile, isWorker, employees = [], onProfileChange, onShiftClosed, onExit, routeOrderId, receiptSettingsPath }) {
   const navigate = useNavigate();
   const session = getSession();
   const isWorkspaceUser =
-    session?.role === "worker" || session?.role === "workspace";
+    isWorker || session?.role === "worker" || session?.role === "workspace";
+  const accountName = ownerName || session?.ownerName || session?.username || "Владелец";
+  const activeWorkerName = employees.find(e => e.id === currentProfile?.id)?.displayName ||
+    currentProfile?.name || (isWorkspaceUser ? "Выбрать кассира" : accountName);
+  const canSwitchCashier = Boolean(onProfileChange && (isWorkspaceUser || employees.length));
+  const requireCashier = () => {
+    // В автономной демо-кассе оператор задан напрямую, без профиля в хранилище.
+    const active = isWorker || onProfileChange ? getCurrentProfile() : currentProfile;
+    const cashier = checkoutCashier(currentProfile, active, isWorkspaceUser, accountName);
+    if (!cashier) {
+      openProfile?.();
+      window.notify?.("Выберите кассира и подтвердите операцию ещё раз.", "warning");
+    }
+    return cashier;
+  };
 
   const [sections, setSections] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -295,10 +309,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [savingProduct, setSavingProduct] = useState(false);
   const [inlineSection, setInlineSection] = useState(false);
   const [inlineCategory, setInlineCategory] = useState(false);
-  const [aiSuggestion, setAiSuggestion] = useState(null);
-  const [aiSuggestionLoading, setAiSuggestionLoading] = useState(false);
+  const { aiSuggestion, aiSuggestionLoading, setSuggestionName } = useMenuSuggestion(productModal);
   const [aiAdvisorEnabled, setAiAdvisorEnabled] = useState(true);
-  const aiDebounceRef = useRef(null);
 
   // Денежная смена (касса)
   const [cashShift, setCashShift] = useState(null); // объект смены или null
@@ -649,29 +661,39 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const shiftDifference = cashPayment(cashShift?.expectedCash, shiftInput).change;
   const addShiftMovement = async (type) => {
     if (!shiftAmountValid || shiftAmount <= 0 || !cashShift?.id) return;
+    const cashier = requireCashier();
+    if (!cashier) return;
     await runShift(async () => {
-      const r = await post("/cash/movement", { type, shiftId: cashShift.id, expectedCash: cashShift.expectedCash, amount: shiftAmount, note: shiftNote, by: currentProfile?.name || "" });
+      const r = await post("/cash/movement", { type, shiftId: cashShift.id, expectedCash: cashShift.expectedCash, amount: shiftAmount, note: shiftNote, by: cashier.employeeName });
       setCashShift(r?.shift || null);
       setShiftModal(null); setShiftInput(""); setShiftNote("");
     });
   };
   const openShift = async () => {
     if (!shiftAmountValid) return;
+    const cashier = requireCashier();
+    if (!cashier) return;
     await runShift(async () => {
-      const r = await post("/cash/shift/open", { openingCash: shiftAmount, openedBy: currentProfile?.name || activeWorkerName || "" });
+      const r = await post("/cash/shift/open", { openingCash: shiftAmount, openedBy: cashier.employeeName });
       setCashShift(r?.shift || null);
       setShiftModal(null); setShiftInput(""); setShiftNote("");
     });
   };
   const closeShift = async () => {
     if (!shiftAmountValid || !cashShift?.id) return;
+    const cashier = requireCashier();
+    if (!cashier) return;
     await runShift(async () => {
-      const r = await post("/cash/shift/close", { shiftId: cashShift.id, expectedCash: cashShift.expectedCash, countedCash: shiftAmount, closedBy: currentProfile?.name || "", note: shiftNote });
+      const r = await post("/cash/shift/close", { shiftId: cashShift.id, expectedCash: cashShift.expectedCash, countedCash: shiftAmount, closedBy: cashier.employeeName, note: shiftNote });
       setShiftResult(r);
       setCashShift(null);
       setShiftModal(null); setShiftInput(""); setShiftNote("");
       await loadCashShift();
     });
+  };
+  const dismissShiftResult = () => {
+    setShiftResult(null);
+    onShiftClosed?.();
   };
 
   const [newSectionName, setNewSectionName] = useState("");
@@ -698,13 +720,6 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const additionsLocked = editingOrder && (submitting || retryAddition);
   const safe_debtCustomers = Array.isArray(debtCustomers) ? debtCustomers : [];
   const safe_recipe = Array.isArray(recipe) ? recipe : [];
-
-  const activeWorkerName =
-    currentProfile?.name ||
-    ownerName ||
-    session?.ownerName ||
-    session?.username ||
-    "Владелец";
 
   const load = async () => {
     setMenuLoading(true);
@@ -817,21 +832,6 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
     ]);
   };
 
-  const analyzeProductName = useCallback(async (name) => {
-    if (!name || name.trim().length < 3) { setAiSuggestion(null); return; }
-    if (!aiAdvisorEnabled) { setAiSuggestion(null); return; }
-    setAiSuggestionLoading(true);
-    const wItems = Array.isArray(warehouseItems) ? warehouseItems : [];
-    try {
-      const data = await post("/ai/menu/suggest", {
-        name,
-        warehouseItems: wItems.map(w => ({ id: w.id, name: w.name, unit: w.unit }))
-      });
-      if (data && data.displayName) setAiSuggestion(data);
-    } catch { setAiSuggestion(null); }
-    finally { setAiSuggestionLoading(false); }
-  }, [warehouseItems, aiAdvisorEnabled, setAiSuggestion, setAiSuggestionLoading]);
-
   const applyAiSuggestion = () => {
     if (!aiSuggestion) return;
     setNewProduct(p => ({
@@ -841,10 +841,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       cost: p.cost || String(aiSuggestion.estimatedCost || ""),
     }));
     const rows = (aiSuggestion.ingredients || []).map(ing => {
-      const found = safe_warehouseItems.find(w =>
-        String(w.name || "").toLowerCase().includes(String(ing.name || "").toLowerCase()) ||
-        String(ing.name || "").toLowerCase().includes(String(w.name || "").toLowerCase())
-      );
+      const found = matchSuggestedIngredient(ing, safe_warehouseItems);
       return {
         warehouseItemId: found ? String(found.id) : "",
         ingredientName: ing.name,
@@ -854,7 +851,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       };
     });
     if (rows.length) setRecipe(rows);
-    setAiSuggestion(null);
+    setSuggestionName("");
   };
 
   const updateRecipeRow = (index, key, value) => {
@@ -994,6 +991,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       price: "",
       cost: "",
     }));
+    setSuggestionName("");
     setProductModal(true);
   };
 
@@ -1058,10 +1056,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       price: num(item.price),
       cost: num(item.cost),
   }));
-  const salePayload = (override = {}) => ({
-    employeeId: currentProfile?.id ? Number(currentProfile.id) : 0,
-    employeeName: activeWorkerName,
-    sellerName: activeWorkerName,
+  const salePayload = (cashier, override = {}) => ({
+    ...cashier,
     onlineOrderId: activeOnlineOrderId || 0,
     discountPercent: discountPct,
     items: draftPayload(),
@@ -1146,13 +1142,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const confirmSale = () => {
     setError("");
 
-    if (isWorkspaceUser && !currentProfile?.id) {
-      openProfile?.();
-      // Заметный тост: у работника openProfile — no-op, а баннер ошибки легко не заметить,
-      // из-за чего кажется, что кнопка «не работает». Указываем, где выбрать продавца.
-      window.notify?.("Сначала выберите продавца смены — вверху кассы", "error");
-      return setError("Выберите сотрудника смены");
-    }
+    if (!requireCashier()) return;
 
     if (!safe_cart.length) {
       window.notify?.("Корзина пустая — добавьте товар", "error");
@@ -1175,11 +1165,13 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
     if (mode === "debt" && !debtName.trim()) return setError("Введите имя клиента");
 
     if (submittingRef.current) return; // синхронный гвард против двойного тапа (после валидаций, чтобы ранний return не оставил ref навсегда true)
+    const cashier = requireCashier();
+    if (!cashier) return;
     submittingRef.current = true;
     setSubmitting(true);
     try {
       const pending = mode === "pending";
-      const payload = pending ? salePayload() : salePayload({
+      const payload = pending ? salePayload(cashier) : salePayload(cashier, {
         cardId: mode === "transfer" ? Number(cardId) : 0,
         paymentType: mode,
         cashGiven: mode === "cash" ? received : 0,
@@ -1191,7 +1183,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       if (activeOnlineOrderId) refreshOrders();
       await resetSale();
       if (completed?.receipt) setPurchaseReceipt({ saleId: completed.receipt.saleId, initialReceipt: completed.receipt });
-      window.notify?.(pending ? "Чек отложен в раздел «К оплате»" : mode === "debt" ? "Долг сохранён" : "Продажа сохранена", "success");
+      const confirmation = pending ? "Чек отложен в раздел «К оплате»" : mode === "debt" ? "Долг сохранён" : "Продажа сохранена";
+      window.notify?.(canSwitchCashier && completed.employeeName ? `${confirmation} · ${completed.employeeName}` : confirmation, "success");
     } catch (e) {
       setError(e?.message || "Не удалось провести продажу. Попробуйте снова.");
     } finally {
@@ -1272,17 +1265,20 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                 </button>}
               </div>
               <button type="button" onClick={openCashCheck} className="pos-header-cash"><Wallet size={17} /><span>Наличные<strong>{shiftUnavailable ? "Обновить" : cashShift ? `${formatMoney(cashShift.expectedCash)} ₽` : "Открыть смену"}</strong></span></button>
-              <div className="pos-seller">
+              <div className={`pos-seller${canSwitchCashier ? " is-selectable" : ""}`}>
                 <UserRound size={18} aria-hidden="true" />
                 <div>
-                  <span>Продавец</span>
-                  {isWorker ? (
-                    <select aria-label="Сотрудник смены" value={currentProfile?.id || ""} onChange={(e) => onProfileChange?.(e.target.value)}>
-                      <option value="">Выберите сотрудника</option>
-                      {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
-                    </select>
-                  ) : <strong>{activeWorkerName}</strong>}
+                  <span>Кассир</span>
+                  <strong>{activeWorkerName}</strong>
                 </div>
+                {canSwitchCashier && <>
+                  <ChevronDown size={15} aria-hidden="true" />
+                  <select aria-label="Сменить кассира" title={activeWorkerName} value={currentProfile?.id || ""}
+                    disabled={submitting || shiftBusy} onChange={(e) => onProfileChange(e.target.value)}>
+                    <option value="" disabled={isWorkspaceUser}>{isWorkspaceUser ? "Выбрать кассира" : accountName}</option>
+                    {employees.map(employee => <option key={employee.id} value={employee.id}>{employee.displayName || employee.name}</option>)}
+                  </select>
+                </>}
               </div>
             </div>}
           </header>
@@ -1671,6 +1667,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       )}
 
       {pendingModal && <PendingPaymentsModal
+        currentProfile={currentProfile} isWorker={isWorker} openProfile={openProfile}
         onClose={() => { setPendingModal(null); refreshPendingCount(); }}
         onAddItems={startAddition} selectedId={pendingModal.id} message={pendingModal.message}
       />}
@@ -1947,10 +1944,13 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                             <div className="flex min-w-0 items-center gap-1.5">
                               <span className="shrink-0 px-2 py-1 text-xs font-semibold pos-dialog-muted">{time || "—"}</span>
                               <span className="pos-dialog-muted min-w-0 truncate text-xs font-semibold">{paymentLabel}</span>
-                              {s.employeeName && <span className="truncate text-xs font-medium pos-dialog-muted">· {s.employeeName}</span>}
                             </div>
-                            <span className="shrink-0 text-base font-semibold">{formatMoney(s.total)}</span>
+                            <span className="shrink-0 text-base font-semibold">{formatMoney(s.total)} ₽</span>
                           </div>
+                          <p className="mt-1 flex items-start gap-1.5 text-xs">
+                            <UserRound size={14} aria-hidden="true" />
+                            <span className="[overflow-wrap:anywhere]">№{s.id} · Кассир <strong>{s.employeeName || "не указан"}</strong></span>
+                          </p>
                           {items.length > 0 && (
                             <div className="mt-2 space-y-0.5 pos-dialog-rule border-t pt-2">
                               {items.map((it, i) => (
@@ -2041,7 +2041,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       )}
 
       {shiftResult && (
-        <Modal legacyLight={false} title="Смена закрыта" onClose={() => setShiftResult(null)}>
+        <Modal legacyLight={false} title="Смена закрыта" onClose={dismissShiftResult}>
           <div className="space-y-2">
             <div className="flex justify-between pos-dialog-muted"><span>Размен</span><b>{formatMoney(shiftResult.openingCash)}</b></div>
             <div className="flex justify-between pos-dialog-muted"><span>Продажи налом</span><b>{formatMoney(shiftResult.cashSales)}</b></div>
@@ -2058,7 +2058,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
           <div className={`mt-4 pos-dialog-inset p-4 text-center font-semibold ${Math.abs(shiftResult.difference) < 0.005 ? "pos-dialog-matched" : shiftResult.difference < 0 ? "pos-dialog-loss" : "pos-dialog-review"}`}>
             {Math.abs(shiftResult.difference) < 0.005 ? <><Check size={14} className="inline"/> Касса сошлась</> : shiftResult.difference < 0 ? `Недостача ${formatMoney(-shiftResult.difference)}` : `Излишек ${formatMoney(shiftResult.difference)}`}
           </div>
-          <button type="button" onClick={() => setShiftResult(null)} className="pos-dialog-action mt-6 w-full">Закрыть</button>
+          <button type="button" onClick={dismissShiftResult} className="pos-dialog-action mt-6 w-full">Закрыть</button>
         </Modal>
       )}
 
@@ -2128,7 +2128,12 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             <div className="pos-payment-summary">
               <span className="pos-eyebrow">К оплате</span>
               <strong>{formatMoney(total)}<small>₽</small></strong>
-              <p>{cartItemCount} шт. · {activeWorkerName}</p>
+              <p>{cartItemCount} шт. · {canSwitchCashier && openProfile ? (
+                <button type="button" className="pos-payment-cashier" disabled={submitting}
+                  aria-label={`Сменить кассира перед оплатой. Сейчас ${activeWorkerName}`} onClick={() => openProfile()}>
+                  <span>{activeWorkerName}</span><ChevronDown size={14} aria-hidden="true" />
+                </button>
+              ) : activeWorkerName}</p>
               {discountAmount > 0 && <p>Скидка {formatMoney(discountPct)}% · −{formatMoney(discountAmount)} ₽</p>}
               <div className="pos-payment-items">
                 {safe_cart.map((item) => (
@@ -2265,8 +2270,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                   onClick={() => {
                     const next = !aiAdvisorEnabled;
                     setAiAdvisorEnabled(next);
-                    if (!next) setAiSuggestion(null);
-                    else if (newProduct.name?.trim().length >= 3) analyzeProductName(newProduct.name);
+                    setSuggestionName(next ? newProduct.name || "" : "");
                   }}
                   aria-pressed={aiAdvisorEnabled}
                   className="pos-dialog-choice flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-xs"
@@ -2281,10 +2285,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                 value={newProduct.name}
                 onChange={(e) => {
                   setNewProduct((p) => ({ ...p, name: e.target.value }));
-                  if (aiAdvisorEnabled) {
-                    clearTimeout(aiDebounceRef.current);
-                    aiDebounceRef.current = setTimeout(() => analyzeProductName(e.target.value), 800);
-                  }
+                  if (aiAdvisorEnabled) setSuggestionName(e.target.value);
                 }}
                 placeholder="Название позиции..."
                 className="pos-dialog-input w-full px-4 py-3"
@@ -2300,7 +2301,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                     <p className="mt-1 text-base font-semibold">{aiSuggestion.displayName}</p>
                     <p className="text-sm pos-dialog-muted">{aiSuggestion.description}</p>
                   </div>
-                  <button type="button" onClick={() => setAiSuggestion(null)} aria-label="Закрыть" title="Закрыть"
+                  <button type="button" onClick={() => setSuggestionName("")} aria-label="Закрыть" title="Закрыть"
                     className="pos-dialog-icon h-10 w-10 shrink-0"><X size={16}/></button>
                 </div>
 
@@ -2318,10 +2319,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                 <div className="mb-3 space-y-1.5">
                   <p className="text-xs font-semibold pos-dialog-muted">Состав:</p>
                   {(aiSuggestion.ingredients || []).map((ing, i) => {
-                    const found = safe_warehouseItems.find(w =>
-                      String(w.name || "").toLowerCase().includes(String(ing.name || "").toLowerCase()) ||
-                      String(ing.name || "").toLowerCase().includes(String(w.name || "").toLowerCase())
-                    );
+                    const found = matchSuggestedIngredient(ing, safe_warehouseItems);
                     return (
                       <div key={i} className="flex items-center gap-2 text-sm">
                         <span className="font-medium">{ing.name}</span>
@@ -2329,7 +2327,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                         {ing.hint && <span className="pos-dialog-muted text-xs">— {ing.hint}</span>}
                         {found
                           ? <span className="ml-auto text-xs pos-dialog-matched">есть на складе</span>
-                          : <span className="ml-auto text-xs pos-dialog-review">нет на складе</span>}
+                          : <span className="ml-auto text-xs pos-dialog-review">проверить вручную</span>}
                       </div>
                     );
                   })}
@@ -2421,6 +2419,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                           value={row.ingredientName || ""}
                           onChange={(val) => updateRecipeRow(index, "ingredientName", val)}
                           warehouseItems={safe_warehouseItems}
+                          advisorEnabled={aiAdvisorEnabled}
                           onSelectItem={(id) => {
                             const item = safe_warehouseItems.find(w => String(w.id) === String(id));
                             updateRecipeRow(index, "warehouseItemId", id);

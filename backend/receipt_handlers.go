@@ -322,9 +322,11 @@ type purchaseReceiptData struct {
 
 type purchaseReceipt struct {
 	purchaseReceiptData
-	CashGiven  float64 `json:"cashGiven"`
-	Delivery   string  `json:"delivery"`
-	hasAttempt bool
+	// Shown on the register and its printouts, excluded from receiptBridgePayload.
+	EmployeeName string  `json:"employeeName,omitempty"`
+	CashGiven    float64 `json:"cashGiven"`
+	Delivery     string  `json:"delivery"`
+	hasAttempt   bool
 }
 
 type receiptBridgePayload struct {
@@ -374,8 +376,10 @@ func loadPurchaseReceipt(ctx context.Context, accountID, saleID int) (receiptSet
 	rows, err := db.QueryContext(ctx, `
 		SELECT s.id, COALESCE(s.created_at, ''), s.payment_type, COALESCE(s.subtotal, 0),
 			COALESCE(s.discount_amount, 0), COALESCE(s.total, 0), COALESCE(s.cash_given, 0),
+			COALESCE(NULLIF(s.employee_name, ''), e.name, ''),
 			i.id, COALESCE(i.name, ''), COALESCE(i.qty, 0), COALESCE(i.price, 0), COALESCE(i.total, 0)
 		FROM sales AS s
+		LEFT JOIN employees e ON e.id = s.employee_id AND e.account_id = s.account_id
 		LEFT JOIN sale_items AS i ON i.sale_id = s.id
 		WHERE s.account_id = ? AND s.id = ? AND s.payment_type IN ('cash', 'transfer')
 		ORDER BY i.id
@@ -390,7 +394,7 @@ func loadPurchaseReceipt(ctx context.Context, accountID, saleID int) (receiptSet
 		var itemID sql.NullInt64
 		var item purchaseReceiptItem
 		if err := rows.Scan(&r.SaleID, &r.CreatedAt, &r.PaymentType, &r.Subtotal, &r.DiscountAmount, &r.Total,
-			&r.CashGiven, &itemID, &item.Name, &item.Qty, &item.Price, &item.Total); err != nil {
+			&r.CashGiven, &r.EmployeeName, &itemID, &item.Name, &item.Qty, &item.Price, &item.Total); err != nil {
 			return cfg, nil, err
 		}
 		if itemID.Valid {

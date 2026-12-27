@@ -8,12 +8,27 @@ import (
 )
 
 func getEmployees(c *gin.Context) {
+	u, point, ok := cashierPoint(c)
+	if !ok {
+		return
+	}
+	filter := 0
+	if cashierWorker(u) {
+		filter = u.ID
+	} else if c.Query("userId") != "" {
+		filter = parsePositiveInt(c.Query("userId"))
+		if filter <= 0 || !canAssignCashier(u.OwnerAccountID, point, filter) {
+			c.JSON(400, gin.H{"error": "Выберите логин работников этой точки."})
+			return
+		}
+	}
+	c.Header("Cache-Control", "no-store")
 	rows, err := db.Query(`
-		SELECT id, account_id, name, IFNULL(password, '')
+		SELECT id, account_id, name, IFNULL(password, ''), user_id
 		FROM employees
-		WHERE account_id = ?
-		ORDER BY name
-	`, accountID(c))
+		WHERE account_id = ? AND (?=0 OR user_id IN (0,?))
+		ORDER BY name,id
+	`, point, filter, filter)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -25,7 +40,7 @@ func getEmployees(c *gin.Context) {
 	for rows.Next() {
 		var e Employee
 		var pass string
-		if err := rows.Scan(&e.ID, &e.AccountID, &e.Name, &pass); err != nil {
+		if err := rows.Scan(&e.ID, &e.AccountID, &e.Name, &pass, &e.UserID); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
@@ -38,6 +53,13 @@ func getEmployees(c *gin.Context) {
 }
 
 func createEmployee(c *gin.Context) {
+	if !requireManager(c) {
+		return
+	}
+	u, point, ok := cashierPoint(c)
+	if !ok {
+		return
+	}
 	var e Employee
 
 	if err := c.ShouldBindJSON(&e); err != nil {
@@ -45,13 +67,17 @@ func createEmployee(c *gin.Context) {
 		return
 	}
 
-	e.Name = strings.TrimSpace(e.Name)
-	if e.Name == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "employee name required"})
+	e.Name = strings.Join(strings.Fields(e.Name), " ")
+	if e.Name == "" || len([]rune(e.Name)) > 100 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Укажите имя кассира до 100 символов."})
 		return
 	}
 
-	e.AccountID = accountID(c)
+	e.AccountID = point
+	if !canAssignCashier(u.OwnerAccountID, point, e.UserID) {
+		c.JSON(400, gin.H{"error": "Выберите логин работников этой точки."})
+		return
+	}
 
 	// Пароль продавца опционален. Если задан — храним хэш.
 	hashed := ""
@@ -65,12 +91,18 @@ func createEmployee(c *gin.Context) {
 	}
 
 	res, err := db.Exec(`
-		INSERT INTO employees(account_id, name, password, created_at)
-		VALUES(?, ?, ?, ?)
-	`, e.AccountID, e.Name, hashed, time.Now().Format(time.RFC3339))
+		INSERT INTO employees(account_id, name, password, created_at, user_id)
+		SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (
+			SELECT 1 FROM employees WHERE account_id=? AND name=? AND (?=0 OR user_id IN (0,?))
+		)
+	`, e.AccountID, e.Name, hashed, time.Now().Format(time.RFC3339), e.UserID, point, e.Name, e.UserID, e.UserID)
 
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "employee already exists"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Не удалось создать кассу. Проверьте имя."})
+		return
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		c.JSON(409, gin.H{"error": "Такая касса уже есть. Выберите другое имя или привяжите существующую кассу."})
 		return
 	}
 
@@ -84,6 +116,13 @@ func createEmployee(c *gin.Context) {
 
 // PUT /employees/:id/password — задать/сменить/убрать пароль продавца (пустой = убрать)
 func setEmployeePassword(c *gin.Context) {
+	if !requireManager(c) {
+		return
+	}
+	_, point, ok := cashierPoint(c)
+	if !ok {
+		return
+	}
 	var req struct {
 		Password string `json:"password"`
 	}
@@ -102,9 +141,12 @@ func setEmployeePassword(c *gin.Context) {
 		hashed = h
 	}
 
-	if _, err := db.Exec(`UPDATE employees SET password = ? WHERE id = ? AND account_id = ?`,
-		hashed, c.Param("id"), accountID(c)); err != nil {
+	if res, err := db.Exec(`UPDATE employees SET password = ? WHERE id = ? AND account_id = ?`,
+		hashed, c.Param("id"), point); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	} else if n, _ := res.RowsAffected(); n != 1 {
+		c.JSON(404, gin.H{"error": "Касса не найдена на этой точке."})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "hasPassword": hashed != ""})
@@ -112,6 +154,10 @@ func setEmployeePassword(c *gin.Context) {
 
 // POST /employees/:id/verify — проверить пароль при выборе профиля продавца
 func verifyEmployeePassword(c *gin.Context) {
+	u, point, ok := cashierPoint(c)
+	if !ok {
+		return
+	}
 	var req struct {
 		Password string `json:"password"`
 	}
@@ -121,8 +167,8 @@ func verifyEmployeePassword(c *gin.Context) {
 	}
 
 	var stored string
-	err := db.QueryRow(`SELECT IFNULL(password, '') FROM employees WHERE id = ? AND account_id = ?`,
-		c.Param("id"), accountID(c)).Scan(&stored)
+	err := db.QueryRow(`SELECT IFNULL(password, '') FROM employees WHERE id = ? AND account_id = ? AND (? OR user_id IN (0,?))`,
+		c.Param("id"), point, !cashierWorker(u), u.ID).Scan(&stored)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Продавец не найден"})
 		return
@@ -144,12 +190,23 @@ func verifyEmployeePassword(c *gin.Context) {
 }
 
 func deleteEmployee(c *gin.Context) {
-	_, err := db.Exec(`DELETE FROM employees WHERE id = ? AND account_id = ?`, c.Param("id"), accountID(c))
+	if !requireManager(c) {
+		return
+	}
+	_, point, ok := cashierPoint(c)
+	if !ok {
+		return
+	}
+	res, err := db.Exec(`DELETE FROM employees WHERE id = ? AND account_id = ?`, c.Param("id"), point)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
+	if n, _ := res.RowsAffected(); n != 1 {
+		c.JSON(404, gin.H{"error": "Касса не найдена на этой точке."})
+		return
+	}
 	c.Status(http.StatusOK)
 }
 

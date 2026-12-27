@@ -32,6 +32,7 @@ type User struct {
 }
 
 type Employee struct {
+	UserID      int    `json:"userId"`
 	ID          int    `json:"id"`
 	AccountID   int    `json:"accountId"`
 	Name        string `json:"name"`

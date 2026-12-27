@@ -1,12 +1,16 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { RefreshCw, X, Send, FileDown, Paperclip, ImagePlus, Trash2, Warehouse, Pencil, Check, Camera, Images, MessageSquare, MapPin, ArrowLeft, PanelLeft, AlertTriangle, Loader2 } from "lucide-react";
-import { del, get, getCurrentWorkspace, getSession, post } from "../api";
+import { RefreshCw, FileUp, X, Send, FileDown, Paperclip, ImagePlus, Trash2, Warehouse, Pencil, Check, Camera, Images, MessageSquare, MapPin, ArrowLeft, PanelLeft, AlertTriangle, Loader2 } from "lucide-react";
+import { del, get, getCurrentProfile, getCurrentWorkspace, getSession, post } from "../api";
 import { formatMoney, num } from "../utils/format";
 import { CONTAINER_UNITS, unitLabel } from "../utils/menu";
 import { escHtml, printHtmlDocument } from "../utils/print";
 import { compressImageToDataURL, shrinkDataURL } from "../utils/image";
 import { AssistantContext, AssistantWelcome } from "../components/AssistantPanels";
+import { parseCash, newClientRef } from "../utils/checkout";
+import { expenseSource, SOURCE_LABELS } from "../utils/expenses";
+import { assistantAccess, assistantStorageKey, assistantDraft, executeAssistantDraft, askAssistant, isAssistantConfirmation, localPurchaseReply, matchPurchaseItem, purchasePackaging, purchaseTotal, saveAssistantPurchase } from "../utils/assistantCommands";
+import MenuImportModal from "../components/MenuImportModal";
 import "./AIWarehousePage.css";
 import useDialogFocus from "../utils/useDialogFocus";
 
@@ -16,130 +20,17 @@ const lower = (text) => normalizeText(text).toLowerCase();
 
 
 const isCancelContextText = (text) => {
-  const t = lower(text);
+  const t = lower(text).replace(/[.!]+$/u, "");
   return /^(стоп|отмена|отмени|не надо|не нужно|забей|хватит|закрой|сброс|сбрось|другая тема|другое|сменим тему|уходи от этой темы|уйди от этой темы|забудь это|не записывай|не сохраняй)$/i.test(t)
     || /(уходи|уйди|отстань|забей|закрой)\s+(от\s+)?(этой\s+)?тем/i.test(t);
 };
 
-// «Очисти чат» и синонимы: пользователь просит стереть переписку голосом/текстом.
-// Требуем и глагол очистки, и объект «чат/переписка/диалог/беседа/сообщения» —
-// чтобы «удали молоко» или «очисти историю закупок» НЕ стирали чат.
-const isClearChatCommand = (text) => {
-  const t = lower(text);
-  if (/^(новый чат|начни заново|начнем заново|clear chat|reset chat|очисти всё|очисти все)$/i.test(t)) return true;
-  // Без \b: в JS граница слова не работает с кириллицей. Требуем глагол очистки
-  // и рядом (в пределах 24 символов) объект «чат/переписка/диалог/беседа/сообщения».
-  return /(очист|очищ|почист|сотри|стер|удал|убер|сброс|обнул)[^.!?]{0,24}(чат|переписк|диалог|беседу|беседы|сообщени)/i.test(t);
-};
+// «Как очистить чат?» и «очисти историю закупок» не стирают переписку.
+const isClearChatCommand = text => /^(?:новый чат|clear chat|reset chat|(?:очисти|удали|сотри|сбрось|почисти) (?:весь |всю |все )?(?:чат|переписку|диалог|беседу|сообщения))[.!]*$/u.test(lower(text));
 
-const sanitizeAssistantAnswer = (answer) => {
-  const text = String(answer || "").trim();
-  return text || "Готово.";
-};
-
-const MENU_TYPE_ALIASES = [
-  { name: "Еда", re: /\b(еда|еду|блюда|кухня)\b/i },
-  { name: "Напитки", re: /\b(напитки|напиток|напитков|кофе|чай|бар)\b/i },
-  { name: "Десерты", re: /\b(десерты|десерт|сладкое)\b/i },
-];
-
-
-const extractMenuTypeNames = (text) => {
-  const t = lower(text);
-  const found = [];
-  MENU_TYPE_ALIASES.forEach(({ name, re }) => {
-    if (re.test(t) && !found.includes(name)) found.push(name);
-  });
-
-  const quoted = [...String(text || "").matchAll(/[«"“]([^»"”]{2,30})[»"”]/g)]
-    .map((m) => m[1].trim())
-    .filter(Boolean);
-  quoted.forEach((name) => {
-    const normalized = name.charAt(0).toUpperCase() + name.slice(1);
-    if (!found.some((x) => normalizeName(x) === normalizeName(normalized))) found.push(normalized);
-  });
-
-  const afterType = t.match(/(?:тип|типы|раздел|разделы)(?:\s+\w+){0,4}?\s+(?:это|будет|назови|называется)?\s*([^.;!?]+)/i)?.[1] || "";
-  if (afterType) {
-    afterType
-      .replace(/\b(мне|для|меню|менюшки|надо|нужно|пока|что|просто|создай|добавь|и)\b/gi, " ")
-      .split(/[,/]+|\s+и\s+/i)
-      .map((x) => x.trim())
-      .filter((x) => /^[а-яa-z\s-]{2,25}$/i.test(x))
-      .forEach((name) => {
-        const n = name.replace(/\s+/g, " ").trim();
-        if (!n) return;
-        const normalized = n.charAt(0).toUpperCase() + n.slice(1);
-        if (!found.some((x) => normalizeName(x) === normalizeName(normalized))) found.push(normalized);
-      });
-  }
-  return found;
-};
-
-
-const normalizeName = (value) => lower(value).replace(/[^а-яa-z0-9 ]/gi, " ").replace(/\s+/g, " ").trim();
-
-
-const COMMAND_WORDS = new Set([
-  "удали", "удалить", "убери", "убрать", "скрой", "скрыть", "спрячь", "спрятать",
-  "сделай", "поставь", "отметь", "верни", "включи", "активируй", "покажи", "снова",
-  "активным", "активной", "активные", "активный", "активная",
-  "неактивным", "неактивной", "неактивные", "неактивный", "неактивная", "не", "активным", "активной",
-  "товар", "товара", "склада", "склад", "из", "его", "ее", "её", "их", "это", "этот", "эту", "эти", "пожалуйста", "говорю", "же", "уже", "их",
-  "неактиновй", "неактивно", "неактивной", "неактивным", "актиновй",
-]);
-
-const stripCommandWords = (text) => normalizeName(text)
-  .split(" ")
-  .filter((word) => word && !COMMAND_WORDS.has(word))
-  .join(" ")
-  .trim();
-
-const getVisibilityCommandMode = (text) => {
-  const t = lower(text);
-  if (/\b(верни|включи|активируй|сделай\s+актив|сделай\s+активн|покажи\s+снова)\b/i.test(t) && !/(не\s*актив|неактив)/i.test(t)) return "show";
-  return "hide";
-};
-
-const findBestWarehouseItem = (text, list = []) => {
-  const cleaned = stripCommandWords(text);
-  const needle = cleaned || normalizeName(text);
-  if (!needle) return null;
-
-  let best = null;
-  let bestScore = 0;
-
-  for (const item of list) {
-    const name = normalizeName(item?.name || "");
-    if (!name) continue;
-
-    let score = 0;
-    if (name === needle) score = 100;
-    else if (name.includes(needle) || needle.includes(name)) score = 90;
-    else {
-      const words = needle.split(" ").filter((x) => x.length >= 2);
-      for (const word of words) {
-        if (name.includes(word)) score += word.length >= 4 ? 26 : 12;
-      }
-      const nameWords = name.split(" ").filter((x) => x.length >= 3);
-      for (const word of nameWords) {
-        if (needle.includes(word)) score += 18;
-      }
-    }
-
-    if (score > bestScore) {
-      bestScore = score;
-      best = item;
-    }
-  }
-
-  return bestScore >= 35 ? best : null;
-};
-
-const isPronounOnlyVisibilityCommand = (text) => {
-  const cleaned = stripCommandWords(text);
-  return cleaned.length === 0 || /^(это|этот|эту|эти|его|ее|её|их|товар)$/i.test(cleaned);
-};
+// Имена и фасовка приходят со склада или с сервера. Не сокращаем
+// «Молоко кокосовое» до «молоко» и не удаляем «250 мл» из названий.
+const normalizeProductEntityName = value => String(value || "").replace(/\s+/g, " ").trim();
 
 const normalizeQuestionText = (questions) => Array.isArray(questions) ? questions.filter(Boolean).join("\n") : "";
 
@@ -174,7 +65,7 @@ const computeWarehouseAmount = (form) => {
     } else {
       unit = "pcs";
     }
-  } else if (CONTAINER_UNITS.includes(purchaseUnit)) {
+  } else if (CONTAINER_UNITS.includes(purchaseUnit) && purchaseUnit !== storageUnit) {
     unit = storageUnit;
     total = purchaseQty * unitsPerPackage * basePerUnit;
     detail = `${purchaseQty} ${unitLabel(purchaseUnit)} × ${unitsPerPackage} шт × ${basePerUnit} ${unitLabel(unit)} = ${total} ${unitLabel(unit)}`;
@@ -189,7 +80,7 @@ const computeWarehouseAmount = (form) => {
 // (стаканы и т.п.) уточнять нечего.
 const canClarifyWeight = (x) => {
   const pu = x?.form?.purchaseUnit || x?.form?.unit;
-  return pu === "pcs" && ["g", "ml"].includes(x?.computed?.unit) && num(x?.computed?.quantity) > 0;
+  return (pu === "pcs" || CONTAINER_UNITS.includes(pu)) && ["g", "ml"].includes(x?.computed?.unit) && num(x?.computed?.quantity) > 0;
 };
 
 const formFromAIResult = (result) => {
@@ -234,21 +125,16 @@ const payloadFromForm = (sourceForm) => {
     controlMode: sourceForm.controlMode,
     lossPercent: num(sourceForm.lossPercent),
     inventoryMethod: sourceForm.inventoryMethod,
-    packagingQuantity: num(sourceForm.basePerUnit || sourceForm.packagingQuantity || 1),
+    packagingQuantity: purchasePackaging(sourceForm),
   };
 };
 
 
 const AI_WELCOME_MESSAGE = {
-  role: "bot",
+  role: "bot", welcome: true,
   text: "Здравствуйте! Я AI-ассистент вашего бизнеса.\n\nМогу помочь со складом, меню, продажами, долгами, расходами. Или просто поговорим — спрашивайте что угодно: калорийность, советы по бизнесу, рецепты. Пишите как обычно.",
 };
 
-// Прежний текст приветствия (в «ты» и с эмодзи): у тех, кто уже открывал чат, он лежит
-// в localStorage. Отбрасываем его при загрузке, иначе рядом с новым появится дубль.
-const LEGACY_WELCOME_TEXTS = [
-  "Привет! Я Claude — AI-ассистент твоего бизнеса 👋\n\nМогу помочь со складом, меню, продажами, долгами, расходами. Или просто поговорим — спрашивай что угодно: калорийность, советы по бизнесу, рецепты. Пиши как обычно.",
-];
 
 // Склонение «позиция» по числу: forms = [1, 2–4, 5+]. «Нужно уточнить 5 позиций», а не «5 позиции».
 const pluralPositions = (n, forms) => {
@@ -280,469 +166,53 @@ const safeJsonParse = (value, fallback = null) => {
   }
 };
 
-const getAIChatStorageKey = () => {
-  const session = getSession?.() || safeJsonParse(localStorage.getItem("sales_app_session"), {});
-  const workspace = getCurrentWorkspace?.() || safeJsonParse(localStorage.getItem("sales_app_workspace"), {});
-  const accountId = workspace?.dataAccountId || session?.dataAccountId || workspace?.id || session?.accountId || session?.ownerAccountId;
-  // Если accountId нет — используем уникальный ключ "nosession" чтобы не смешивать разные аккаунты
-  if (!accountId || accountId === 0) return "sales_app_ai_operator_chat_nosession";
-  return `sales_app_ai_operator_chat_${accountId}`;
-};
-
-const emptyAIChatState = () => ({
-    messages: [AI_WELCOME_MESSAGE],
-    pendingItems: [],
-    lastEntity: null,
-    pendingVisibility: null,
-    pendingMenuTypeCreation: false,
-    pendingPurchaseConfirmation: null,
-    sidePanels: DEFAULT_SIDE_PANELS,
-    lastUIPanel: "",
-  });
-
-const loadAIChatState = (storageKey) => {
-  const empty = emptyAIChatState();
-  if (typeof window === "undefined") return empty;
-  const saved = safeJsonParse(localStorage.getItem(storageKey), null);
-  if (!saved || typeof saved !== "object") return empty;
-  const savedMessages = Array.isArray(saved.messages) && saved.messages.length ? saved.messages : empty.messages;
-  const welcomeText = AI_WELCOME_MESSAGE.text;
-  const messages = [];
-  let hasWelcome = false;
-  for (const msg of savedMessages) {
-    if (!msg?.text) continue;
-    if (msg.role === "bot" && LEGACY_WELCOME_TEXTS.includes(msg.text)) continue;
-    const isWelcome = msg.role === "bot" && msg.text === welcomeText;
-    if (isWelcome) {
-      if (hasWelcome) continue;
-      hasWelcome = true;
-    }
-    messages.push(msg);
-  }
-  if (!hasWelcome) messages.unshift(AI_WELCOME_MESSAGE);
+// История сообщений локальная. Исполняемые черновики живут только в открытом
+// диалоге, чтобы старая кнопка или «да» не восстановили операцию при входе.
+function loadAIChatState(storageKey) {
+  let saved;
+  try {
+    if (storageKey) saved = safeJsonParse(localStorage.getItem(storageKey), null);
+  } catch { /* Браузер может запрещать локальное хранилище. */ }
+  const history = Array.isArray(saved?.messages) ? saved.messages.filter(m => m?.text && !m.welcome) : [];
   return {
-    messages: messages.slice(-80),
-    pendingItems: Array.isArray(saved.pendingItems) ? saved.pendingItems : [],
-    lastEntity: saved.lastEntity || null,
-    pendingVisibility: saved.pendingVisibility || null,
-    pendingMenuTypeCreation: Boolean(saved.pendingMenuTypeCreation),
-    pendingPurchaseConfirmation: saved.pendingPurchaseConfirmation || null,
-    sidePanels: normalizeSidePanels(saved.sidePanels),
-    lastUIPanel: saved.lastUIPanel || "",
+    messages: [AI_WELCOME_MESSAGE, ...history.slice(-80)],
+    pendingItems: [], pendingPurchaseConfirmation: null,
+    sidePanels: normalizeSidePanels(saved?.sidePanels),
   };
-};
+}
 
-const clearPendingAssistantState = ({ setPendingItems, setPendingVisibility, setPendingMenuTypeCreation, setPendingPurchaseConfirmation }) => {
-  setPendingItems([]);
-  setPendingVisibility(null);
-  setPendingMenuTypeCreation(false);
-  setPendingPurchaseConfirmation(null);
-};
-
-const makeAIHistory = (messages, nextUserText = "") => {
-  const history = [...(messages || [])];
-  if (nextUserText) history.push({ role: "user", text: nextUserText });
-  return history
-    .filter((msg) => msg?.text)
-    .slice(-18)
-    .map((msg) => ({
-      role: msg.role === "user" ? "user" : "assistant",
-      text: String(msg.text || "").slice(0, 900),
-    }));
-};
-
-
-
-const WORD_SYNONYMS = {
-  "молоко": ["молоко", "молаако", "малако", "молока"],
-  "яблоки": ["яблоки", "яблок", "яблоко", "яблоки"],
-  "стаканчики": ["стаканчики", "стаканчили", "стаканы", "стаканчик", "стаканов", "стаканч"],
-  "тарелки": ["тарелки", "тарелок", "тарелка"],
-  "масло": ["масло", "масла", "маслло"],
-  "рис": ["рис", "риса"],
-};
-
-const productAliases = (name = "") => {
-  const n = normalizeName(name);
-  const words = n.split(" ").filter((x) => x.length >= 3);
-  const aliases = new Set([n, ...words]);
-  Object.entries(WORD_SYNONYMS).forEach(([key, list]) => {
-    if (list.some((x) => n.includes(normalizeName(x)))) {
-      aliases.add(key);
-      list.forEach((x) => aliases.add(normalizeName(x)));
-    }
-  });
-  return [...aliases].filter(Boolean);
-};
-
-const textMentionsProduct = (text, productName) => {
-  const t = normalizeName(text);
-  return productAliases(productName).some((alias) => alias.length >= 3 && t.includes(alias));
-};
-
-
-const normalizeProductEntityName = (value = "") => {
-  const dictionary = {
-    "гранату": "гранат", "граната": "гранат", "гранаты": "гранат", "гранатом": "гранат", "гранатовый": "гранат", "гранат": "гранат",
-    "апельсина": "апельсин", "апельсину": "апельсин", "апельсины": "апельсин", "апельсином": "апельсин", "апельсин": "апельсин",
-    "ананаса": "ананас", "ананасу": "ананас", "ананасы": "ананас", "ананасом": "ананас", "ананас": "ананас",
-    "мандарина": "мандарин", "мандарину": "мандарин", "мандарины": "мандарин", "мандарином": "мандарин", "мандарин": "мандарин",
-    "андерин": "мандарин", "андерина": "мандарин", "андерину": "мандарин",
-    "яблоки": "яблоки", "яблок": "яблоки", "яблока": "яблоки", "яблоко": "яблоки",
-    "молока": "молоко", "молоку": "молоко", "молоко": "молоко",
-    "зерна": "зерно", "зерно": "зерно",
-    "кинзы": "кинза", "кинзу": "кинза", "кинза": "кинза",
-    "стаканчиков": "стаканчики", "стаканчики": "стаканчики", "стаканчик": "стаканчики", "стаканы": "стаканчики",
-    "сиропа": "сироп", "сиропу": "сироп", "сироп": "сироп",
-    "клубники": "клубника", "клубнику": "клубника", "клубника": "клубника",
-    "банана": "банан", "бананы": "банан", "банану": "банан", "банан": "банан",
-    "лимона": "лимон", "лимоны": "лимон", "лимону": "лимон", "лимон": "лимон",
-    "груши": "груша", "грушу": "груша", "груша": "груша",
-    "манго": "манго", "киви": "киви",
-  };
-
-  let n = normalizeName(value)
-    .replace(/\b\d{4}[-./]\d{2}[-./]\d{2}t?\d{0,2}:?\d{0,2}:?\d{0,2}\b/gi, " ")
-    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/gi, " ")
-    .replace(/\b(купил|купила|купили|купи|купить|докупил|докупила|докупили|закупил|закупила|закупили|взял|взяла|взяли|добавил|добавила|добавили|приход|поступил|поступила|поступили|мой|закуп|закупка)\b/gi, " ")
-    .replace(/\b(руб|рубль|рублей|рубля|р|лей|за|ща|по|цена|цене|стоимость|сумма|обошлось|так|же|также|еще|ещё|и|а|я|мы|мне|нам|он|она|оно|они|его|ее|её|их|это|этот|эта|эту|эти|товар|сырье|сырьё|сколько|почем|чем|какой|какая|какие|посмотри|покажи|в|во|на|из|для|котором|который|которая|которые|упаковка|упаковку|упаковки|пачка|пачку|пачки|бутылка|бутылку|бутылки|коробка|коробку|коробки|примерно|примерный|граммовка|граммовку|одной|один|одна)\b/gi, " ")
-    .replace(/\d+(?:[,.]\d+)?\s*(?:кг|килограмм\w*|гр|грамм\w*|мл|миллилитр\w*|л\b|литр\w*|шт|штук\w*|шту\w*|₽|руб\w*|р\b)/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  const words = n.split(" ").filter((word) => word.length >= 2);
-  if (!words.length) return "";
-
-  const mappedWords = words.map((word) => dictionary[word] || word);
-  n = mappedWords.join(" ").trim();
-
-  if (dictionary[n]) return dictionary[n];
-  if (/стаканчик/i.test(n) && /кофе/i.test(value)) return "стаканчики для кофе";
-
-  // Если внутри грязной фразы есть один понятный товар, сохраняем только его, а не всю команду.
-  // Примеры: "купил гранату" -> "гранат", "купил апельсина" -> "апельсин".
-  const knownProductWords = mappedWords.filter((word) => Object.values(dictionary).includes(word));
-  const otherWords = mappedWords.filter((word) => !Object.values(dictionary).includes(word));
-  if (knownProductWords.length === 1 && otherWords.length <= 2) return knownProductWords[0];
-
-  return n;
-};
-
-const productNamePattern = (name = "") => {
-  const normalized = normalizeProductEntityName(name);
-  const first = normalized.split(" ")[0] || "";
-  const root = first.length > 5 ? first.slice(0, Math.max(5, first.length - 2)) : first;
-  return root ? `${root}[а-яa-z]*` : "";
-};
-
-const parseMoneyNumber = (value) => {
-  const raw = String(value || "").replace(",", ".").trim().toLowerCase();
-  const match = raw.match(/\d+(?:\.\d+)?/);
-  if (!match) return 0;
-  const amount = Number(match[0]);
-  if (!Number.isFinite(amount)) return 0;
-  return /\s*(к|тыс|тысяч)/i.test(raw.slice(match[0].length)) ? amount * 1000 : amount;
-};
-
-const extractPrice = (text) => {
-  const t = lower(text);
-
-  // Самый надёжный вариант — число рядом с руб/₽/р. Берём последнее, чтобы
-  // «купил гранату за 5кг за 200 рублей» не превращалось в цену 5.
-  const explicitMoney = [...t.matchAll(/(\d+(?:\.\d+)?\s*(?:к|тыс|тысяч)?)(?=\s*(?:₽|руб\w*|р\b))/gi)];
-  if (explicitMoney.length) return parseMoneyNumber(explicitMoney[explicitMoney.length - 1][1]);
-
-  // Если рублей не написали: «гранат 2 кг 450». Берём последнее число,
-  // которое не является количеством/размером с единицей измерения.
-  const afterZa = [...t.matchAll(/(?:за|цена|стоимость|сумма|обошл\w*)\s*(\d+(?:\.\d+)?\s*(?:к|тыс|тысяч)?)(?!\s*(?:кг|килограмм|грамм|гр|г(?![а-яёa-z])|мл|миллилитр|литр|л(?![а-яёa-z])|шт|штук|шту))/gi)];
-  if (afterZa.length) return parseMoneyNumber(afterZa[afterZa.length - 1][1]);
-
-  const numbers = [...t.matchAll(/\d+(?:\.\d+)?\s*(?:к|тыс|тысяч)?/gi)]
-    .filter((m) => {
-      const tail = t.slice(m.index + m[0].length, m.index + m[0].length + 16);
-      return !/^\s*(?:кг|килограмм|грамм|гр|г(?![а-яёa-z])|мл|миллилитр|литр|л(?![а-яёa-z])|шт|штук|шту|короб|упак|пач|бутыл)/i.test(tail);
-    });
-  return numbers.length ? parseMoneyNumber(numbers[numbers.length - 1][0]) : 0;
-};
-
-const extractQuantityAndUnit = (text) => {
-  const t = lower(text);
-  const m = t.match(/(\d+(?:\.\d+)?)\s*(короб\w*|упак\w*|пач\w*|бутыл\w*|кг|килограмм\w*|грамм\w*|гр|г(?![а-яёa-z])|мл|миллилитр\w*|литр\w*|л(?![а-яёa-z])|шт|штук\w*|шту\w*)/i);
-  if (!m) return null;
-  const value = Number(m[1]);
-  const unitText = m[2];
-  let purchaseUnit = "pcs";
-  let unit = "pcs";
-  let basePerUnit = 1;
-  if (/кг|килограмм/.test(unitText)) { purchaseUnit = "kg"; unit = "g"; }
-  else if (/грамм|гр|^г$/.test(unitText)) { purchaseUnit = "g"; unit = "g"; }
-  else if (/мл|миллилитр/.test(unitText)) { purchaseUnit = "ml"; unit = "ml"; }
-  else if (/литр|^л$/.test(unitText)) { purchaseUnit = "l"; unit = "ml"; }
-  else if (/короб/.test(unitText)) purchaseUnit = "box";
-  else if (/упак|пач/.test(unitText)) purchaseUnit = "pack";
-  else if (/бутыл/.test(unitText)) purchaseUnit = "bottle";
-  return { purchaseQuantity: String(value), quantity: String(value), purchaseUnit, unit, basePerUnit: String(basePerUnit) };
-};
-
-const extractSize = (text, fallbackUnit = "pcs") => {
-  const t = lower(text);
-  const units = "кг|килограмм\\w*|грамм\\w*|гр|г(?![а-яёa-z])|мл|миллилитр\\w*|литр\\w*|л(?![а-яёa-z])";
-  const m = t.match(new RegExp(`(?:по|кажд\\w*|одн\\w*)\\s*(\\d+(?:\\.\\d+)?)\\s*(${units})`, "i"))
-    || t.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(${units})`, "i"));
-  if (!m) return null;
-  let value = Number(m[1]);
-  const unitText = m[2];
-  let unit = fallbackUnit;
-  if (/кг|килограмм/.test(unitText)) { value *= 1000; unit = "g"; }
-  else if (/грамм|гр|^г$/.test(unitText)) unit = "g";
-  else if (/литр|^л$/.test(unitText)) { value *= 1000; unit = "ml"; }
-  else if (/мл|миллилитр/.test(unitText)) unit = "ml";
-  return { basePerUnit: String(value), packagingQuantity: String(value), unit };
-};
-
-const extractNameNearQuantity = (text) => {
-  const t = lower(text);
-  const unitRe = "короб\\w*|упак\\w*|пач\\w*|бутыл\\w*|кг|килограмм\\w*|гр|грамм\\w*|мл|миллилитр\\w*|л\\b|литр\\w*|шт|штук\\w*|шту\\w*";
-  const matches = [...t.matchAll(new RegExp(`\\d+(?:[,.]\\d+)?\\s*(?:${unitRe})`, "gi"))];
-  if (!matches.length) return "";
-
-  const m = matches[0];
-  const before = t.slice(Math.max(0, m.index - 60), m.index).trim();
-  const after = t.slice(m.index + m[0].length, m.index + m[0].length + 60).trim();
-
-  const beforeClean = normalizeProductEntityName(before.replace(/.*(?:купил[аи]?|купили|купи|купить|взял[аи]?|взяли|добавил[аи]?|добавили|закупил[аи]?|закупили)\s+/i, ""));
-  if (beforeClean && !/^(за|по|руб|лей)$/i.test(beforeClean)) return beforeClean;
-
-  const afterClean = normalizeProductEntityName(after.replace(/\s+(?:за|цена|стоимость|сумма)\s+.*$/i, "").replace(/\s+(?:и|а|также|так\s+же)\s+.*$/i, ""));
-  if (afterClean) return afterClean;
-  return "";
-};
-
-const extractPurchaseName = (text) => {
-  const near = extractNameNearQuantity(text);
-  if (near) return near;
-
-  let t = lower(text);
-
-  // Удаляем деньги целиком, включая варианты без пробела: 500рублей, 500р, 5к, 5 тыс.
-  t = t.replace(/(?:за|цена|стоимость|сумма|обошл\w*)?\s*\d+(?:\.\d+)?\s*(?:к|тыс|тысяч)?\s*(?:₽|руб\w*|р\b)/gi, " ");
-
-  // Удаляем количество/единицы: 5кг, 4 кг, 250мл, 5шт.
-  t = t.replace(/\d+(?:\.\d+)?\s*(?:короб\w*|упак\w*|пач\w*|бутыл\w*|кг|килограмм\w*|гр|грамм\w*|мл|миллилитр\w*|л\b|литр\w*|шт|штук\w*|шту\w*)/gi, " ");
-
-  // Сохраняем важные уточнения: "для кофе" у стаканчиков.
-  const hasCoffee = /кофе/i.test(t);
-
-  t = t.replace(/\b(я|мы|мне|за|по|и|а|так|же|также|еще|ещё|короче|ну|купил[аи]?|купили|купи|купить|докупил[аи]?|докупили|закупил[аи]?|закупили|взял[аи]?|взяли|добавил[аи]?|добавили|приход|поступил[аи]?|товар|сырье|сырьё|руб|рублей|рубля|лей|р|в|во|на|из|котором|который|которая|упаковка|упаковку|упаковки|пачка|пачку|пачки|бутылка|бутылку|бутылки|коробка|коробку|коробки)\b/gi, " ");
-
-  let name = normalizeProductEntityName(t);
-  if (/стаканчик/i.test(name) && hasCoffee) name = "стаканчики для кофе";
-  return name;
-};
-
-const localPurchaseOverrides = (text) => {
-  const name = extractPurchaseName(text);
-  const qty = extractQuantityAndUnit(text);
-  const size = extractSize(text, qty?.unit || "pcs");
-  const price = extractPrice(text);
-  return { name, qty, size, price };
-};
-
-
-const extractPriceForProduct = (fullText, productName) => {
-  const t = lower(fullText);
-  const pattern = productNamePattern(productName);
-  if (!pattern) return 0;
-  const money = "(\\d+(?:\\.\\d+)?\\s*(?:к|тыс|тысяч)?)(?=\\s*(?:₽|руб\\w*|р\\b))";
-  const checks = [
-    new RegExp(`${pattern}[^.;!?]{0,80}?(?:за|цена|стоимость|сумма)\\s*${money}`, "i"),
-    new RegExp(`${pattern}[^.;!?]{0,80}?${money}`, "i"),
-    new RegExp(`(?:за|цена|стоимость|сумма)\\s*${money}[^.;!?]{0,80}?${pattern}`, "i"),
-    new RegExp(`${money}[^.;!?]{0,80}?${pattern}`, "i"),
-  ];
-  for (const re of checks) {
-    const match = t.match(re);
-    if (match) {
-      const pricePart = [...match].find((x) => /\d/.test(String(x || "")) && !String(x).includes(productName));
-      const price = parseMoneyNumber(pricePart || match[1]);
-      if (price > 0) return price;
-    }
+function preparePurchase(result, items, form = formFromAIResult(result)) {
+  const matched = matchPurchaseItem(result, items);
+  if (matched && CONTAINER_UNITS.includes(matched.unit) && form.purchaseUnit === matched.unit) {
+    form = { ...form, unit: matched.unit, unitsPerPackage: "1", basePerUnit: "1" };
   }
-  return 0;
-};
-
-
-const needsPieceWeightForRecipe = (form) => {
-  const name = normalizeProductEntityName(form?.name || "");
-  if (!name) return false;
-  if ((form.purchaseUnit || form.unit) !== "pcs") return false;
-  if (num(form.basePerUnit || form.packagingQuantity) > 1 && ["g", "ml"].includes(form.unit)) return false;
-  if (/(стакан|тарел|пакет|пакетик|салфет|крышк|ложк|вилк|трубоч|упаков|короб|бутыл|банка)/i.test(name)) return false;
-  return /(ананас|банан|апельсин|гранат|яблок|груш|лимон|лайм|персик|манго|киви|авокадо|арбуз|дыня|клубник|малина|ягод|овощ|помидор|огур|кинза|мята|зелень)/i.test(name);
-};
-
-const applyLocalPurchaseOverrides = (parsed, text) => {
-  const local = localPurchaseOverrides(text);
-  const form = { ...(parsed.form || {}) };
-
-  form.name = normalizeProductEntityName(form.name || "");
-
-  if (local.name && local.name.length >= 2) {
-    const current = normalizeName(form.name);
-    const currentLooksBad =
-      !current ||
-      current.length < 3 ||
-      /^(товар|сырье|сырьё)$/i.test(current) ||
-      /(купил|купила|купили|купи|купить|докупил|закупил|взял|взяла|руб|лей|также|так\s+же|^с\s+анчики|^кин$)/i.test(current);
-
-    const localLooksClean =
-      !/(купил|купила|купили|купи|купить|докупил|закупил|взял|взяла|руб|рублей|лей|также|так\s+же|сколько|почем)/i.test(local.name);
-
-    // Для закупок локально вытащенное имя из части строки всегда безопаснее:
-    // "так же купил апельсины 3кг за 200р" => "апельсин",
-    // а не "купил так же купил апельсин".
-    if (localLooksClean && (currentLooksBad || local.name.split(" ").length <= Math.max(3, current.split(" ").length + 1))) {
-      form.name = local.name;
-    }
-  }
-
-  form.name = normalizeProductEntityName(form.name || local.name || "");
-  if (/(купил|купила|купили|купи|купить|докупил|закупил|взял|взяла|также|так\s+же|руб|рублей|лей)/i.test(form.name) && local.name) {
-    form.name = normalizeProductEntityName(local.name);
-  }
-  if (local.qty) {
-    form.purchaseQuantity = local.qty.purchaseQuantity;
-    form.quantity = local.qty.quantity;
-    form.purchaseUnit = local.qty.purchaseUnit;
-    form.unit = local.qty.unit;
-  }
-  if (local.size?.basePerUnit && !textMentionsProduct(form.name, "стаканчики")) {
-    form.basePerUnit = local.size.basePerUnit;
-    form.packagingQuantity = local.size.packagingQuantity;
-    form.unit = local.size.unit;
-  }
-  if (local.price > 0) form.price = String(local.price);
-
   const payload = payloadFromForm(form);
-  const computed = computeWarehouseAmount(form);
-  const questions = [];
-  if (!form.name) questions.push("Как называется товар?");
-  if (!form.purchaseQuantity && !form.quantity) questions.push(`Сколько купили товара «${form.name || "товар"}»?`);
-  if (!form.price || num(form.price) <= 0) questions.push(`За сколько купили «${form.name || "товар"}»?`);
-  if (needsPieceWeightForRecipe(form)) questions.push(`Сколько примерно грамм в 1 шт товара «${form.name}»? Например: “1 шт примерно 900г”.`);
-
-  return {
-    ...parsed,
-    form,
-    payload,
-    computed,
-    questions,
-    result: { ...(parsed.result || {}), name: form.name, questions },
-  };
-};
-
-const extractRelevantClarification = (reply, pending, pendingCount) => {
-  const raw = normalizeText(reply);
-  const name = pending?.result?.name || pending?.payload?.name || pending?.form?.name || "";
-  if (pendingCount <= 1) return raw;
-
-  const aliases = productAliases(name);
-  const chunks = raw
-    .replace(/\s*,\s*/g, " | ")
-    .replace(/\s*;\s*/g, " | ")
-    .replace(/\s+(а\s+)?(еще|ещё|так\s*же|также)\s+/gi, " | ")
-    .replace(/\s+а\s+(?=[а-яa-z])/gi, " | ")
-    .replace(/\s+и\s+(?=[а-яa-z])/gi, " | ")
-    .split("|")
-    .map((x) => x.trim())
-    .filter(Boolean);
-  const found = chunks.find((chunk) => aliases.some((alias) => normalizeName(chunk).includes(alias)));
-  return found || "";
-};
-
-const mergeClarificationLocally = (pending, clarification) => {
-  const form = { ...(pending.form || {}) };
-  const raw = normalizeText(clarification);
-  if (!raw) return { changed: false, parsed: { ...pending, form } };
-
-  const productName = pending?.result?.name || pending?.payload?.name || form.name || "товар";
-  if (textMentionsProduct(raw, "стаканчики") || textMentionsProduct(productName, "стаканчики")) {
-    const size = extractSize(raw, "pcs");
-    const price = extractPrice(raw);
-    form.name = /кофе/i.test(raw) || /кофе/i.test(form.name || "") ? "стаканчики для кофе 250мл" : (form.name || "стаканчики");
-    if (size?.basePerUnit) {
-      const ml = Number(size.basePerUnit);
-      form.name = /кофе/i.test(raw) ? `стаканчики для кофе ${ml}мл` : `стаканчики ${ml}мл`;
+  const questions = (result.questions || []).filter(Boolean);
+  if (!questions.length) {
+    if (!payload.name) questions.push("Как называется товар?");
+    if (result.matchedItemId && !matched) questions.push("Позиция не найдена на складе. Уточните название товара.");
+    if (matched && (payload.unit !== matched.unit || (CONTAINER_UNITS.includes(matched.unit) && form.purchaseUnit !== matched.unit))) {
+      questions.push("Единица закупки отличается от складской. Уточните фасовку.");
     }
-    form.unit = "pcs";
-    form.purchaseUnit = "pcs";
-    form.basePerUnit = "1";
-    form.packagingQuantity = "1";
-    if (price) form.price = String(price);
+    if (!(payload.quantity > 0) || !Number.isFinite(payload.quantity)) questions.push("Сколько купили?");
+    if (!(parseCash(payload.price) > 0)) questions.push("Сколько заплатили за всю позицию?");
+    if ([...CONTAINER_UNITS, "pcs"].includes(form.purchaseUnit) && ["g", "ml"].includes(form.unit) && num(form.basePerUnit) <= 1) {
+      questions.push("Укажите вес или объём в одной упаковке.");
+    }
   }
+  return { result, form, payload, computed: computeWarehouseAmount(form), matched, questions };
+}
 
-  const size = extractSize(raw, form.unit);
-  const isPieceWeightClarification = form.purchaseUnit === "pcs" && size && ["g", "ml"].includes(size.unit) && !/(купил|купила|купили|взял|взяла|добавил)/i.test(raw);
-  const qty = isPieceWeightClarification ? null : extractQuantityAndUnit(raw);
-  if (qty) {
-    form.purchaseQuantity = qty.purchaseQuantity;
-    form.quantity = qty.quantity;
-    form.purchaseUnit = qty.purchaseUnit;
-    form.unit = qty.unit;
-  }
-
-  if (size && !textMentionsProduct(productName, "стаканчики")) {
-    form.basePerUnit = size.basePerUnit;
-    form.packagingQuantity = size.packagingQuantity;
-    form.unit = size.unit;
-  }
-
-  const price = extractPrice(raw);
-  if (price) form.price = String(price);
-
-  // Если пользователь написал просто “за 200”, оставляем старое количество/размер и закрываем только цену.
-  const payload = payloadFromForm(form);
-  const computed = computeWarehouseAmount(form);
-  const questions = [];
-  if (!form.purchaseQuantity && !form.quantity) questions.push(`Сколько купили товара «${productName}»?`);
-  if (!form.price || num(form.price) <= 0) questions.push(`За сколько купили «${productName}»?`);
-  if (["pack", "box", "bottle"].includes(form.purchaseUnit) && (!form.basePerUnit || num(form.basePerUnit) <= 1)) {
-    questions.push(`Какой размер одной упаковки товара «${productName}»?`);
-  }
-
-  return {
-    changed: raw.length > 0,
-    parsed: {
-      ...pending,
-      form,
-      payload,
-      computed,
-      questions,
-      result: { ...(pending.result || {}), name: form.name || productName, questions },
-    },
-  };
-};
-
-const shortQuestionForPending = (pending) => {
-  const name = pending?.result?.name || pending?.name || "товар";
-  const questions = normalizeQuestionText(pending?.questions || pending?.result?.questions);
-  if (questions) return questions;
-  const form = pending?.form || {};
-  if (!form.purchaseQuantity) return `Сколько купили товара «${name}»?`;
-  if (!form.price) return `За сколько купили «${name}»?`;
-  return `Уточните данные по товару «${name}».`;
-};
-
-// Текстовая часть ответа-уточнения (возможное название/вид), без чисел/единиц/денег.
-// «маленькие 250г упаковка» -> «маленькие»; «пекинская капуста» -> «пекинская капуста»; «300г» -> "".
-const nameFromClarification = (raw) => normalizeText(raw)
-  .replace(/\d+(?:[.,]\d+)?\s*(?:кг|килограмм\w*|гр|грамм\w*|мл|миллилитр\w*|л\b|литр\w*|шт|штук\w*|шту\w*|₽|руб\w*|р\b)/gi, " ")
-  .replace(/\b(за|по|цена|цене|стоимость|сумма|упаковк\w*|пачк\w*|бутыл\w*|коробк\w*|это|примерно|около)\b/gi, " ")
-  .replace(/\s+/g, " ")
-  .trim();
-
-// Есть ли в ответе значимые буквы (название/бренд/вид), а не только число+единица.
-const clarificationHasWords = (raw) => nameFromClarification(raw).replace(/[^а-яa-z]/gi, "").length >= 2;
+function PaymentSource({ value, onChange, disabled }) {
+  return (
+    <label className="assistant-payment-source">
+      <span>Источник оплаты</span>
+      <select value={value} onChange={event => onChange(event.target.value)} disabled={disabled}>
+        {Object.entries(SOURCE_LABELS).map(([id, label]) => <option value={id} key={id}>{label}</option>)}
+      </select>
+    </label>
+  );
+}
 
 // ── Лёгкий markdown-рендер для ответов ассистента ──────────────────────
 // Разбирает **жирный**, *курсив*, `код`, заголовки #/##/###, списки -,*,•,1.
@@ -887,7 +357,7 @@ const Message = memo(function Message({ msg, idx, onCancelCard, onAttachPhoto, o
     <article className={`assistant-message ${isUser ? "is-user" : "is-bot"} ${msg.error ? "is-error" : ""}`} aria-label={isUser ? "Ваше сообщение" : "Ответ помощника"}>
       {!isUser && <span className="assistant-message-avatar" aria-hidden="true">{msg.error ? <AlertTriangle size={17} /> : <MessageSquare size={18} />}</span>}
       <div className="assistant-message-body">
-        {!isUser && <p className="assistant-message-author">{msg.error ? "Не удалось получить ответ" : "Помощник"}</p>}
+        {!isUser && <p className="assistant-message-author">{msg.error ? "Не удалось получить ответ" : "Помощник"}{msg.source === "local" && <small className="assistant-local">Без расхода ИИ</small>}</p>}
         {msg.image && <button type="button" className="assistant-message-image" onClick={() => onOpenImage?.(msg.image)} aria-label="Открыть отправленное фото"><img src={msg.image} alt="Отправленное фото" /></button>}
         {isUser ? <p className="assistant-user-text">{isPhotoMsg && <Camera size={14} />}{userText}</p> : <div role={msg.error ? "alert" : undefined}><RichText text={msg.text} /></div>}
         {msg.cards?.length > 0 && (
@@ -915,25 +385,52 @@ const Message = memo(function Message({ msg, idx, onCancelCard, onAttachPhoto, o
   );
 });
 
-// Общий ключ закупки: одна закупка = один ref на все её позиции + расход.
-// Позволяет отменить закупку (и связанный расход) одной кнопкой из истории.
-// Модульная область — вне компонента (иначе eslint ругается на Date.now/Math.random).
-function newPurchaseRef() {
-  return (typeof crypto !== "undefined" && crypto.randomUUID)
-    ? crypto.randomUUID()
-    : `p-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+export default function AIWarehousePage({ initialWorkspace, initialChat, persistHistory = true, roleOverride, userPages }) {
+  const session = getSession();
+  const activeWs = initialWorkspace || getCurrentWorkspace() || session?.workspace;
+  const [selection, setSelection] = useState(null);
+  const [points, setPoints] = useState([]);
+  const role = roleOverride || session?.role;
+  const canSwitchPoints = ["owner", "admin"].includes(role);
+  const activeId = activeWs?.dataAccountId || session?.dataAccountId || activeWs?.id;
+  const targetWs = (canSwitchPoints && selection) || points.find(ws => ws.dataAccountId === activeId) || activeWs;
+  const point = targetWs?.dataAccountId || activeId;
+  const profile = getCurrentProfile();
+  const storageKey = persistHistory ? assistantStorageKey(session, profile, point, userPages) : "";
+  const access = assistantAccess(role, userPages);
+  const userId = session?.id;
+
+  useEffect(() => {
+    if (!canSwitchPoints) return;
+    let alive = true;
+    get("/my-workspaces").then(list => {
+      if (alive && Array.isArray(list)) setPoints(list.filter(ws => ws.dataAccountId));
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [canSwitchPoints, userId]);
+
+  // A new child per point, staff profile and permission set isolates stale
+  // responses, photos and drafts. Requests retain the original point ID.
+  return <AssistantSession key={storageKey || point}
+    point={point} targetName={targetWs?.name || "Текущая точка"} storageKey={storageKey}
+    initialChat={point === activeId ? initialChat : undefined} points={canSwitchPoints ? points : []}
+    switchTargetPoint={setSelection} access={access} employeeId={activeId === point ? profile?.id || 0 : 0}
+    canImport={access.menu_create && activeId === point && Boolean(activeId)}
+    userPages={userPages}
+  />;
 }
 
-export default function AIWarehousePage({ initialWorkspace, initialChat, persistHistory = true, roleOverride }) {
+function AssistantSession({ point, targetName, storageKey, initialChat, points, switchTargetPoint, access, employeeId, canImport, userPages }) {
   const [items, setItems] = useState([]);
   const [movements, setMovements] = useState([]);
-  const [productTypes, setProductTypes] = useState([]);
-  const [productCategories, setProductCategories] = useState([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const wsName = initialWorkspace?.name || getCurrentWorkspace?.()?.name || "";
-  const storageKey = useMemo(() => persistHistory ? getAIChatStorageKey() : "", [persistHistory]);
-  const restoredChat = useMemo(() => ({ ...(persistHistory ? loadAIChatState(storageKey) : emptyAIChatState()), ...initialChat }), [storageKey, initialChat, persistHistory]);
+  const restoredChat = useMemo(() => ({ ...loadAIChatState(storageKey), ...initialChat }), [storageKey, initialChat]);
+  const [pendingAction, setPendingAction] = useState(null);
+  const [paymentSource, setPaymentSource] = useState("cash");
+  const [importOpen, setImportOpen] = useState(false);
+  const busy = useRef(false);
+
   const [contextLoading, setContextLoading] = useState(true);
   const [contextReady, setContextReady] = useState(false);
   const [contextError, setContextError] = useState("");
@@ -944,27 +441,13 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
   const inputRef = useRef(null);
   const pageRef = useRef(null);
   const [pendingItems, setPendingItems] = useState(restoredChat.pendingItems);
-  const [lastEntity, setLastEntity] = useState(restoredChat.lastEntity);
-  const [pendingVisibility, setPendingVisibility] = useState(restoredChat.pendingVisibility);
-  const [pendingMenuTypeCreation, setPendingMenuTypeCreation] = useState(restoredChat.pendingMenuTypeCreation);
-  const [pendingPurchaseConfirmation, setPendingPurchaseConfirmation] = useState(restoredChat.pendingPurchaseConfirmation);
-  const [sidePanels, setSidePanels] = useState(normalizeSidePanels(restoredChat.sidePanels));
-  const [lastUIPanel, setLastUIPanel] = useState(restoredChat.lastUIPanel || "");
-  const [messages, setMessages] = useState(restoredChat.messages);
-  const [aiBrain] = useState({
-    currentTopic: "",
-    lastIntent: "",
-    lastEntities: [],
-    mood: "normal",
-    interrupted: false,
-    lastAction: "",
-    recentContext: [],
-  });
 
-  // Safe array guards
-  const safe_items = Array.isArray(items) ? items : [];
-  const safe_productTypes = Array.isArray(productTypes) ? productTypes : [];
-  const safe_productCategories = Array.isArray(productCategories) ? productCategories : [];
+  const [pendingPurchaseConfirmation, setPendingPurchaseConfirmation] = useState(() =>
+    restoredChat.pendingPurchaseConfirmation || restoredChat.pendingItems.length
+      ? { items: [], ...restoredChat.pendingPurchaseConfirmation, purchaseRef: newClientRef() } : null);
+  const editingPurchase = Number.isInteger(pendingItems[0]?.editIndex);
+  const [sidePanels, setSidePanels] = useState(normalizeSidePanels(restoredChat.sidePanels));
+  const [messages, setMessages] = useState(restoredChat.messages);
   const bottomRef = useRef(null);
   const messagesRef = useRef(null);
   // Фото накладной: прикреплённое в поле ввода фото (data URL) + флаг распознавания.
@@ -989,125 +472,48 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
   const [zoomImage, setZoomImage] = useState(null);
   useDialogFocus(pageRef, !!(zoomImage || clearConfirmOpen || clarifyModalOpen), zoomImage ? '[aria-label="Просмотр фото"]' : clearConfirmOpen ? '[aria-labelledby="assistant-clear-title"]' : '[aria-label="Уточнения по закупке"]');
 
-  // ── Выбор точки (Нур / Меренда / …) прямо в чате ──────────────────────────
-  // Обе точки равнозначны — «главной» нет. По умолчанию берём текущую активную,
-  // но пользователь (или сам текст запроса) может переключить, и тогда И чтение
-  // контекста, и все записи ИИ уходят именно в выбранную точку.
-  const activeWs = useMemo(() => initialWorkspace || getCurrentWorkspace?.() || {}, [initialWorkspace]);
-  const [points, setPoints] = useState([]);
-  const [targetWs, setTargetWs] = useState(() => activeWs || {});
-  const targetName = targetWs?.name || wsName;
-  // Ref всегда держит актуальный id выбранной точки — обёртки читают его «вживую»,
-  // поэтому даже устаревшее замыкание запишет в правильную точку.
-  const targetIdRef = useRef(activeWs?.dataAccountId || activeWs?.id || null);
-  useEffect(() => {
-    targetIdRef.current = targetWs?.dataAccountId || targetWs?.id || null;
-  }, [targetWs]);
-
-  // Централизованные обёртки: весь бизнес-ввод/вывод ИИ идёт через них, чтобы
-  // никакой запрос случайно не ушёл не в ту точку. Стабильны (deps []),
-  // читают точку из ref.
-  const targetOpts = useCallback(
-    () => (targetIdRef.current ? { dataAccountId: targetIdRef.current } : undefined),
-    []
-  );
+  const hasMultiPoints = points.length > 1;
+  const warehouseAccess = access.writeoff;
+  const targetOpts = useCallback(() => {
+    if (!point || (storageKey && assistantStorageKey(getSession(), getCurrentProfile(), point, userPages) !== storageKey)) {
+      throw new Error("Пользователь или точка изменились. Откройте помощника заново.");
+    }
+    return { dataAccountId: point };
+  }, [point, storageKey, userPages]);
   const gPost = useCallback((url, body) => post(url, body, targetOpts()), [targetOpts]);
   const gDel = useCallback((url, body) => del(url, body, targetOpts()), [targetOpts]);
 
-  // Переключать точку может только владелец/админ владельца: у работника бэкенд
-  // (accountID) жёстко привязывает данные к его точке и игнорирует override —
-  // селектор был бы для него бутафорией, поэтому не показываем.
-  const myRole = String(roleOverride || getSession?.()?.role || "").toLowerCase();
-  const canSwitchPoints = !["worker", "branch_admin", "workspace"].includes(myRole);
-  const hasMultiPoints = canSwitchPoints && points.length > 1;
-
-  // Список точек владельца (все точки видны для переключения — без override).
-  useEffect(() => {
-    let alive = true;
-    get("/my-workspaces")
-      .then((list) => {
-        if (!alive || !Array.isArray(list)) return;
-        setPoints(list);
-        // Синхронизируем выбранную точку с полной записью из списка (name/id),
-        // но только если это та же точка без имени/данных — чтобы не перечитывать
-        // контекст лишний раз (эффект по targetWs) на старте.
-        const activeId = activeWs?.dataAccountId || activeWs?.id || null;
-        const match = list.find((w) => Number(w.dataAccountId || w.id) === Number(activeId));
-        if (match && !activeWs?.name) setTargetWs(match);
-      })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [activeWs]);
-
-  // Переключение точки: обновляем ref сразу (синхронно) — чтобы даже уже идущий
-  // запрос писал в новую точку — и перечитываем контекст через эффект по targetWs.
-  const switchTargetPoint = useCallback((ws) => {
-    if (!ws) return;
-    const sameId = Number(ws.dataAccountId || ws.id) === Number(targetIdRef.current);
-    targetIdRef.current = ws.dataAccountId || ws.id || null;
-    setTargetWs(ws);
-    if (!sameId) {
-      contextRequest.current++;
-      setContextReady(false);
-      setContextLoading(true);
-      setContextError("");
-      setItems([]);
-      setMovements([]);
-      setProductTypes([]);
-      setProductCategories([]);
-      // Сбрасываем незакрытые операции — иначе подтверждение/уточнение, начатое на
-      // прошлой точке (с её товарами/ценами), записалось бы в новую точку не туда.
-      clearPendingAssistantState({ setPendingItems, setPendingVisibility, setPendingMenuTypeCreation, setPendingPurchaseConfirmation });
-      setLastEntity(null);
-      setMessages((p) => [...p, { role: "bot", text: `Точка переключена на «${ws.name}». Теперь читаю остатки и записываю продукты, расходы и кассу сюда. Незаконченные закупки/уточнения сбросила.` }]);
-    }
-  }, []);
-
   const load = useCallback(async () => {
-    // Фиксируем точку на весь заход: все 4 запроса идут в неё, и если за время
-    // загрузки точку переключили — результат этого захода отбрасываем (иначе
-    // получили бы товары из одной точки, а движения/типы из другой).
-    const acc = targetIdRef.current;
     const requestId = ++contextRequest.current;
-    const opts = acc ? { dataAccountId: acc } : undefined;
     setContextLoading(true);
     setContextError("");
     try {
-      const [warehouseList, movementList, types, categories] = await Promise.all([
+      const opts = targetOpts();
+      const [warehouseList, movementList] = warehouseAccess ? await Promise.all([
         get("/warehouse/items", opts), get("/warehouse/movements", opts),
-        get("/product-types", opts), get("/product-categories", opts),
-      ]);
-      if (acc !== targetIdRef.current || requestId !== contextRequest.current) return;
-      if (![warehouseList, movementList, types, categories].every(Array.isArray)) throw new Error("Не удалось получить полные данные точки. Обновите их перед отправкой запроса.");
+      ]) : [[], []];
+      if (requestId !== contextRequest.current) return;
+      if (![warehouseList, movementList].every(Array.isArray)) throw new Error("Не удалось получить данные склада.");
       setItems(warehouseList);
       setMovements(movementList);
-      setProductTypes(types);
-      setProductCategories(categories);
       setContextReady(true);
     } catch (error) {
-      if (acc === targetIdRef.current && requestId === contextRequest.current) setContextError(error.message || "Не удалось загрузить данные точки");
+      if (requestId === contextRequest.current) setContextError(error.message || "Не удалось загрузить данные точки");
     } finally {
-      if (acc === targetIdRef.current && requestId === contextRequest.current) setContextLoading(false);
+      if (requestId === contextRequest.current) setContextLoading(false);
     }
-  }, []);
+  }, [targetOpts, warehouseAccess]);
 
-  // Перечитываем контекст (склад/движения/типы) при смене выбранной точки —
-  // сопоставление товаров и все записи ИИ идут по данным именно этой точки.
   useEffect(() => {
     load();
-    return () => {
-      // Invalidate the most recent read, including manual refreshes.
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      contextRequest.current++;
-    };
-  }, [targetWs, load]);
+  }, [load]);
 
   // Выход из полноэкранного помощника: назад / на главную / по Esc — чтобы не «застрять».
   const navigate = useNavigate();
   const goBack = () => (window.history.length > 1 ? navigate(-1) : navigate("/home"));
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || importOpen) return;
       if (zoomImage) { setZoomImage(null); return; }
       if (clearConfirmOpen) { setClearConfirmOpen(false); return; }
       if (clarifyModalOpen) { setClarifyModalOpen(false); return; }
@@ -1119,7 +525,7 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, zoomImage, clearConfirmOpen, clarifyModalOpen, photoMenuOpen, contextOpen]);
+  }, [navigate, zoomImage, clearConfirmOpen, clarifyModalOpen, photoMenuOpen, contextOpen, importOpen]);
 
   useEffect(() => {
     const input = inputRef.current;
@@ -1136,19 +542,9 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
   }, []);
 
   useEffect(() => {
-    if (!persistHistory) return;
-    const kept = messages.slice(-80);
-    const base = {
-      pendingItems,
-      lastEntity,
-      pendingVisibility,
-      pendingMenuTypeCreation,
-      pendingPurchaseConfirmation,
-      sidePanels,
-      lastUIPanel,
-      aiBrain,
-      savedAt: new Date().toISOString(),
-    };
+    if (!storageKey || assistantStorageKey(getSession(), getCurrentProfile(), point, userPages) !== storageKey) return;
+    const kept = messages.filter(m => !m.welcome).slice(-80);
+    const base = { sidePanels };
     const write = (msgs) => localStorage.setItem(storageKey, JSON.stringify({ ...base, messages: msgs }));
     try {
       write(kept);
@@ -1166,7 +562,7 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
         setHistoryWarning("История доступна до закрытия страницы: сохранить её на устройстве не удалось.");
       }
     }
-  }, [storageKey, messages, pendingItems, lastEntity, pendingVisibility, pendingMenuTypeCreation, pendingPurchaseConfirmation, sidePanels, lastUIPanel, aiBrain, persistHistory]);
+  }, [storageKey, messages, sidePanels, point, userPages]);
 
   useEffect(() => {
     const box = messagesRef.current;
@@ -1183,117 +579,12 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
   }, [pendingItems.length]);
 
   const recentAdded = useMemo(() => (Array.isArray(movements) ? movements : []).filter((m) => String(m.movementType || m.movement_type) === "in").slice(0, 5), [movements]);
-  const topItems = useMemo(() => [...items].filter((x) => !(x.hidden || x.isHidden || x.is_hidden)).sort((a, b) => num(b.quantity) - num(a.quantity)).slice(0, 7), [items]);
+  const topItems = useMemo(() => {
+    const low = x => num(x.quantity) <= Math.max(0, num(x.minQuantity ?? x.min_quantity));
+    return items.filter(x => !(x.hidden || x.isHidden || x.is_hidden))
+      .sort((a, b) => Number(low(b)) - Number(low(a)) || a.name.localeCompare(b.name, "ru")).slice(0, 7);
+  }, [items]);
 
-  const itemRefs = (list = items) => list.map((item) => ({
-    id: item.id,
-    name: item.name,
-    unit: item.unit,
-    quantity: item.quantity,
-    unitCost: item.unitCost ?? item.unit_cost ?? 0,
-    packagingQuantity: item.packagingQuantity ?? item.packaging_quantity ?? 0,
-    note: item.note || "",
-  }));
-
-  const parsePurchase = async (textPart, currentItems, fullText = textPart) => {
-    const result = await gPost("/ai/warehouse/parse", { text: textPart, items: itemRefs(currentItems) });
-    const form = formFromAIResult(result);
-    const payload = payloadFromForm(form);
-    const questions = result.questions || [];
-    const computed = computeWarehouseAmount(form);
-    const matched = result.matchedItemId
-      ? currentItems.find((item) => Number(item.id) === Number(result.matchedItemId))
-      : currentItems.find((item) => normalizeName(item.name) === normalizeName(payload.name));
-
-    let parsed = applyLocalPurchaseOverrides({ originalText: textPart, result, form, payload, questions, computed, matched }, textPart);
-    const cleanPayloadName = normalizeProductEntityName(parsed.payload?.name || parsed.form?.name || parsed.result?.name || "");
-    const exactMatched = currentItems.find((item) => normalizeProductEntityName(item.name || "") === cleanPayloadName);
-    const currentMatchedName = normalizeProductEntityName(parsed.matched?.name || "");
-    const matchedLooksDirty = /(купил|купи|руб|лей|также|так же|^с\s+анчики|^кин$)/i.test(parsed.matched?.name || "");
-    if (exactMatched) parsed = { ...parsed, matched: exactMatched };
-    else if (parsed.matched && (matchedLooksDirty || (cleanPayloadName && currentMatchedName !== cleanPayloadName && !currentMatchedName.includes(cleanPayloadName)))) parsed = { ...parsed, matched: null };
-    const name = parsed.payload?.name || parsed.form?.name || parsed.result?.name || "";
-    const delayedPrice = extractPriceForProduct(fullText, name);
-    if ((!parsed.form.price || num(parsed.form.price) <= 0 || num(parsed.form.price) === num(parsed.form.purchaseQuantity || parsed.form.quantity)) && delayedPrice > 0) {
-      const fixedForm = { ...parsed.form, price: String(delayedPrice) };
-      return {
-        ...parsed,
-        form: fixedForm,
-        payload: payloadFromForm(fixedForm),
-        computed: computeWarehouseAmount(fixedForm),
-        questions: (parsed.questions || []).filter((q) => !/за сколько|цен|стоим/i.test(q)),
-        result: { ...(parsed.result || {}), questions: (parsed.questions || []).filter((q) => !/за сколько|цен|стоим/i.test(q)) },
-      };
-    }
-    return parsed;
-  };
-
-  const canSavePurchase = (parsed) => {
-    if (normalizeQuestionText(parsed.questions)) return false;
-    if (!parsed.payload.name || num(parsed.payload.quantity) <= 0) return false;
-    if (num(parsed.payload.price) <= 0) return false;
-    return true;
-  };
-
-  const saveParsedPurchase = async (parsed, purchaseRef = "") => {
-    const safeName = normalizeProductEntityName(parsed.payload?.name || parsed.form?.name || parsed.result?.name || "");
-    const safePayload = { ...(parsed.payload || {}), name: safeName, purchaseRef };
-    const safeMatched = parsed.matched && !/(^|\s)(купил|купила|купили|купи|купить)(\s|$)/i.test(parsed.matched.name || "")
-      ? parsed.matched
-      : null;
-    let savedItem;
-    let batchId;
-    if (safeMatched) {
-      const resp = await gPost(`/warehouse/items/${safeMatched.id}/purchase`, safePayload);
-      batchId = num(resp?.batchId) || 0;
-      savedItem = resp?.id ? resp : safeMatched;
-    } else {
-      savedItem = await gPost("/warehouse/items", safePayload);
-      batchId = num(savedItem?.batchId) || 0;
-    }
-    if (savedItem?.id) setLastEntity({ type: "warehouse_item", id: savedItem.id, name: normalizeProductEntityName(savedItem.name || safePayload.name), item: savedItem });
-    return {
-      ...parsed,
-      payload: safePayload,
-      matched: safeMatched,
-      savedItem,
-      card: {
-        name: normalizeProductEntityName(safeMatched?.name || safePayload.name),
-        detail: `${parsed.computed.detail}${num(safePayload.price) > 0 ? ` · ${formatMoney(safePayload.price)} ₽` : ""}`,
-        qty: `${formatMoney(parsed.computed.quantity)} ${unitLabel(parsed.computed.unit)}`,
-        itemId: savedItem?.id || safeMatched?.id || 0,
-        batchId,
-      },
-    };
-  };
-
-  const savePurchaseExpense = async (savedPurchases, purchaseRef = "") => {
-    const priced = (savedPurchases || []).filter((x) => num(x?.payload?.price) > 0);
-    if (!priced.length) return null;
-    const total = priced.reduce((sum, x) => sum + num(x.payload.price), 0);
-    if (total <= 0) return null;
-    const comment = priced
-      .map((x) => `${normalizeProductEntityName(x.matched?.name || x.payload.name)}: ${formatMoney(x.payload.price)}; ${x.computed.quantity} ${unitLabel(x.computed.unit)}${x.computed.detail ? ` (${x.computed.detail})` : ""}`)
-      .join(" | ");
-    const created = await gPost("/global-expenses", {
-      category: "products",
-      type: "Закупка сырья",
-      name: priced.length === 1 ? `Закупка: ${normalizeProductEntityName(priced[0].matched?.name || priced[0].payload.name)}` : "Закупка сырья",
-      amount: total,
-      comment,
-      purchaseRef,
-    });
-    // Фото накладной (если закупку завели с фото) — сразу цепляем к расходу.
-    let photoAttached = false;
-    if (purchasePhotoRef.current && created?.id) {
-      try {
-        await gPost(`/global-expenses/${created.id}/photo`, { photo: purchasePhotoRef.current });
-        photoAttached = true;
-      } catch { /* фото не критично для закупки */ }
-      purchasePhotoRef.current = null;
-    }
-    return { total, comment, id: created?.id, photoAttached };
-  };
 
   // Выборочная отмена одной позиции прямо из карточки ответа ИИ: снимает её со
   // склада и уменьшает связанный расход (или снимает весь, если это была последняя).
@@ -1305,6 +596,7 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
     if (!window.confirm(`Отменить «${card.name}»? Позиция снимется со склада, расход уменьшится.`)) return;
     try {
       const res = await gDel(`/warehouse/items/${card.itemId}/batches/${card.batchId}`);
+      if (res?.success !== true) throw new Error("Сервер не подтвердил отмену.");
       setMessages((prev) => prev.map((m, i) => (i !== msgIdx ? m : {
         ...m,
         cards: (m.cards || []).map((c, j) => (j === cardIdx ? { ...c, cancelled: true } : c)),
@@ -1315,9 +607,7 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
     } catch (e) {
       window.notify?.(e?.message || "Не удалось отменить", "error");
     }
-    // gDel стабильна (ref внутри), load читает свежий стейт — намеренно без deps.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [gDel, load]);
 
   // Хелпер: точечно обновить поля карточки в сообщении (флаги фото).
   const patchCard = (msgIdx, cardIdx, patch) => setMessages((prev) => prev.map((m, i) => (
@@ -1330,7 +620,8 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
     patchCard(msgIdx, cardIdx, { uploading: true });
     try {
       const dataUrl = await compressImageToDataURL(file);
-      await gPost(`/global-expenses/${card.expenseId}/photo`, { photo: dataUrl });
+      const result = await gPost(`/global-expenses/${card.expenseId}/photo`, { photo: dataUrl });
+      if (!result?.hasPhoto) throw new Error("Сервер не подтвердил загрузку фото.");
       patchCard(msgIdx, cardIdx, { uploading: false, done: true });
       window.notify?.("Фото накладной прикреплено", "success");
     } catch (e) {
@@ -1343,264 +634,93 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
     patchCard(msgIdx, cardIdx, { dismissed: true });
   }, []);
 
-  const updatePendingPurchases = async (replyText) => {
-    const waiting = [...pendingItems];
-    const saved = [];
-    const stillWaiting = [];
-    let workingItems = [...items];
-    const purchaseRef = newPurchaseRef();
+  const reply = (text, extra = {}) => setMessages(prev => [...prev, { role: "bot", text, ...extra }]);
+  const hasDraft = Boolean(pendingAction || pendingPurchaseConfirmation || pendingItems.length);
 
-    for (const pending of waiting) {
-      const relevant = extractRelevantClarification(replyText, pending, waiting.length);
-
-      if (pending.needsUnitWeight) {
-        const raw = relevant || replyText;
-        const size = extractSize(raw, "g");
-        if (size?.basePerUnit && num(size.basePerUnit) > 0) {
-          const fixedForm = {
-            ...(pending.form || {}),
-            unit: "g",
-            purchaseUnit: "pcs",
-            basePerUnit: String(size.basePerUnit),
-            packagingQuantity: String(size.basePerUnit),
-          };
-          const candidate = {
-            ...pending,
-            needsUnitWeight: false,
-            form: fixedForm,
-            payload: payloadFromForm(fixedForm),
-            computed: computeWarehouseAmount(fixedForm),
-            questions: [],
-            result: { ...(pending.result || {}), questions: [] },
-          };
-          if (canSavePurchase(candidate)) {
-            const one = await saveParsedPurchase(candidate, purchaseRef);
-            saved.push(one);
-            if (one.savedItem?.id) {
-              const idx = workingItems.findIndex((w) => Number(w.id) === Number(one.savedItem.id));
-              workingItems = idx >= 0 ? workingItems.map((w, i) => (i === idx ? one.savedItem : w)) : [...workingItems, one.savedItem];
-            }
-          } else {
-            stillWaiting.push(candidate);
-          }
-          continue;
-        }
-      }
-
-      // Сначала пробуем закрыть уточнение локально: цена, кг/л/шт, размер стаканов и т.д.
-      const local = mergeClarificationLocally(pending, relevant);
-      let candidate = local.parsed;
-
-      // Если локально не нашли полезных данных, только тогда зовём AI для этого конкретного товара.
-      if (!local.changed && relevant) {
-        const combined = `${pending.originalText}. Уточнение пользователя: ${relevant}. ВАЖНО: это уточнение относится только к товару “${pending.result?.name || pending.payload?.name || "товар"}”. Не создавай другие товары из уточнения.`;
-        const parsed = await parsePurchase(combined, workingItems);
-        candidate = {
-          ...parsed,
-          originalText: pending.originalText,
-          form: { ...pending.form, ...parsed.form },
-        };
-        candidate.payload = payloadFromForm(candidate.form);
-        candidate.computed = computeWarehouseAmount(candidate.form);
-      }
-
-      const cleanCandidateName = normalizeProductEntityName(candidate.form?.name || candidate.payload?.name || candidate.result?.name || "");
-      if (cleanCandidateName) {
-        candidate.form = { ...(candidate.form || {}), name: cleanCandidateName };
-        candidate.payload = payloadFromForm(candidate.form);
-        candidate.computed = computeWarehouseAmount(candidate.form);
-        candidate.result = { ...(candidate.result || {}), name: cleanCandidateName };
-      }
-
-      if (canSavePurchase(candidate)) {
-        const one = await saveParsedPurchase(candidate, purchaseRef);
-        saved.push(one);
-        if (one.savedItem?.id) {
-          const idx = workingItems.findIndex((w) => Number(w.id) === Number(one.savedItem.id));
-          workingItems = idx >= 0 ? workingItems.map((w, i) => (i === idx ? one.savedItem : w)) : [...workingItems, one.savedItem];
-        }
-      } else {
-        stillWaiting.push(candidate);
-      }
-    }
-
-    if (stillWaiting.length) {
-      setClarifyDraft({});
-      setPendingItems(stillWaiting);
-      const savedText = saved.length
-        ? `Сохранила:\n${saved.map((x) => `• ${x.matched?.name || x.payload.name} — ${x.computed.quantity} ${unitLabel(x.computed.unit)}${num(x.payload?.price) > 0 ? ` за ${formatMoney(x.payload.price)}` : ""}`).join("\n")}\n\n`
-        : "";
-      const questions = stillWaiting.map((x, i) => `${i + 1}) ${shortQuestionForPending(x)}`).join("\n");
-      setMessages((p) => [...p, {
-        role: "bot",
-        text: `${savedText}Осталось уточнить:\n${questions}\n\nОтвечайте только по этим позициям. Например: “стаканчики 250мл для кофе за 200, яблоки за 200”.`,
-      }]);
-      await load();
-      return;
-    }
-
+  const resetDraft = () => {
+    setPendingAction(null);
     setPendingItems([]);
-    const expense = await savePurchaseExpense(saved, purchaseRef);
-    setMessages((p) => [...p, {
-      role: "bot",
-      text: `Готово, закрыла все уточнения${targetName ? ` на точке «${targetName}»` : ""}.\n${saved.map((x) => `• ${x.matched ? "прибавила к" : "создала"} “${x.matched?.name || x.payload.name}” — ${x.computed.quantity} ${unitLabel(x.computed.unit)}${num(x.payload?.price) > 0 ? ` за ${formatMoney(x.payload.price)}` : ""}`).join("\n")}${expense ? `\n\nВ расходы записала закупку сырья: ${formatMoney(expense.total)}.${expense.photoAttached ? " Фото накладной прикреплено." : " Есть фото накладной?"}` : ""}`,
-      cards: [...saved.map((x) => x.card), ...(expense?.id && !expense.photoAttached ? [{ kind: "photoPrompt", expenseId: expense.id }] : [])],
-    }]);
-    await load();
-  };
-
-  const handleWarehouseVisibilityCommand = async (text, forcedMode = "") => {
-    const mode = forcedMode || getVisibilityCommandMode(text);
-    const wantHidden = mode === "hide";
-    let target = findBestWarehouseItem(text, items);
-
-    if (!target && isPronounOnlyVisibilityCommand(text) && lastEntity?.type === "warehouse_item") {
-      target = safe_items.find((item) => Number(item.id) === Number(lastEntity.id)) || lastEntity.item || null;
-    }
-
-    if (!target) {
-      const activeNames = items
-        .filter((item) => !(item.hidden || item.isHidden || item.is_hidden))
-        .slice(0, 8)
-        .map((item) => `«${item.name}»`)
-        .join(", ");
-      setPendingVisibility({ mode });
-      setMessages((p) => [...p, {
-        role: "bot",
-        text: activeNames
-          ? `Какой товар склада сделать ${wantHidden ? "неактивным" : "активным"}? Напишите только название. Сейчас вижу: ${activeNames}.`
-          : "Какой товар склада изменить? Напишите точное название товара.",
-      }]);
-      return true;
-    }
-
-    await gPost(`/warehouse/items/${target.id}/hide`, { hidden: wantHidden });
-    setPendingVisibility(null);
-    setLastEntity({ type: "warehouse_item", id: target.id, name: target.name, item: { ...target, hidden: wantHidden } });
-    await load();
-
-    setMessages((p) => [...p, {
-      role: "bot",
-      text: wantHidden
-        ? `Готово, сделал товар склада «${target.name}» неактивным. Он не будет мешаться в активных остатках.`
-        : `Готово, вернул товар склада «${target.name}» в активные.`,
-    }]);
-    return true;
-  };
-
-  const ensureMenuTypeAndCategory = async (typeName, categoryName) => {
-    const cleanType = String(typeName || "Без типа").trim() || "Без типа";
-    const cleanCategory = String(categoryName || "Без категории").trim() || "Без категории";
-    let types = productTypes;
-    let categories = productCategories;
-    let type = types.find((x) => normalizeName(x.name) === normalizeName(cleanType));
-    if (!type) {
-      type = await gPost("/product-types", { name: cleanType });
-      types = [...types, type];
-      setProductTypes(types);
-    }
-    let category = categories.find((x) => normalizeName(x.name) === normalizeName(cleanCategory) && Number(x.typeId || x.type_id || 0) === Number(type.id));
-    if (!category) {
-      category = await gPost("/product-categories", { name: cleanCategory, typeId: type.id, type_id: type.id, type: type.name });
-      categories = [...categories, category];
-      setProductCategories(categories);
-    }
-    return { type, category };
-  };
-
-
-  const createMenuTypesFromText = async (text) => {
-    const names = extractMenuTypeNames(text);
-    if (!names.length) throw new Error("Какие типы меню создать? Например: «Еда» и «Напитки».");
-
-    const created = [];
-    const existed = [];
-    let types = [...productTypes];
-
-    for (const name of names) {
-      const exists = types.find((x) => normalizeName(x.name) === normalizeName(name));
-      if (exists) {
-        existed.push(exists.name);
-        continue;
-      }
-      const saved = await gPost("/product-types", { name });
-      created.push(saved?.name || name);
-      types = [...types, saved || { name }];
-    }
-
-    setProductTypes(types);
-    return { created, existed, all: types };
-  };
-
-  // Реальная запись отложенной закупки — только после явного «Да» пользователя.
-  const confirmPendingPurchase = async () => {
-    const pending = pendingPurchaseConfirmation;
-    if (!pending?.items?.length) { setPendingPurchaseConfirmation(null); return; }
     setPendingPurchaseConfirmation(null);
-    setWeightDraft({});
-    setWeightOpen({});
-    setLoading(true);
-    try {
-      const purchaseRef = newPurchaseRef();
-      const saved = [];
-      for (const candidate of pending.items) {
-        const one = await saveParsedPurchase(candidate, purchaseRef);
-        saved.push(one);
-      }
-      const expense = await savePurchaseExpense(saved, purchaseRef);
-      const lines = saved.map((x) => `${x.matched ? "прибавила к" : "создала"} «${normalizeProductEntityName(x.matched?.name || x.payload.name)}» — ${x.computed.quantity} ${unitLabel(x.computed.unit)}${num(x.payload?.price) > 0 ? ` за ${formatMoney(x.payload.price)}` : ""}`).join("\n");
-      setMessages((prev) => [...prev, {
-        role: "bot",
-        text: `Готово, записала${pending.wsName || wsName ? ` на точке «${pending.wsName || wsName}»` : ""}.\n${lines}${expense ? `\n\nЗакупка записана в расходы: ${formatMoney(expense.total)}.${expense.photoAttached ? " Фото накладной прикреплено." : " Есть фото накладной?"}` : ""}`,
-        cards: [...saved.map((x) => x.card), ...(expense?.id && !expense.photoAttached ? [{ kind: "photoPrompt", expenseId: expense.id }] : [])],
-      }]);
-      await load();
-    } catch (e) {
-      const cause = e?.cause?.name;
-      const friendly = cause === "AbortError"
-        ? "Ответ занял слишком долго. Попробуйте ещё раз через минуту."
-        : "Не получилось записать закупку. Попробуйте ещё раз.";
-      setMessages((prev) => [...prev, { role: "bot", text: friendly }]);
-    } finally {
-      setLoading(false);
-      setPendingPhoto(null);
-    }
-  };
-
-  const cancelPendingPurchase = () => {
-    setPendingPurchaseConfirmation(null);
-    setWeightDraft({});
-    setWeightOpen({});
-    setPendingPhoto(null);
-    setMessages((prev) => [...prev, { role: "bot", text: "Ок, отменила закупку — ничего не записала." }]);
-  };
-
-  // Очистить чат: стираем переписку и все незакрытые операции (по команде «очисти
-  // чат» или кнопкой в шапке). Чат сохраняется автоматически, поэтому чистим и
-  // localStorage — иначе старая переписка вернулась бы после перезагрузки.
-  const clearChat = useCallback(() => {
-    clearPendingAssistantState({ setPendingItems, setPendingVisibility, setPendingMenuTypeCreation, setPendingPurchaseConfirmation });
     setWeightDraft({});
     setWeightOpen({});
     setClarifyDraft({});
     setClarifyOpen({});
     setClarifyModalOpen(false);
     setPendingPhoto(null);
-    setLastEntity(null);
-    setAttachedPhoto(null);
     purchasePhotoRef.current = null;
+    setPaymentSource("cash");
+  };
+
+  const cancelDraft = () => {
+    if (busy.current) return;
+    resetDraft();
+    reply("Черновик отменён. Ничего не записано.");
+  };
+
+  const clearChat = () => {
+    if (busy.current) return;
+    resetDraft();
+    setAttachedPhoto(null);
     setZoomImage(null);
     setMessages([AI_WELCOME_MESSAGE]);
-    if (persistHistory) {
+    if (storageKey) {
       try { localStorage.removeItem(storageKey); } catch { /* приватный режим */ }
     }
-  }, [storageKey, persistHistory]);
+  };
+
+  const runLocked = async task => {
+    if (busy.current) return;
+    busy.current = true;
+    setLoading(true);
+    try {
+      await task();
+    } catch (e) {
+      reply(e?.message || "Не удалось получить ответ.", { error: true });
+    } finally {
+      busy.current = false;
+      setLoading(false);
+    }
+  };
+
+  const confirmDraft = () => runLocked(async () => {
+    if (!hasDraft || pendingItems.length || Object.values(weightOpen).some(Boolean) || !contextReady || contextError || contextLoading) return;
+    try {
+      if (pendingAction) {
+        if (!access[pendingAction.intent]) throw new Error("Нет доступа к этой операции.");
+        const { text, cards } = await executeAssistantDraft(pendingAction, {
+          post: gPost, get: url => get(url, targetOpts()), employeeId,
+        });
+        reply(text + " · " + targetName, { cards });
+      } else {
+        if (!access.purchase) throw new Error("Для закупки нужен доступ к складу и расходам.");
+        const { expense, cards, photoAttached } = await saveAssistantPurchase(pendingPurchaseConfirmation, {
+          post: gPost, paymentSource, employeeId, photo: purchasePhotoRef.current,
+        });
+        const note = photoAttached ? " Накладная прикреплена." : purchasePhotoRef.current ? " Прикрепите фото повторно." : "";
+        reply(`Закупка на точке «${targetName}» записана в расходы. ${formatMoney(expense.amount)} ₽ · ${SOURCE_LABELS[paymentSource]}.${note}`, { cards });
+      }
+      resetDraft();
+    } catch (e) {
+      // Never split a failed transaction into individual stock and expense
+      // requests. A retry of this draft keeps its original purchaseRef.
+      if (pendingPurchaseConfirmation) {
+        const warning = !e?.status || e.status === 409 || e.status >= 500
+          ? " Перед повтором сверьте склад и расходы выбранной точки." : "";
+        reply((e?.message || "Нет подтверждения закупки.") + warning, { error: true });
+      } else {
+        resetDraft();
+        reply((e?.message || "Нет подтверждения операции.") + " Проверьте записи в точке перед повтором.", { error: true });
+      }
+    } finally {
+      await load();
+    }
+  });
 
   // Уточнить вес одной позиции (занесённой «по среднему») перед записью: пересчитываем
   // её объём/вес по введённому значению за штуку и снимаем метку «среднее».
   const applyItemWeight = (i) => {
     const grams = num(weightDraft[i]);
-    if (grams <= 0) { window.notify?.("Введите вес больше нуля", "error"); return; }
+    if (!Number.isFinite(grams) || grams <= 1) { window.notify?.("Введите вес или объём больше 1 г или мл", "error"); return; }
     setPendingPurchaseConfirmation((prev) => {
       if (!prev?.items?.[i]) return prev;
       const items = prev.items.map((x, j) => {
@@ -1614,144 +734,83 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
     setWeightOpen((p) => { const n = { ...p }; delete n[i]; return n; });
   };
 
-  // Ответить на уточнение по КОНКРЕТНОЙ позиции прямо в карточке (не печатая в чат):
-  // разбираем ответ (название/марка/фасовка/вес/цена), досоставляем позицию. Готовую —
-  // переносим в подтверждение к остальным (единый экран «Записать»), неполную — оставляем
-  // с обновлённым вопросом. Индексы стабильны: готовые помечаем resolved и переносим все
-  // разом, когда не осталось незакрытых.
-  const applyClarification = async (index) => {
-    const raw = normalizeText(clarifyDraft[index] || "");
-    if (!raw) { window.notify?.("Впишите ответ на уточнение", "error"); return; }
-    const pending = pendingItems[index];
-    if (!pending || pending.resolved) return;
-    setLoading(true);
-    try {
-      let candidate;
-      if (clarificationHasWords(raw)) {
-        // Есть слова (название/марка/вид) — просим ИИ применить уточнение с контекстом,
-        // сохраняя уже известные цену и количество (важно для фото — там их не переспросить).
-        const known = [];
-        const qty = pending.form?.purchaseQuantity || pending.form?.quantity;
-        const pu = pending.form?.purchaseUnit || pending.form?.unit || "";
-        const price = num(pending.form?.price);
-        const base = pending.result?.name || pending.form?.name || "товар";
-        if (num(qty) > 0) known.push(`${qty} ${pu}`.trim());
-        if (price > 0) known.push(`за ${price}р`);
-        try {
-          const combined = `${base} ${known.join(" ")}. Пользователь уточнил: ${raw}. Верни ОДНУ позицию этого товара с исправленным названием, не теряя цену и количество.`;
-          const parsed = await parsePurchase(combined, items);
-          const form = { ...(pending.form || {}), ...(parsed.form || {}) };
-          if (num(parsed.form?.price) <= 0 && price > 0) form.price = String(price);
-          if (num(parsed.form?.purchaseQuantity) <= 0 && num(qty) > 0) { form.purchaseQuantity = String(qty); form.quantity = String(qty); }
-          candidate = { ...pending, ...parsed, originalText: pending.originalText, form };
-        } catch {
-          // ИИ недоступен — приклеиваем уточнение к названию локально (короткое = уточнение вида).
-          const local = mergeClarificationLocally(pending, raw);
-          candidate = local.parsed;
-          const textPart = nameFromClarification(raw);
-          if (textPart) {
-            const merged = textPart.split(" ").length >= 2 ? textPart : `${base} ${textPart}`.replace(/\s+/g, " ").trim();
-            candidate.form = { ...candidate.form, name: merged };
-            candidate.result = { ...(candidate.result || {}), name: merged };
-          }
-        }
-      } else {
-        // Только число+единица (вес/кол-во/цена) — закрываем локально.
-        const local = mergeClarificationLocally(pending, raw);
-        candidate = local.parsed;
+  // Keep the original receipt intact until an edited row is valid. In
+  // particular, editing one line never uploads the full receipt again.
+  const editPurchase = (index, text = "") => {
+    const row = pendingPurchaseConfirmation?.items[index];
+    if (!row || busy.current) return;
+    setPendingItems([{ ...row, resolved: false, editIndex: index, questions: [] }]);
+    setClarifyOpen({ 0: true });
+    setClarifyDraft({ 0: text });
+    setInput("");
+    setClarifyModalOpen(true);
+  };
+
+  // Уточнение из чата и из карточки проходит один и тот же путь. Пока
+  // не подтверждена вся накладная, ни товар, ни расход не записываются.
+  const clarifyItem = async (index, raw) => {
+    const row = pendingItems[index];
+    if (!row || row.resolved || !raw.trim()) return;
+    const local = localPurchaseReply(row.form, raw, row.questions);
+    let next;
+    if (local) {
+      next = preparePurchase({ ...row.result, questions: [] }, items, local);
+    } else {
+      const known = row.form;
+      const text = [
+        known.name, known.purchaseQuantity && known.purchaseQuantity + " " + known.purchaseUnit,
+        purchasePackaging(known) > 1 && "по " + purchasePackaging(known) + " " + unitLabel(known.unit),
+        known.price && "за " + known.price + " ₽", row.questions.join(" "), "Уточнение по этой позиции: " + raw,
+      ].filter(Boolean).join(" ");
+      const result = await gPost("/ai/warehouse/parse", { text });
+      if (!result?.name) throw new Error("Не удалось уточнить позицию. Впишите название и фасовку.");
+      const form = formFromAIResult(result);
+      if (!form.price) form.price = known.price;
+      if (!form.purchaseQuantity) {
+        form.purchaseQuantity = known.purchaseQuantity;
+        form.quantity = known.quantity;
+        form.purchaseUnit = known.purchaseUnit;
       }
-
-      const cleanName = normalizeProductEntityName(candidate.form?.name || candidate.payload?.name || candidate.result?.name || "");
-      if (cleanName) {
-        candidate.form = { ...(candidate.form || {}), name: cleanName };
-        candidate.result = { ...(candidate.result || {}), name: cleanName };
-      }
-      candidate.payload = payloadFromForm(candidate.form || {});
-      candidate.computed = computeWarehouseAmount(candidate.form || {});
-
-      const questions = [];
-      if (!cleanName) questions.push("Как называется товар?");
-      if (num(candidate.form?.purchaseQuantity || candidate.form?.quantity) <= 0) questions.push(`Сколько купили «${cleanName || "товар"}»?`);
-      if (num(candidate.form?.price) <= 0) questions.push(`За сколько купили «${cleanName || "товар"}»?`);
-      candidate.questions = questions;
-      candidate.result = { ...(candidate.result || {}), questions };
-
-      if (questions.length) {
-        // Ещё не хватает данных — оставляем карточку с новым вопросом.
-        setPendingItems((prev) => prev.map((p, i) => (i === index ? candidate : p)));
-        setClarifyDraft((d) => ({ ...d, [index]: "" }));
-        window.notify?.("Осталось уточнить ещё — впишите недостающее", "info");
-        return;
-      }
-
-      // Позиция готова — сопоставляем со складом и помечаем resolved.
-      const matched = candidate.result?.matchedItemId
-        ? safe_items.find((it) => Number(it.id) === Number(candidate.result.matchedItemId))
-        : safe_items.find((it) => normalizeProductEntityName(it.name || "") === cleanName);
-      const prepared = { originalText: candidate.originalText, result: candidate.result, form: candidate.form, payload: candidate.payload, computed: candidate.computed, matched: matched || null, questions: [] };
-      const next = pendingItems.map((p, i) => (i === index ? { ...candidate, resolved: true, prepared } : p));
-
-      if (next.every((p) => p.resolved)) {
-        // Все уточнения закрыты — переносим в подтверждение к остальным (единый экран «Записать»).
-        setPendingPurchaseConfirmation((prev) => ({
-          items: [...(prev?.items || []), ...next.map((p) => p.prepared)],
-          wsName: prev?.wsName || targetName,
-        }));
-        setPendingItems([]);
-        setClarifyDraft({});
-        setClarifyOpen({});
-      } else {
-        setPendingItems(next);
-        setClarifyDraft((d) => { const n = { ...d }; delete n[index]; return n; });
-        setClarifyOpen((d) => { const n = { ...d }; delete n[index]; return n; });
-      }
-    } catch (e) {
-      window.notify?.(e?.message || "Не получилось уточнить", "error");
-    } finally {
-      setLoading(false);
+      next = preparePurchase(result, items, form);
+    }
+    const waiting = pendingItems.map((item, i) => i === index ? { ...next, editIndex: row.editIndex, resolved: !next.questions.length } : item);
+    setClarifyDraft(prev => ({ ...prev, [index]: "" }));
+    if (waiting.every(item => item.resolved)) {
+      setPendingPurchaseConfirmation(prev => ({
+        ...prev,
+        items: editingPurchase
+          ? prev.items.map((item, i) => i === row.editIndex ? next : item)
+          : [...(prev?.items || []), ...waiting],
+      }));
+      setPendingItems([]);
+      setClarifyModalOpen(false);
+      reply("Все позиции готовы. Проверьте количество, сумму и источник оплаты перед записью.");
+    } else {
+      setPendingItems(waiting);
+      if (next.questions.length) reply(next.questions.join("\n"));
+      setClarifyModalOpen(true);
     }
   };
 
-  // Общий обработчик распознанных позиций закупки (из текста ИЛИ из фото накладной):
-  // готовые — в подтверждение, неполные — в уточнения.
-  const runPurchaseItems = (parsedItems, originalText) => {
-    if (!parsedItems.length) {
-      setMessages((p) => [...p, { role: "bot", text: "Не понял, что купили. Напишите, например: «апельсин 3кг за 400р»" }]);
+  const applyClarification = index => runLocked(() => clarifyItem(index, clarifyDraft[index] || ""));
+
+  const runPurchaseItems = (parsedItems, data = {}) => {
+    if (!access.purchase) throw new Error("Для закупки нужен доступ к складу и расходам.");
+    if (!Array.isArray(parsedItems) || !parsedItems.length) {
+      reply(data.answer || "Укажите товар, количество и сумму закупки.");
       return;
     }
-    const waiting = parsedItems.filter((p) => (p.questions || []).length > 0);
-    const ready = parsedItems.filter((p) => !(p.questions || []).length && p.name && num(p.price) > 0);
-    const prepared = ready.map((p) => {
-      const form = formFromAIResult(p);
-      const matched = p.matchedItemId
-        ? safe_items.find((i) => Number(i.id) === Number(p.matchedItemId))
-        : safe_items.find((i) => normalizeProductEntityName(i.name || "") === normalizeProductEntityName(p.name || ""));
-      return { originalText, result: p, form, payload: payloadFromForm(form), computed: computeWarehouseAmount(form), matched: matched || null, questions: [] };
-    });
-    if (waiting.length > 0) {
-      setClarifyDraft({});
-      setClarifyOpen({});
+    const parsed = parsedItems.map(result => preparePurchase(result, items));
+    const waiting = parsed.filter(p => p.questions.length);
+    const ready = parsed.filter(p => !p.questions.length);
+    setPaymentSource(expenseSource(data));
+    setPendingPurchaseConfirmation({ items: ready, purchaseRef: newClientRef() });
+    if (waiting.length) {
+      setPendingItems(waiting);
       setClarifyModalOpen(true);
-      setPendingItems(waiting.map((p) => ({
-        originalText, result: p,
-        form: formFromAIResult(p), payload: payloadFromForm(formFromAIResult(p)),
-        computed: computeWarehouseAmount(formFromAIResult(p)),
-        matched: null, questions: p.questions || [],
-      })));
-      setMessages((prev) => [...prev, { role: "bot", text: `По ${waiting.length === 1 ? "одной позиции нужно" : "нескольким позициям нужно"} уточнение — открыла окно уточнений, впишите ответ у нужной позиции. Можно и просто написать в чат.` }]);
-    }
-    if (prepared.length > 0) {
-      setPendingPurchaseConfirmation({ items: prepared, wsName: targetName });
-      const lines = prepared.map((x) => {
-        const nm = normalizeProductEntityName(x.form?.name || x.payload?.name || x.result?.name || "товар");
-        const tgt = x.matched ? `прибавить к «${normalizeProductEntityName(x.matched.name)}»` : "создать новый";
-        return `• ${nm} — ${x.computed.quantity} ${unitLabel(x.computed.unit)}${num(x.payload?.price) > 0 ? ` за ${formatMoney(x.payload.price)}` : ""} (${tgt})`;
-      }).join("\n");
-      const anyAssumed = prepared.some((x) => x.result?.assumedWeight);
-      const assumedHint = anyAssumed ? "\n\nГде вес не был указан — взяла средний (жёлтая пометка). Можно уточнить нужные позиции, остальные оставить как есть." : "";
-      setMessages((prev) => [...prev, { role: "bot", text: `Проверьте закупку перед записью${targetName ? ` на точку «${targetName}»` : ""}:\n${lines}${assumedHint}\n\nЗаписать? Нажмите «Записать закупку» или «Отмена».` }]);
-    } else if (waiting.length === 0) {
-      setMessages((prev) => [...prev, { role: "bot", text: "Не понял, что купили. Напишите, например: «апельсин 3кг за 400р»" }]);
+      reply("Нужно уточнить несколько деталей перед записью закупки.", { source: data.source });
+    } else {
+      reply("Проверьте закупку, затем нажмите «Записать закупку».", { source: data.source });
     }
   };
 
@@ -1772,7 +831,6 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
     if (!photo) return;
     setAttachedPhoto(null);
     setInput("");
-    setLoading(true);
     // Показываем отправленное фото прямо в чате. В сообщение (и localStorage)
     // кладём лёгкое превью, а не тяжёлый оригинал — иначе забьётся квота.
     let preview = photo;
@@ -1781,8 +839,8 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
     try {
       // Запуск в фоне: POST мгновенно возвращает jobId, результат забираем опросом,
       // чтобы долгий vision-запрос не рвался на прокси (это давало 503).
-      const start = await gPost("/ai/warehouse/parse-photo", { image: photo, hint: hint || "", items: itemRefs(items) });
-      if (!start) return;
+      const start = await gPost("/ai/warehouse/parse-photo", { image: photo, hint: hint || "" });
+      if (!start) throw new Error("Сервер не подтвердил распознавание накладной.");
       let res = start;
       if (start.jobId) {
         res = null;
@@ -1806,203 +864,100 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
       }
       purchasePhotoRef.current = photo; // прикрепим к расходу после сохранения
       setPendingPhoto(photo); // чтобы можно было открыть накладную из окна уточнений
-      setMessages((p) => [...p, { role: "bot", text: `Распознала накладную${res.total ? ` (итого ${formatMoney(res.total)})` : ""}. Проверяю позиции…` }]);
-      runPurchaseItems(parsedItems, "фото накладной");
+      reply(`Накладная распознана${res.total ? ` на ${formatMoney(res.total)} ₽` : ""}.${res.note ? " " + res.note : ""}`);
+      runPurchaseItems(parsedItems, res);
     } catch (e) {
       setMessages((p) => [...p, { role: "bot", text: e?.message || "Не получилось распознать фото. Попробуйте ещё раз." }]);
-    } finally {
-      setLoading(false);
     }
   };
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // send() — Claude определяет намерение, фронт выполняет действие
-  // ─────────────────────────────────────────────────────────────────────────
-  const send = async (overrideText) => {
-    if (loading || photoParsing || contextLoading || !contextReady || contextError) return;
-    const rawText = (typeof overrideText === "string" ? overrideText : input).trim();
-    // «Очисти чат» — стираем переписку сразу, локально (даже если было прикреплено фото).
-    if (rawText && isClearChatCommand(rawText)) {
+  const send = async () => {
+    if (busy.current || loading || photoParsing || contextLoading || !contextReady || contextError) return;
+    const text = input.trim();
+    if (text && !attachedPhoto && isClearChatCommand(text)) {
       setInput("");
-      clearChat();
+      setClearConfirmOpen(true);
       return;
     }
-    // Прикреплено фото накладной — распознаём его (текст, если есть, идёт подсказкой).
-    if (attachedPhoto && typeof overrideText !== "string") {
-      await sendPhotoPurchase(rawText);
-      return;
-    }
-    if (!rawText) return;
-
+    if (attachedPhoto) return runLocked(() => sendPhotoPurchase(text));
+    if (!text) return;
     setInput("");
-    setLoading(true);
-    setMessages((p) => [...p, { role: "user", text: rawText }]);
-
-    try {
-      // 1. Отмена — локально, мгновенно
-      if (isCancelContextText(rawText)) {
-        clearPendingAssistantState({ setPendingItems, setPendingVisibility, setPendingMenuTypeCreation, setPendingPurchaseConfirmation });
-        setMessages((p) => [...p, { role: "bot", text: "Ок, сменили тему. Что дальше?" }]);
-        return;
-      }
-
-      // 1b. Ждём подтверждения закупки — «да»/«нет» текстом трактуем как кнопки.
-      if (pendingPurchaseConfirmation?.items?.length) {
-        if (/^(да|ага|верно|подтвержда[а-яё]*|записывай|запиши|ок|окей|сохрани|сохраняй|давай)(?=[\s,.!)]|$)/i.test(lower(rawText))) {
-          await confirmPendingPurchase();
-          return;
-        }
-        if (/^(нет|отмена|отмени|не\s+надо|не\s+нужно|не\s+записывай|стоп)(?=[\s,.!)]|$)/i.test(lower(rawText))) {
-          cancelPendingPurchase();
-          return;
-        }
-      }
-
-      // 2. Уточнение к незакрытым закупкам
-      const looksLikeClarification = /\d/.test(rawText) || /(кг|г|л|мл|шт|руб|р\b|₽|за\s)/i.test(rawText);
-      if (pendingItems.length > 0) {
-        if (!looksLikeClarification && /\?|^(а\s|сколько|что|как|какие|кто|почему|где|когда)(?=[\s,.!?]|$)/i.test(rawText)) {
-          setMessages((p) => [...p, { role: "bot", text: `Сейчас жду ответ по закупке (${pendingItems.map((x) => normalizeProductEntityName(x.result?.name || x.payload?.name || x.form?.name || "товар")).join(", ")}). Это ответ по закупке — или новый вопрос? Чтобы задать новый вопрос, нажмите «Отменить».` }]);
-          return;
-        }
-        await updatePendingPurchases(rawText);
-        return;
-      }
-
-      // 3. Уточнение к visibility команде
-      if (pendingVisibility) {
-        await handleWarehouseVisibilityCommand(rawText, pendingVisibility.mode);
-        return;
-      }
-
-      // 4. Всё остальное → Claude определяет намерение за 1 вызов
-      const intentRes = await gPost("/ai/intent", {
-        text: rawText,
-        items: itemRefs(items),
-        menuTypes: safe_productTypes.map((x) => x.name),
-        menuCats: safe_productCategories.map((x) => x.name),
-        hasPending: pendingItems.length > 0 || !!pendingVisibility || pendingMenuTypeCreation,
-      });
-
-      // На 401 request() возвращает undefined и уже диспатчит "sales-session-expired".
-      if (!intentRes) return;
-
-      switch (intentRes.intent) {
-
-        case "purchase": {
-          runPurchaseItems(intentRes.items || [], rawText);
-          break;
-        }
-
-        case "expense": {
-          const exp = intentRes.expense;
-          if (!exp) { setMessages((p) => [...p, { role: "bot", text: "Не понял расход." }]); break; }
-          const qs = (exp.questions || []).join("\n");
-          if (qs) { setMessages((p) => [...p, { role: "bot", text: qs }]); break; }
-          if (!exp.name || num(exp.amount) <= 0) { setMessages((p) => [...p, { role: "bot", text: "Не понял расход. Напишите, что и сколько." }]); break; }
-          const createdExp = await gPost("/global-expenses", { category: exp.category || "household", type: exp.type || "Прочее", name: exp.name, amount: num(exp.amount), comment: exp.comment || "" });
-          setMessages((p) => [...p, {
-            role: "bot",
-            text: `Записала расход на точку «${targetName}»: ${exp.name} — ${formatMoney(exp.amount)}. Есть фото накладной или чека?`,
-            cards: createdExp?.id ? [{ kind: "photoPrompt", expenseId: createdExp.id }] : [],
-          }]);
-          await load();
-          break;
-        }
-
-        case "cash_deposit": {
-          const cash = intentRes.cash;
-          if (!cash) { setMessages((p) => [...p, { role: "bot", text: "Не понял, сколько внести в кассу." }]); break; }
-          const qs = (cash.questions || []).join("\n");
-          if (qs) { setMessages((p) => [...p, { role: "bot", text: qs }]); break; }
-          if (num(cash.amount) <= 0) { setMessages((p) => [...p, { role: "bot", text: "Не понял сумму. Напишите, например: «пополни кассу на 5000»." }]); break; }
-          try {
-            await gPost("/finance/owner", { kind: "contribution", amount: num(cash.amount), note: cash.note || "Пополнение кассы (ИИ)" });
-            setMessages((p) => [...p, { role: "bot", text: `Готово — пополнила кассу точки «${targetName}» на ${formatMoney(cash.amount)}${cash.note ? ` (${cash.note})` : ""}. Видно в «Расходы → Расчёты с владельцем» и в финотчёте.` }]);
-            await load();
-          } catch (e) {
-            setMessages((p) => [...p, { role: "bot", text: e?.message || "Не получилось пополнить кассу." }]);
-          }
-          break;
-        }
-
-        case "menu_create": {
-          const menu = intentRes.menu;
-          if (!menu) { setMessages((p) => [...p, { role: "bot", text: "Не понял что добавить в меню." }]); break; }
-          const qs = (menu.questions || []).join("\n");
-          if (qs) { setMessages((p) => [...p, { role: "bot", text: qs }]); break; }
-          const { type, category } = await ensureMenuTypeAndCategory(menu.type || "Без типа", menu.category || "Без категории");
-          const recipe = (menu.recipe || []).map((r) => ({
-            warehouseItemId: r.warehouseItemId, warehouse_item_id: r.warehouseItemId,
-            quantity: num(r.quantity), quantityUnit: r.unit, quantity_unit: r.unit,
-          })).filter((r) => r.warehouseItemId > 0 && r.quantity > 0);
-          await gPost("/menu-products", { name: menu.name, price: num(menu.price), type: type.name, typeId: type.id, type_id: type.id, category: category.name, categoryId: category.id, category_id: category.id, recipe });
-          setMessages((p) => [...p, { role: "bot", text: `Добавила в меню точки «${targetName}»: «${menu.name}» за ${formatMoney(menu.price)}.` }]);
-          await load();
-          break;
-        }
-
-        case "menu_type_create": {
-          const names = intentRes.names || [];
-          if (!names.length) { setMessages((p) => [...p, { role: "bot", text: "Как назвать тип меню?" }]); break; }
-          const res = await createMenuTypesFromText(names.join(" и "));
-          setMessages((p) => [...p, { role: "bot", text: res.created.length ? `Создала типы:\n${res.created.map((x) => `• ${x}`).join("\n")}` : `Уже есть: ${res.existed.join(", ")}.` }]);
-          await load();
-          break;
-        }
-
-        case "menu_cat_create": {
-          const catName = intentRes.catName || "";
-          const typeName = intentRes.typeName || (productTypes[0]?.name || "Без типа");
-          if (!catName) { setMessages((p) => [...p, { role: "bot", text: "Как назвать папку?" }]); break; }
-          const { type, category } = await ensureMenuTypeAndCategory(typeName, catName);
-          setMessages((p) => [...p, { role: "bot", text: `Создала папку «${category.name}» в типе «${type.name}».` }]);
-          await load();
-          break;
-        }
-
-        case "cancel": {
-          clearPendingAssistantState({ setPendingItems, setPendingVisibility, setPendingMenuTypeCreation, setPendingPurchaseConfirmation });
-          setMessages((p) => [...p, { role: "bot", text: "Ок, сменили тему." }]);
-          break;
-        }
-
-        case "question":
-        case "clarify":
-        default: {
-          const res = await gPost("/ai/warehouse/ask", {
-            text: rawText,
-            history: makeAIHistory(messages, rawText),
-            memory: {
-              lastEntity,
-              warehouseItems: itemRefs(items).slice(0, 50),
-              menuTypes: safe_productTypes.map((x) => x.name),
-              menuCategories: safe_productCategories.map((x) => x.name),
-            },
-          });
-          const answer = sanitizeAssistantAnswer(res.answer || "Готово.");
-          setMessages((p) => [...p, { role: "bot", text: answer }]);
-          break;
-        }
-      }
-
-    } catch (e) {
-      const cause = e?.cause?.name;
-      // Сеть/таймаут — мягкий текст. Ошибку от сервера (напр. «ключ не настроен»,
-      // «AI не ответил: …») показываем как есть — это реальная причина для диагностики.
-      const friendly =
-        cause === "AbortError"
-          ? "Ответ занял слишком долго. Попробуйте ещё раз через минуту."
-          : cause === "TypeError" || e instanceof TypeError
-          ? "Пропала связь. Проверьте интернет и попробуйте ещё раз."
-          : (e?.message || "Не получилось получить ответ. Попробуйте ещё раз через минуту.");
-      setMessages((p) => [...p, { role: "bot", text: friendly, error: true }]);
-    } finally {
-      setLoading(false);
+    setPhotoMenuOpen(false);
+    setMessages(prev => [...prev, { role: "user", text }]);
+    if (isCancelContextText(text) || (hasDraft && /^нет[.!]*$/iu.test(text))) {
+      if (hasDraft) cancelDraft();
+      else reply("Отменять нечего. Можете задать новый вопрос.");
+      return;
     }
+    if (hasDraft && isAssistantConfirmation(text)) {
+      if (pendingItems.length) setClarifyModalOpen(true);
+      else if (Object.values(weightOpen).some(Boolean)) reply("Сначала сохраните или закройте уточнение веса.");
+      else await confirmDraft();
+      return;
+    }
+    if (pendingItems.length) {
+      const unresolved = pendingItems.filter(row => !row.resolved);
+      if (unresolved.length !== 1 || text.endsWith("?")) {
+        setClarifyModalOpen(true);
+        reply("Откройте нужную позицию и введите уточнение. Для нового запроса отмените закупку.");
+      } else {
+        await runLocked(() => clarifyItem(pendingItems.indexOf(unresolved[0]), text));
+      }
+      return;
+    }
+    if (pendingPurchaseConfirmation) {
+      if (Object.values(weightOpen).some(Boolean)) {
+        reply("Сначала сохраните или закройте уточнение веса.");
+      } else if (pendingPurchaseConfirmation.items.length === 1) {
+        editPurchase(0, text);
+      } else {
+        setInput(text);
+        reply("Нажмите «Изменить» у нужной позиции. Я подставлю ваше уточнение.");
+      }
+      return;
+    }
+
+    await runLocked(async () => {
+      // A revision supersedes the older draft. Never confirm the old amount
+      // after a failed correction, even if the next message is just «да».
+      if (pendingAction) setPendingAction(null);
+      const result = await askAssistant(gPost, text, messages, pendingAction);
+      const { intent, source } = result;
+      if (intent === "question" || intent === "clarify") {
+        if (!result.answer?.trim()) throw new Error("Нет ответа. Попробуйте уточнить запрос.");
+        reply(result.answer.trim(), { source });
+      } else if (intent === "purchase") {
+        runPurchaseItems(result.items, result);
+      } else if (intent === "cancel") {
+        resetDraft();
+        reply("Ничего не записано.", { source });
+      } else {
+        try {
+          const draft = assistantDraft(result, items, access);
+          setPendingAction(draft);
+          reply("Проверьте черновик и подтвердите действие или напишите, что изменить.", { source });
+        } catch (e) {
+          reply(e.message, { source });
+        }
+      }
+    });
   };
 
-  const interactionBlocked = loading || photoParsing || contextLoading || !contextReady || !!contextError;
+  const interactionBlocked = importOpen || loading || photoParsing || contextLoading || !contextReady || !!contextError;
+  const examples = [
+    ...(warehouseAccess ? [["Остатки", "Что заканчивается?"]] : []),
+    ...(access.manager ? [["Продажи", "Выручка сегодня"], ["Топ", "Топ продаж за неделю"]] : []),
+    ...(access.expense ? [["Расход", "Запиши расход такси 350 ₽"]] : []),
+    ...(access.writeoff ? [["Списать", "Спиши 200 мл молока"]] : []),
+    ...(access.menu_price ? [["Цена", "Измени цену латте 350 мл на 300 ₽"]] : []),
+    ...(!access.manager ? [["Помощь", "Что ты умеешь?"]] : []),
+  ];
+  const suggestions = [
+    "Что заканчивается на складе?",
+    ...(access.manager ? ["Сравни выручку сегодня и вчера", "Что докупить на 5 латте 350 мл?", "Расход ИИ"] : []),
+    ...(access.manager || userPages?.includes("/debts") ? ["Кто нам должен?"] : []),
+    "Что ты умеешь?",
+  ];
   const conversation = messages.map((message, index) => ({ message, index })).filter(({ message }) => message.text !== AI_WELCOME_MESSAGE.text);
   const draftMessage = (text) => {
     setInput(text);
@@ -2011,7 +966,6 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
   };
   const togglePanel = (key) => {
     setSidePanels((previous) => ({ ...previous, [key]: !previous[key] }));
-    setLastUIPanel(key);
   };
 
   return (
@@ -2023,24 +977,32 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
         </div>
         <div className="assistant-header-actions">
           {hasMultiPoints ? (
-            <label className="assistant-workspace-selector"><MapPin size={16} /><select aria-label="Точка помощника" value={targetWs?.dataAccountId || targetWs?.id || ""} disabled={loading || photoParsing || contextLoading} onChange={(event) => { const point = points.find((point) => String(point.dataAccountId || point.id) === event.target.value); if (point) switchTargetPoint(point); }}>
+            <label className="assistant-workspace-selector"><MapPin size={16} /><select aria-label="Точка помощника" value={point || ""} disabled={loading || photoParsing || contextLoading} onChange={(event) => { const point = points.find((point) => String(point.dataAccountId || point.id) === event.target.value); if (point) switchTargetPoint(point); }}>
               {points.map((point) => <option key={point.dataAccountId || point.id} value={point.dataAccountId || point.id}>{point.name}</option>)}
             </select></label>
           ) : <span className="assistant-workspace-name"><MapPin size={14} />{targetName || "Текущая точка"}</span>}
-          <button type="button" className="assistant-icon-button assistant-context-toggle" title="Данные точки" aria-label="Данные точки" aria-expanded={contextOpen} onClick={() => setContextOpen((previous) => !previous)}><PanelLeft size={18} /></button>
+          {warehouseAccess && <button type="button" className="assistant-icon-button assistant-context-toggle" title="Данные точки" aria-label="Данные точки" aria-expanded={contextOpen} onClick={() => setContextOpen((previous) => !previous)}><PanelLeft size={18} /></button>}
           <button type="button" className="assistant-icon-button" title="Обновить данные точки" aria-label="Обновить данные точки" disabled={loading || photoParsing || contextLoading} onClick={load}><RefreshCw size={17} className={contextLoading ? "animate-spin" : ""} /></button>
           <button type="button" className="assistant-icon-button" title="Очистить чат" aria-label="Очистить чат" disabled={loading || photoParsing} onClick={() => setClearConfirmOpen(true)}><Trash2 size={17} /></button>
-          <Link to="/warehouse" className="assistant-button assistant-header-warehouse"><Warehouse size={16} />Склад<ArrowLeft size={14} className="assistant-arrow-forward" /></Link>
+          {warehouseAccess && <Link to="/warehouse" className="assistant-button assistant-header-warehouse"><Warehouse size={16} />Склад<ArrowLeft size={14} className="assistant-arrow-forward" /></Link>}
         </div>
       </header>
       {contextError && <div className="assistant-context-error" role="alert"><AlertTriangle size={17} /><span>{contextError}{contextReady ? " Показаны последние загруженные данные." : ""}</span><button type="button" disabled={contextLoading || loading || photoParsing} onClick={load}>Обновить</button></div>}
-      <div className="assistant-layout">
-        <AssistantContext targetName={targetName} contextOpen={contextOpen} onClose={() => setContextOpen(false)} sidePanels={sidePanels} onToggle={togglePanel} items={topItems} recent={recentAdded} loading={contextLoading} error={contextError} ready={contextReady} onDraft={draftMessage} />
+      <div className={warehouseAccess ? "assistant-layout" : "assistant-layout no-warehouse"}>
+        {warehouseAccess && <AssistantContext suggestions={suggestions} targetName={targetName} contextOpen={contextOpen} onClose={() => setContextOpen(false)} sidePanels={sidePanels} onToggle={togglePanel} items={topItems} recent={recentAdded} loading={contextLoading} error={contextError} ready={contextReady} onDraft={draftMessage} />}
         <main className="assistant-conversation" aria-label="Диалог с помощником">
           {contextLoading && <div className="assistant-conversation-heading" role="status"><Loader2 size={14} className="animate-spin" />Загружаем данные точки…</div>}
           <div className={`assistant-thread ${conversation.length ? "has-messages" : ""}`} ref={messagesRef} role="log" aria-label="Переписка" aria-relevant="additions text" aria-busy={loading}>
             <div className="assistant-thread-content">
-              {conversation.length ? conversation.map(({ message, index }) => <Message key={index} idx={index} msg={message} onCancelCard={cancelPurchaseCard} onAttachPhoto={onAttachPhoto} onDismissPhoto={onDismissPhoto} onOpenImage={setZoomImage} />) : <AssistantWelcome onDraft={draftMessage} draft={input} />}
+              {conversation.length ? conversation.map(({ message, index }) => <Message key={index} idx={index} msg={message} onCancelCard={cancelPurchaseCard} onAttachPhoto={onAttachPhoto} onDismissPhoto={onDismissPhoto} onOpenImage={setZoomImage} />) : access.manager && access.purchase ? <AssistantWelcome onDraft={draftMessage} draft={input} /> : (
+                <div className="assistant-welcome">
+                  <h2>Какой у вас вопрос?</h2>
+                  <p>Помощник учитывает ваши права и данные выбранной точки.</p>
+                  <div className="assistant-quick-prompts">
+                    {examples.map(([label, prompt]) => <button key={prompt} type="button" onClick={() => draftMessage(prompt)}><span>{label}</span><span>{prompt}</span></button>)}
+                  </div>
+                </div>
+              )}
               {loading && <div className="assistant-thinking" role="status"><Loader2 size={17} className="animate-spin" /><span>Проверяю данные и готовлю ответ…</span></div>}
               <div ref={bottomRef} />
             </div>
@@ -2048,11 +1010,24 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
           <div className="assistant-compose-shell">
             <div className="assistant-compose-content">
               <div className="assistant-pending-area">
-              {pendingPurchaseConfirmation?.items?.length > 0 && (
+              {pendingAction && (
+                <section className="assistant-purchase-review assistant-action" aria-label="Подтверждение действия">
+                  <p>{pendingAction.title} · {targetName}</p>
+                  <strong>{pendingAction.summary}</strong>
+                  {pendingAction.details.map((line, i) => <p key={i}>{line}</p>)}
+                  {pendingAction.paymentSource && <PaymentSource value={pendingAction.paymentSource} disabled={loading}
+                    onChange={value => setPendingAction(prev => ({ ...prev, paymentSource: value }))} />}
+                  <div className="assistant-purchase-actions">
+                    <button type="button" onClick={confirmDraft} disabled={interactionBlocked || !!input.trim()} className="workspace-primary">{pendingAction.confirm}</button>
+                    <button type="button" onClick={cancelDraft} disabled={loading} className="assistant-button">Отмена</button>
+                  </div>
+                </section>
+              )}
+              {pendingPurchaseConfirmation?.items?.length > 0 && !pendingItems.length && (
                 <div className="assistant-purchase-review">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <p className="min-w-0 text-xs font-semibold text-(color:--ui-accent)">
-                      Проверьте закупку{pendingPurchaseConfirmation.wsName || wsName ? ` · ${pendingPurchaseConfirmation.wsName || wsName}` : ""}
+                      Проверьте закупку · {targetName}
                     </p>
                     {pendingPhoto && (
                       <button type="button" onClick={() => setZoomImage(pendingPhoto)}
@@ -2069,6 +1044,11 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
                         <div key={i} className="rounded-[var(--ui-radius)] bg-(--ui-field) px-3 py-2">
                           <p className="text-[13px] font-semibold text-(color:--text)">{nm} — {formatMoney(x.computed.quantity)} {unitLabel(x.computed.unit)}</p>
                           <p className="text-[11px] font-bold text-(color:--text-muted)">{num(x.payload?.price) > 0 ? `${formatMoney(x.payload.price)} ₽ · ` : ""}{tgt}</p>
+                          <button type="button" className="assistant-text-button assistant-edit-item"
+                            disabled={interactionBlocked || Object.values(weightOpen).some(Boolean)}
+                            onClick={() => editPurchase(i, input.trim())}>
+                            <Pencil size={12} /> Изменить
+                          </button>
                           {x.result?.assumedWeight && (
                             <p className="mt-1 inline-flex items-center rounded-md bg-(--ui-field) px-1.5 py-0.5 text-[10px] font-semibold text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))]">≈ вес по среднему{x.result?.assumedNote && x.result.assumedNote !== "уточнено" ? ` · ${x.result.assumedNote}` : ""}</p>
                           )}
@@ -2094,7 +1074,7 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
                             ) : (
                               <button type="button" onClick={() => setWeightOpen((p) => ({ ...p, [i]: true }))}
                                 className={`mt-1.5 inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition  ${x.result?.assumedWeight ? "bg-(--ui-field) text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))] hover:bg-(--surface-hover)" : "bg-(--ui-field) text-(color:--text-muted) hover:bg-(--surface-hover)"}`}>
-                                <Pencil size={11} strokeWidth={2.6} /> Уточнить вес
+                                <Pencil size={11} strokeWidth={2.6} /> Уточнить {x.computed.unit === "ml" ? "объём" : "вес"}
                               </button>
                             )
                           )}
@@ -2102,16 +1082,18 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
                       );
                     })}
                   </div>
+                  <p className="assistant-purchase-total">В расходы · {formatMoney(purchaseTotal(pendingPurchaseConfirmation.items))} ₽</p>
+                  <PaymentSource value={paymentSource} onChange={setPaymentSource} disabled={loading} />
                   <div className="assistant-purchase-actions">
                     <button
-                      onClick={confirmPendingPurchase}
-                      disabled={interactionBlocked}
+                      onClick={confirmDraft}
+                      disabled={interactionBlocked || !!input.trim() || Object.values(weightOpen).some(Boolean)}
                       className="workspace-primary"
                     >
                       Записать закупку
                     </button>
                     <button
-                      onClick={cancelPendingPurchase}
+                      onClick={cancelDraft}
                       disabled={loading}
                       className="assistant-button"
                     >
@@ -2132,7 +1114,7 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
                     Заполнить
                   </button>
                   <button
-                    onClick={() => { clearPendingAssistantState({ setPendingItems, setPendingVisibility, setPendingMenuTypeCreation, setPendingPurchaseConfirmation }); setClarifyDraft({}); setClarifyOpen({}); setPendingPhoto(null); setMessages((p) => [...p, { role: "bot", text: "Ок, закрыла уточнения. Что дальше?" }]); }}
+                    onClick={cancelDraft} disabled={loading}
                     className="min-h-[40px] shrink-0 rounded-full border border-(--border) bg-(--ui-field) px-3 py-2 text-xs font-bold text-(color:--text) transition hover:bg-(--surface-hover)"
                   >
                     Отменить
@@ -2141,9 +1123,9 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
               )}
 
               </div>
-              {conversation.length > 0 && !pendingPurchaseConfirmation && !pendingItems.length && (
+              {conversation.length > 0 && !hasDraft && !attachedPhoto && (
                 <div className="assistant-quick-prompts" role="group" aria-label="Примеры запросов">
-                  {[["Остатки", "Что заканчивается?"], ["Продажи", "Продажи сегодня"], ["Меню", "Помоги с меню"]].map(([label, prompt]) => (
+                  {examples.map(([label, prompt]) => (
                     <button type="button" key={prompt} onClick={() => draftMessage(prompt)} title={prompt}>
                       <span>{label}</span><span>{prompt}</span>
                     </button>
@@ -2152,12 +1134,22 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
               )}
               {attachedPhoto && <div className="assistant-attachment"><button type="button" onClick={() => setZoomImage(attachedPhoto)} aria-label="Посмотреть прикреплённую накладную"><img src={attachedPhoto} alt="Прикреплённая накладная" /></button><span><strong>Накладная прикреплена</strong><small>Добавьте комментарий или отправьте фото для распознавания</small></span><button type="button" className="assistant-icon-button" disabled={loading || photoParsing} onClick={() => setAttachedPhoto(null)} aria-label="Убрать фото"><X size={16} /></button></div>}
               <div className="assistant-composer">
-                <textarea ref={inputRef} aria-label="Сообщение помощнику" value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} placeholder={attachedPhoto ? "Комментарий к накладной…" : "Задайте вопрос…"} rows={1} disabled={loading || photoParsing} />
+                <textarea ref={inputRef} aria-label="Сообщение помощнику" value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} placeholder={attachedPhoto ? "Комментарий к накладной…" : pendingAction ? "Что изменить в черновике?" : pendingItems.length ? "Уточните данные закупки…" : "Задайте вопрос или опишите задачу…"} rows={1} disabled={loading || photoParsing} />
                 <div className="assistant-composer-toolbar">
-                  <div className="assistant-photo-control">
+                  {access.purchase && !hasDraft && <div className="assistant-photo-control">
                     <button type="button" className="assistant-attach-button" aria-label="Прикрепить фото" aria-expanded={photoMenuOpen} aria-controls="assistant-photo-menu" disabled={interactionBlocked} onClick={() => setPhotoMenuOpen((previous) => !previous)}>{photoParsing ? <Loader2 size={18} className="animate-spin" /> : <ImagePlus size={18} />}<span>Фото накладной</span></button>
                     {photoMenuOpen && <><button type="button" className="assistant-photo-menu-backdrop" aria-label="Закрыть меню фото" onClick={() => setPhotoMenuOpen(false)} /><div className="assistant-photo-menu" id="assistant-photo-menu" role="group" aria-label="Выбор фото"><label className="assistant-file-option"><Camera size={17} />Сфотографировать<input type="file" accept="image/*" capture="environment" aria-label="Сфотографировать накладную" onChange={(event) => handlePhotoFile(event.target.files?.[0], event)} /></label><label className="assistant-file-option"><Images size={17} />Выбрать из галереи<input type="file" accept="image/*" aria-label="Выбрать фото накладной" onChange={(event) => handlePhotoFile(event.target.files?.[0], event)} /></label></div></>}
-                  </div>
+                  </div>}
+                  {canImport && !hasDraft && !attachedPhoto && <button type="button" className="assistant-attach-button assistant-import"
+                    aria-label="Импорт меню" title="Импорт меню из PDF, CSV, Excel, Word или фото"
+                    disabled={interactionBlocked} onClick={() => {
+                      if ((getCurrentWorkspace()?.dataAccountId || getSession()?.dataAccountId) !== point) {
+                        reply("Активная точка изменилась. Перейдите в нужную точку и откройте импорт заново.");
+                        return;
+                      }
+                      setPhotoMenuOpen(false);
+                      setImportOpen(true);
+                    }}><FileUp size={18} /><span>Импорт меню</span></button>}
                   <button type="button" className="assistant-send workspace-primary" onClick={() => send()} disabled={interactionBlocked || (!input.trim() && !attachedPhoto)} aria-label="Отправить сообщение">{loading ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}<span>Отправить</span></button>
                 </div>
               </div>
@@ -2170,6 +1162,10 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
           </div>
         </main>
       </div>
+      {importOpen && canImport && <MenuImportModal onClose={() => setImportOpen(false)} onImported={async () => {
+        reply(`Меню точки «${targetName}» обработано. Результат импорта доступен в открытом окне.`);
+        await load();
+      }} />}
       {clarifyModalOpen && pendingItems.length > 0 && (
         <div
           className="assistant-dialog-overlay"
@@ -2185,7 +1181,7 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-(color:--text)">Нужно уточнить</p>
                 <p className="truncate text-[11px] font-bold text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))]">
-                  {pendingItems.filter((x) => !x.resolved).length} {pluralPositions(pendingItems.filter((x) => !x.resolved).length, ["позиция", "позиции", "позиций"])} · остальное запишу сразу
+                  {pendingItems.filter((x) => !x.resolved).length} {pluralPositions(pendingItems.filter((x) => !x.resolved).length, ["позиция", "позиции", "позиций"])} · запись после подтверждения
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
@@ -2205,7 +1201,9 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
             <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3">
               {pendingItems.map((x, i) => {
                 const nm = normalizeProductEntityName(x.result?.name || x.form?.name || x.payload?.name || "товар") || "Товар";
-                const q = normalizeQuestionText(x.questions || x.result?.questions) || shortQuestionForPending(x);
+                const q = normalizeQuestionText(x.questions || x.result?.questions) || (editingPurchase
+                  ? x.computed.detail + " · " + formatMoney(x.payload.price) + " ₽. Что изменить?"
+                  : "Уточните данные по позиции.");
                 if (x.resolved) {
                   return (
                     <div key={i} className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) px-3.5 py-3">
@@ -2235,12 +1233,13 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
                             if (e.key === "Enter") { e.preventDefault(); applyClarification(i); }
                             if (e.key === "Escape") { setClarifyOpen((p) => { const n = { ...p }; delete n[i]; return n; }); }
                           }}
-                          placeholder="Ваш ответ… напр. «пекинская капуста» или «250г»"
+                          aria-label="Уточнение позиции"
+                          placeholder={editingPurchase ? "Например, 450 ₽ или 2 кг" : "Например, пекинская капуста или 250 г"}
                           disabled={interactionBlocked}
                           className="w-full rounded-[var(--ui-radius)] border border-(--border) bg-(--ui-field) px-3 py-2.5 text-[13px] font-bold text-(color:--text) outline-none transition placeholder:text-(color:--text-muted) focus:border-(--ui-accent) disabled:opacity-50"
                         />
                         <div className="flex gap-2">
-                          <button type="button" onClick={() => applyClarification(i)} disabled={interactionBlocked}
+                          <button type="button" onClick={() => applyClarification(i)} disabled={interactionBlocked || !clarifyDraft[i]?.trim()}
                             className="flex-1 rounded-[var(--ui-radius)] bg-(--ui-primary-bg) px-4 py-2.5 text-[12px] font-semibold text-(color:--ui-primary-ink) outline-none transition disabled:opacity-50">
                             {loading ? "Обрабатываю…" : "Готово"}
                           </button>
@@ -2258,9 +1257,9 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
 
             <div className="flex shrink-0 gap-2 border-t border-(--border) p-3">
               <button type="button"
-                onClick={() => { clearPendingAssistantState({ setPendingItems, setPendingVisibility, setPendingMenuTypeCreation, setPendingPurchaseConfirmation }); setClarifyDraft({}); setClarifyOpen({}); setPendingPhoto(null); setMessages((p) => [...p, { role: "bot", text: "Ок, закрыла уточнения. Что дальше?" }]); }}
+                onClick={editingPurchase ? () => { setPendingItems([]); setClarifyDraft({}); } : cancelDraft} disabled={loading}
                 className="flex-1 rounded-[var(--ui-radius)] border border-(--border) bg-(--ui-field) px-4 py-2.5 text-[12px] font-semibold text-[color-mix(in_oklab,var(--color-rose-400)_70%,var(--text))] transition hover:bg-(--surface-hover)">
-                Отменить всё
+                {editingPurchase ? "Оставить как было" : "Отменить всё"}
               </button>
               <button type="button" onClick={() => setClarifyModalOpen(false)}
                 className="flex-1 rounded-[var(--ui-radius)] border border-(--border) bg-(--surface) px-4 py-2.5 text-[12px] font-semibold text-(color:--text) transition hover:bg-(--surface-hover)">

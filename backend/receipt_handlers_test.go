@@ -189,6 +189,31 @@ func TestPurchaseReceiptAppearsAfterPayment(t *testing.T) {
 	}
 }
 
+func TestReceiptCashierUsesSavedName(t *testing.T) {
+	r := setupReceiptTest(t)
+	if w := receiptTestRequest(r, "PUT", "/settings/receipts", `{"enabled":true,"mode":"print"}`,
+		7, receiptTestA); w.Code != http.StatusOK {
+		t.Fatal(w.Body)
+	}
+	wsExec(t, db, `INSERT INTO employees (id,account_id,name)
+		VALUES (71,4100009,'Магомед'),(72,4100010,'Другая точка')`)
+	wsExec(t, db, `INSERT INTO sales (id,account_id,payment_type,employee_id,employee_name)
+		VALUES (21,4100009,'cash',71,'Ахмед'),(22,4100009,'transfer',71,''),(23,4100009,'cash',72,'')`)
+	check := func(id int, want string) {
+		t.Helper()
+		w := receiptTestRequest(r, "GET", "/sales/"+strconv.Itoa(id)+"/receipt", "", 8, receiptTestA)
+		var receipt purchaseReceipt
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &receipt) != nil || receipt.EmployeeName != want {
+			t.Fatalf("receipt %d must show %q: %d %s", id, want, w.Code, w.Body)
+		}
+	}
+	check(21, "Ахмед")
+	check(22, "Магомед")
+	check(23, "")
+	wsExec(t, db, `DELETE FROM employees WHERE id=71`)
+	check(21, "Ахмед")
+}
+
 func TestReceiptDeliveryLifecycle(t *testing.T) {
 	r := setupReceiptTest(t)
 	w := receiptTestRequest(r, "PUT", "/settings/receipts",
@@ -204,6 +229,7 @@ func TestReceiptDeliveryLifecycle(t *testing.T) {
 			(15,4100009,'transfer',10,1,9,0,'2026-12-01T12:15:00Z')`)
 	wsExec(t, db, `INSERT INTO sale_items (sale_id,name,qty,price,total)
 		VALUES (11,'Кофе из исторического заказа',2,5,10),(14,'Чай',2,5,10),(15,'Какао',2,5,10)`)
+	wsExec(t, db, `UPDATE sales SET employee_name='Ахмед' WHERE id=11`)
 	calls := make(map[int]int)
 	deliverReceiptBridge = func(_ context.Context, cfg receiptSettings, key string, payload receiptBridgePayload) receiptBridgeOutcome {
 		body, err := json.Marshal(payload)
@@ -213,7 +239,7 @@ func TestReceiptDeliveryLifecycle(t *testing.T) {
 			receipt.ShopName != "Точка на чеке" || receipt.CreatedAt != "2026-12-01T12:15:00Z" ||
 			receipt.Subtotal != 10 || receipt.DiscountAmount != 1 || receipt.Total != 9 || len(receipt.Items) != 1 ||
 			receipt.Items[0].Qty != 2 || receipt.Items[0].Price != 5 || receipt.Items[0].Total != 10 ||
-			strings.Contains(string(body), "cashGiven") || strings.Contains(string(body), "employee") || strings.Contains(string(body), "customer") {
+			strings.Contains(string(body), "cashGiven") || strings.Contains(string(body), "employee") || strings.Contains(string(body), "Ахмед") || strings.Contains(string(body), "customer") {
 			t.Fatalf("bad or overly detailed bridge request: %s", body)
 		}
 		if receipt.SaleID == 11 && receipt.Items[0].Name != "Кофе из исторического заказа" {

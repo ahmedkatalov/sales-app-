@@ -10,7 +10,7 @@ import ReceiptSettings from '../components/ReceiptSettings';
 import AISettings from '../components/AISettings';
 import { ProfileEditDialog, ProfileManagedProfiles } from '../components/ProfileDialogs';
 import { ProfileEmpty as Empty, ProfilePanel as Panel, ProfileResource as Resource, ProfileSearch as Search, ProfileSuccess } from '../components/ProfileUI';
-import { profileInitials, profileMatches, profilePages, profileRole } from '../utils/profile';
+import { cashierAccounts, profileInitials, profileMatches, profilePages, profileRole } from '../utils/profile';
 import useProfileResource from '../utils/useProfileResource';
 import './ProfilePage.css';
 
@@ -18,7 +18,7 @@ const PAGES = [
   ['/pos', 'Касса', ShoppingCart], ['/pending-payments', 'К оплате', Clock], ['/debts', 'Долги', FileText], ['/expenses', 'Расходы', Wallet], ['/work', 'Товары', Briefcase], ['/warehouse', 'Склад', Package], ['/ai-warehouse', 'Помощник', Bot], ['/sales-analytics', 'Продажи', BarChart3], ['/analytics', 'Аналитика', TrendingUp],
 ].map(([path, label, icon]) => ({ path, label, icon }));
 const TABS = [
-  ['overview', 'Обзор', LayoutDashboard], ['settings', 'Настройки точки', Settings2], ['printer', 'Принтер и чеки', Printer], ['ai', 'ИИ и модели', Bot], ['branches', 'Точки', Building2], ['accounts', 'Логины', KeyRound], ['employees', 'Продавцы', Users], ['access', 'Доступ к точкам', Share2], ['permissions', 'Права на страницы', ShieldCheck], ['cards', 'Карты', CreditCard],
+  ['overview', 'Обзор', LayoutDashboard], ['settings', 'Настройки точки', Settings2], ['printer', 'Принтер и чеки', Printer], ['ai', 'ИИ и модели', Bot], ['branches', 'Точки', Building2], ['accounts', 'Логины', KeyRound], ['employees', 'Кассы', Users], ['access', 'Доступ к точкам', Share2], ['permissions', 'Права на страницы', ShieldCheck], ['cards', 'Карты', CreditCard],
 ];
 const idEqual = (a, b) => String(a) === String(b);
 
@@ -48,10 +48,10 @@ function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspac
   const users = useProfileResource('/workspace-users', dataAccountId, isManager);
   const cards = useProfileResource('/cards', dataAccountId, isManager);
   const points = useProfileResource('/workspaces', dataAccountId, isOwner);
-  const access = useProfileResource('/workspace-access', dataAccountId, isOwner);
+  const access = useProfileResource('/workspace-access', dataAccountId, isManager);
   const permissions = useProfileResource('/user-permissions', dataAccountId, isOwner);
   const currentUsers = useMemo(() => (users.data || []).filter(u => isOwner || idEqual(u.workspaceId, workspace?.id)), [users.data, isOwner, workspace?.id]);
-  const allResources = [employees, ...(isManager ? [users, cards] : []), ...(isOwner ? [points, access, permissions] : [])];
+  const allResources = [employees, ...(isManager ? [users, cards, access] : []), ...(isOwner ? [points, permissions] : [])];
   const loading = allResources.some(r => r.loading);
   const changeTab = id => {
     const params = new URLSearchParams(searchParams);
@@ -66,7 +66,18 @@ function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspac
   const switchPoint = point => { if (!isOwner || idEqual(point.id, workspace?.id)) return; if (!preview) { setCurrentWorkspace(point); setCurrentProfile(null); } setProfile(null); setWorkspaceState(point); };
   const listReady = (...rs) => rs.every(r => r.ready);
   const filteredUsers = currentUsers.filter(u => profileMatches(query, u.username, u.workspaceName) && (roleFilter === 'all' || (roleFilter === 'worker' ? ['worker', 'workspace'].includes(u.role) : u.role === roleFilter)) && (pointFilter === 'all' || idEqual(u.workspaceId, pointFilter)));
-  const filteredEmployees = (employees.data || []).filter(e => profileMatches(query, e.name));
+  const workerAccounts = cashierAccounts(users.data, access.data, dataAccountId);
+  const canEditCashiers = isManager && listReady(employees, users, access);
+  const accountLabel = employee => !employee.userId ? 'Общая касса' :
+    !isManager ? session.username :
+    workerAccounts.find(user => idEqual(user.id, employee.userId))?.username || (users.loading || access.loading ? 'Загрузка логина…' : 'Проверьте доступ логина');
+  const filteredEmployees = (employees.data || []).filter(e => profileMatches(query, e.name, accountLabel(e)));
+  const cashiersChanged = (pointId, removedId) => {
+    if (!preview) window.dispatchEvent(new Event('sales-cashiers-change'));
+    if (!mounted.current || !idEqual(pointId, dataAccountId)) return;
+    if (removedId && idEqual(removedId, profile?.id)) chooseProfile(null);
+    return employees.reload();
+  };
   const filteredPoints = (points.data || []).filter(w => profileMatches(query, w.name));
   const filteredCards = (cards.data || []).filter(c => profileMatches(query, c.name, c.owner));
   const assignableUsers = filteredUsers.filter(u => ['worker', 'workspace'].includes(u.role));
@@ -87,15 +98,31 @@ function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspac
     } else if (d.kind === 'account') {
       if (!isManager || !users.ready) throw new Error('Обновите список логинов.');
       if (!form.username.trim() || !form.password.trim() || !form.workspaceId) throw new Error('Заполните логин, пароль и точку.');
-      await post('/workspace-users', { workspaceId: Number(isOwner ? form.workspaceId : workspace.id), username: form.username.trim(), password: form.password, role: form.role }, opts);
-      refreshResource = users; text = 'Логин создан.';
-    } else if (d.kind === 'employee') {
-      if (!isManager || !employees.ready) throw new Error('Обновите список продавцов.');
-      if (!form.name.trim()) throw new Error('Введите имя продавца.');
-      const employee = await post('/employees', { name: form.name.trim(), password: form.password.trim() }, opts);
-      if (!employee?.id) throw new Error('Создание продавца не подтверждено.');
+      const created = await post('/workspace-users', { workspaceId: Number(isOwner ? form.workspaceId : workspace.id), username: form.username.trim(), password: form.password, role: form.role }, opts);
+      if (!created?.id || !created?.dataAccountId) throw new Error('Создание логина не подтверждено.');
       if (!mounted.current) return;
-      chooseProfile(employee); refreshResource = employees; text = 'Продавец добавлен и выбран за кассу.';
+      if (created.role === 'worker') {
+        setSuccess('Логин создан.');
+        setDialog({ kind: 'manage', target: created });
+        await users.reload();
+        return;
+      }
+      refreshResource = users; text = 'Логин создан.';
+    } else if (d.kind === 'employee' || d.kind === 'assignment') {
+      if (!canEditCashiers) throw new Error('Обновите список касс и логинов.');
+      const userId = Number(form.userId || 0);
+      if (userId && !workerAccounts.some(user => user.id === userId)) throw new Error('Выберите логин работника этой точки.');
+      if (d.kind === 'assignment') {
+        const result = await put(`/employees/${target.id}/assignment`, { userId }, opts);
+        if (!result?.ok || result.userId !== userId) throw new Error('Сервер не подтвердил изменение доступа.');
+        text = 'Доступ к кассе изменён.';
+      } else {
+        if (!form.name.trim()) throw new Error('Введите имя кассира.');
+        const employee = await post('/employees', { name: form.name.trim(), password: form.password.trim(), userId }, opts);
+        if (!employee?.id || Number(employee.userId || 0) !== userId) throw new Error('Не удалось подтвердить создание кассы. Обновите список перед повтором.');
+        text = `Касса «${employee.name}» создана.`;
+      }
+      await cashiersChanged(dataAccountId);
     } else if (d.kind === 'card') {
       if (!isManager || !cards.ready) throw new Error('Обновите список карт.');
       if (!form.name.trim()) throw new Error('Введите название карты.');
@@ -124,8 +151,12 @@ function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspac
       if (!resource.ready) throw new Error('Обновите список перед удалением.');
       await del(`${path}/${target.id}`, undefined, opts);
       if (!mounted.current) return;
-      if (d.entity === 'employee' && idEqual(profile?.id, target.id)) chooseProfile(null);
-      refreshResource = resource; text = d.entity === 'access' ? 'Доступ к точке убран.' : d.entity === 'card' ? 'Карта скрыта из выбора. В прошлых операциях её название сохранится.' : 'Запись удалена.';
+      if (d.entity === 'employee') await cashiersChanged(dataAccountId, target.id);
+      else {
+        refreshResource = resource;
+        if (d.entity === 'account' || d.entity === 'access') await cashiersChanged(dataAccountId);
+      }
+      text = d.entity === 'access' ? 'Доступ к точке убран.' : d.entity === 'card' ? 'Карта скрыта из выбора. В прошлых операциях её название сохранится.' : 'Запись удалена.';
     } else if (d.kind === 'rotate') {
       if (!isManager) throw new Error('Недостаточно прав.');
       await d.run(); text = 'Новый ключ создан. Обновите ключ в настройках сайта меню.';
@@ -134,11 +165,11 @@ function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspac
     setDialog(null); setSuccess(text);
     if (refreshResource) await refreshResource.reload();
   };
-  const deleteDialog = (entity, target) => open({ kind: 'delete', entity, target, description: entity === 'account' ? 'Логин будет удалён. Пользователь больше не сможет войти с этим логином.' : entity === 'employee' ? 'Профиль исчезнет из списка продавцов. Для новых продаж его больше нельзя будет выбрать.' : entity === 'card' ? 'Карта исчезнет из выбора для новых операций. Название карты в прошлых операциях сохранится.' : 'Дополнительный доступ пользователя к этой точке будет убран.' });
+  const deleteDialog = (entity, target) => open({ kind: 'delete', entity, target, description: entity === 'account' ? 'Логин будет удалён. Пользователь больше не сможет войти с этим логином.' : entity === 'employee' ? 'Касса исчезнет из списка. В пробитых чеках сохранится имя кассира.' : entity === 'card' ? 'Карта исчезнет из выбора для новых операций. Название карты в прошлых операциях сохранится.' : 'Дополнительный доступ пользователя к этой точке будет убран.' });
 
   const displayName = (isOwner && savedOwnerName) || session?.username || 'Аккаунт';
   const pointName = workspace?.name || 'Основная точка';
-  const sellerName = profile?.name || 'Продавец не выбран';
+  const sellerName = profile?.name || 'Кассир не выбран';
   return <div className="profile-page">
     <WorkspaceHeading icon={Settings} title="Настройки"
       actions={<>
@@ -201,7 +232,7 @@ function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspac
               </button>
             </div>
           </section>
-          <div className="pr-metrics workspace-metrics">{[...(isOwner ? [[points, 'Точки', Building2, 'branches']] : []), [users, 'Логины', KeyRound, 'accounts'], [employees, 'Продавцы', Users, 'employees'], [cards, 'Карты', CreditCard, 'cards']].filter(([, , , id]) => tabs.some(t => t[0] === id)).map(([r, label, Icon, id]) => <button key={label} type="button" onClick={() => changeTab(id)}><span>{label}<Icon size={16} /></span><strong>{r.error ? '—' : r.data ? id === 'accounts' ? currentUsers.length : r.data.length : '…'}</strong>{r.error && <small role="status">Не удалось загрузить</small>}</button>)}</div>
+          <div className="pr-metrics workspace-metrics">{[...(isOwner ? [[points, 'Точки', Building2, 'branches']] : []), [users, 'Логины', KeyRound, 'accounts'], [employees, 'Кассы', Users, 'employees'], [cards, 'Карты', CreditCard, 'cards']].filter(([, , , id]) => tabs.some(t => t[0] === id)).map(([r, label, Icon, id]) => <button key={label} type="button" onClick={() => changeTab(id)}><span>{label}<Icon size={16} /></span><strong>{r.error ? '—' : r.data ? id === 'accounts' ? currentUsers.length : r.data.length : '…'}</strong>{r.error && <small role="status">Не удалось загрузить</small>}</button>)}</div>
           <Panel className="pr-owner-panel" title={isOwner ? 'Профиль владельца' : 'Ваш профиль'} icon={UserRound} >{isOwner ? <form onSubmit={async e => { e.preventDefault(); if (savingOwner.current || !ownerName.trim()) return; savingOwner.current = true; setOwnerBusy(true); setOwnerError(''); try { const result = await put('/account', { name: ownerName.trim() }, { dataAccountId }); if (!result?.ok) throw new Error('Сервер не подтвердил сохранение.'); if (!mounted.current) return; if (!preview) { const s = getSession(); if (s) { setSession({ ...s, ownerName: ownerName.trim() }); } } setSavedOwnerName(ownerName.trim()); setSuccess('Имя владельца сохранено.'); } catch (err) { if (mounted.current) setOwnerError(err.message || 'Не удалось сохранить имя.'); } finally { savingOwner.current = false; if (mounted.current) setOwnerBusy(false); } }}><fieldset disabled={ownerBusy}><label className="pr-label">Имя владельца<input value={ownerName} onChange={e => setOwnerName(e.target.value)} maxLength={60} required placeholder="Как к вам обращаться" /></label><button type="submit" className="pr-primary" disabled={!ownerName.trim() || ownerName.trim() === savedOwnerName}>{ownerBusy ? 'Сохраняю…' : 'Сохранить имя'}</button></fieldset>{ownerError && <p className="pr-field-error" role="alert">{ownerError}</p>}</form> : <dl className="pr-account-info"><div><dt>Логин</dt><dd>{session?.username}</dd></div><div><dt>Роль</dt><dd>{profileRole(session?.role)}</dd></div></dl>}</Panel>
           <div className="pr-install"><InstallAppCard /></div>
         </>}
@@ -212,13 +243,51 @@ function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspac
         </div>}
         {active === 'ai' && isManager && <AISettings key={dataAccountId} dataAccountId={dataAccountId} />}
         {active === 'branches' && isOwner && <Panel title="Точки и филиалы" desc="У каждой точки свои товары, склад, продавцы и продажи. Выберите точку для работы." action={actions('Новая точка', 'workspace', points.ready)}><Resource resource={points}><Search value={query} onChange={setQuery} label="Найти точку" /><div className="pr-record-list">{filteredPoints.map(w => <button type="button" key={w.id} className={`pr-point-card ${idEqual(w.id, workspace?.id) ? 'is-active' : ''}`} aria-pressed={idEqual(w.id, workspace?.id)} onClick={() => switchPoint(w)}><span className="pr-avatar"><Building2 size={19} aria-hidden="true" /></span><span className="pr-record-info"><strong>{w.name}</strong><small>{w.isMain ? 'Основная точка' : 'Филиал'} · {users.error ? 'Логины недоступны' : users.data ? `Логинов: ${userCount(w.id)}` : 'Загрузка логинов…'}</small></span>{idEqual(w.id, workspace?.id) ? <span className="pr-badge"><Check size={14} />Выбрана</span> : <ArrowRight size={16} aria-hidden="true" />}</button>)}</div>{!filteredPoints.length && noResults}</Resource></Panel>}
-        {active === 'accounts' && isManager && <Panel title="Логины для входа" desc="Логин определяет точку и роль. Под ним можно создать несколько профилей продавцов." action={actions('Создать логин', 'account', users.ready && (!isOwner || points.ready))}><Resource resource={users}><div className="pr-list-toolbar"><Search value={query} onChange={setQuery} label="Найти логин" /><select aria-label="Роль логина" value={roleFilter} onChange={e => setRoleFilter(e.target.value)}><option value="all">Все роли</option><option value="worker">Кассиры</option><option value="branch_admin">Администраторы</option></select>{isOwner && <select aria-label="Точка логина" value={pointFilter} onChange={e => setPointFilter(e.target.value)}><option value="all">Все точки</option>{points.data?.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select>}</div><div className="pr-entity-list">{filteredUsers.map(u => <article key={u.id}><span className="pr-avatar"><KeyRound size={19} /></span><div className="pr-entity-info"><h3>{u.username}</h3><p>{u.workspaceName}<span className="pr-badge">{profileRole(u.role)}</span></p></div><div className="pr-entity-actions"><button type="button" className="pr-button" disabled={!users.ready || !u.dataAccountId} onClick={() => open({ kind: 'manage', target: u })}><Users size={14} />Продавцы</button><button type="button" className="pr-icon-button pr-delete" disabled={!users.ready} aria-label={`Удалить логин «${u.username}»`} onClick={() => deleteDialog('account', u)}><Trash2 size={15} /></button></div></article>)}</div>{!filteredUsers.length && (currentUsers.length ? noResults : <Empty icon={KeyRound} title="Логинов пока нет" desc="Создайте отдельный вход для сотрудника и выберите его роль." />)}</Resource></Panel>}
-        {active === 'employees' && <Panel title="Продавцы" desc="Выберите, чьё имя попадёт в новые чеки. Профиль продавца и логин для входа — разные настройки." action={isManager && actions('Добавить продавца', 'employee', employees.ready)}><Resource resource={employees}><Search value={query} onChange={setQuery} label="Найти продавца" /><div className="pr-record-list">{filteredEmployees.map(e => { const selected = idEqual(e.id, profile?.id); return <article key={e.id} className={`pr-employee-card ${selected ? 'is-active' : ''}`}><span className="pr-avatar">{profileInitials(e.name)}</span><div className="pr-record-info"><h3>{e.name}</h3><small>{e.hasPassword && <LockKeyhole size={13} aria-hidden="true" />}{e.hasPassword ? 'Вход с паролем' : 'Без пароля продавца'}</small></div><div className="pr-record-actions"><button type="button" className="pr-button" disabled={selected || !employees.ready} onClick={() => e.hasPassword ? open({ kind: 'verify', target: e }) : chooseProfile(e)}>{selected ? 'Выбран' : 'Выбрать за кассу'}<ArrowRight size={14} /></button>{isManager && <button type="button" className="pr-icon-button pr-delete" disabled={!employees.ready} aria-label={`Удалить продавца «${e.name}»`} onClick={() => deleteDialog('employee', e)}><Trash2 size={15} /></button>}</div></article>; })}</div>{!filteredEmployees.length && (employees.data?.length ? noResults : <Empty icon={Users} title="Добавьте первого продавца" desc="Его имя будет отображаться в чеках и отчётах по продажам." />)}</Resource></Panel>}
+        {active === 'accounts' && isManager && <Panel title="Логины для входа" desc="Создайте общий логин с ролью «Кассир». Нажмите «Кассы» рядом с логином и добавьте имена работников." action={actions('Создать логин', 'account', users.ready && (!isOwner || points.ready))}><Resource resource={users}><div className="pr-list-toolbar"><Search value={query} onChange={setQuery} label="Найти логин" /><select aria-label="Роль логина" value={roleFilter} onChange={e => setRoleFilter(e.target.value)}><option value="all">Все роли</option><option value="worker">Кассиры</option><option value="branch_admin">Администраторы</option></select>{isOwner && <select aria-label="Точка логина" value={pointFilter} onChange={e => setPointFilter(e.target.value)}><option value="all">Все точки</option>{points.data?.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select>}</div><div className="pr-entity-list">{filteredUsers.map(u => <article key={u.id}><span className="pr-avatar"><KeyRound size={19} /></span><div className="pr-entity-info"><h3>{u.username}</h3><p>{u.workspaceName}<span className="pr-badge">{profileRole(u.role)}</span></p></div><div className="pr-entity-actions">{['worker', 'workspace'].includes(u.role) && <button type="button" className="pr-button" aria-label={`Кассы логина ${u.username}`} disabled={!users.ready || !u.dataAccountId} onClick={() => open({ kind: 'manage', target: u })}><Users size={14} />Кассы</button>}<button type="button" className="pr-icon-button pr-delete" disabled={!users.ready} aria-label={`Удалить логин «${u.username}»`} onClick={() => deleteDialog('account', u)}><Trash2 size={15} /></button></div></article>)}</div>{!filteredUsers.length && (currentUsers.length ? noResults : <Empty icon={KeyRound} title="Логинов пока нет" desc="Создайте отдельный вход для сотрудника и выберите его роль." />)}</Resource></Panel>}
+        {active === 'employees' && <Panel title="Кассы сотрудников"
+          desc="Имя кассира попадёт в чек. Чтобы сменить кассира, нажмите на имя вверху кассы."
+          action={isManager && <button type="button" className="pr-primary" disabled={!canEditCashiers}
+            onClick={() => open({ kind: 'employee', accounts: workerAccounts })}><Plus size={16} />Добавить кассу</button>}>
+          {isManager && <div className="pr-cashier-links">
+            <button type="button" className="pr-button" onClick={() => changeTab('accounts')}><KeyRound size={15} />Логины работников</button>
+            <button type="button" className="pr-button" onClick={() => changeTab('settings')}><Clock size={15} />Время выбора кассы</button>
+            <Link className="pr-button" to={preview ? '/design-preview.html?page=team' : '/team'}><BarChart3 size={15} />Продажи сотрудников</Link>
+          </div>}
+          {isManager && users.error && <Resource resource={users} />}
+          {isManager && access.error && <Resource resource={access} />}
+          <Resource resource={employees}>
+            <Search value={query} onChange={setQuery} label="Найти кассира или логин" />
+            <div className="pr-record-list">{filteredEmployees.map(employee => {
+              const selected = idEqual(employee.id, profile?.id);
+              return <article key={employee.id} className={`pr-employee-card ${selected ? 'is-active' : ''}`}>
+                <span className="pr-avatar">{profileInitials(employee.name)}</span>
+                <div className="pr-record-info">
+                  <h3>{employee.name}</h3>
+                  <small>{employee.hasPassword && <LockKeyhole size={13} aria-hidden="true" />}{accountLabel(employee)} · {employee.hasPassword ? 'С паролем' : 'Без пароля'}</small>
+                </div>
+                <div className="pr-record-actions">
+                  <button type="button" className="pr-button" disabled={selected || !employees.ready}
+                    onClick={() => employee.hasPassword ? open({ kind: 'verify', target: employee }) : chooseProfile(employee)}>
+                    {selected ? 'За кассой' : 'Выбрать'}{selected ? <Check size={14} /> : <ArrowRight size={14} />}
+                  </button>
+                  {isManager && <>
+                    <button type="button" className="pr-button" disabled={!canEditCashiers}
+                      aria-label={`Доступ к кассе «${employee.name}»`}
+                      onClick={() => open({ kind: 'assignment', target: employee, accounts: workerAccounts })}>Доступ</button>
+                    <button type="button" className="pr-icon-button pr-delete" disabled={!employees.ready} aria-label={`Удалить кассу «${employee.name}»`}
+                      onClick={() => deleteDialog('employee', employee)}><Trash2 size={15} /></button>
+                  </>}
+                </div>
+              </article>;
+            })}</div>
+            {!filteredEmployees.length && (employees.data?.length ? noResults : <Empty icon={Users} title="Добавьте первую кассу" desc="Задайте имя сотрудника и выберите, кто сможет работать под его именем." />)}
+          </Resource>
+        </Panel>}
         {active === 'access' && isOwner && <Panel title="Доступ к нескольким точкам" desc="Дополнительная точка для существующего логина. Роль настраивается отдельно для каждого доступа." action={actions('Добавить доступ', 'access', listReady(access, users, points) && !!users.data?.length && !!points.data?.length)}><Resource resource={access}><Search value={query} onChange={setQuery} label="Найти доступ" /><div className="pr-entity-list">{access.data?.filter(a => profileMatches(query, a.username, a.workspaceName)).map(a => <article key={a.id}><span className="pr-avatar"><Share2 size={19} /></span><div className="pr-entity-info"><h3>{a.username}</h3><p>{a.workspaceName}<span className="pr-badge">{profileRole(a.role)}</span></p></div><button type="button" className="pr-button pr-delete" disabled={!access.ready} onClick={() => deleteDialog('access', a)}>Убрать доступ</button></article>)}</div>{!access.data?.length && <Empty icon={Share2} title="Дополнительных доступов нет" desc="Дайте одному логину возможность работать в нескольких точках." />}{!!access.data?.length && !access.data.some(a => profileMatches(query, a.username, a.workspaceName)) && noResults}</Resource></Panel>}
         {active === 'permissions' && isOwner && <Panel title="Права на страницы" desc="Настройте доступ к разделам для каждого логина. У владельца и администраторов полный доступ к страницам в рамках их роли."><Resource resource={users}><Resource resource={permissions}><Search value={query} onChange={setQuery} label="Найти кассира" /><div className="pr-permissions-list">{assignableUsers.map(u => { const selected = profilePages(permissions.data || [], u); return <article key={u.id}><header><span className="pr-avatar"><ShieldCheck size={19} /></span><div><h3>{u.username}</h3><p>{u.workspaceName}</p></div><button type="button" className="pr-button" disabled={!selected || !listReady(users, permissions)} onClick={() => open({ kind: 'permissions', target: u, pages: selected })}>Настроить</button></header><div className="pr-page-tags">{selected === null ? <span className="pr-field-error">Не удалось прочитать права. Обновите данные.</span> : selected.includes('*') ? <span className="pr-badge"><Check size={12} />Полный доступ к страницам</span> : selected.length ? selected.map(path => { const p = PAGES.find(p => p.path === path); return <span key={path} className="pr-badge">{p && <p.icon size={12} />}{p?.label || path}</span>; }) : <span className="pr-inline-note">Ни одной страницы не выбрано</span>}</div></article>; })}</div>{!assignableUsers.length && <Empty icon={ShieldCheck} title="Кассиры не найдены" desc="Создайте логин кассира в разделе «Логины» или измените поиск." />}</Resource></Resource></Panel>}
         {active === 'cards' && isManager && <Panel title="Карты для учёта" desc="Названия карт используются при записи переводов и расходов. Банковские реквизиты здесь не требуются." action={actions('Добавить карту', 'card', cards.ready)}><Resource resource={cards}><Search value={query} onChange={setQuery} label="Найти карту или владельца" /><div className="pr-record-list">{filteredCards.map(c => <article key={c.id} className="pr-bank-card"><span className="pr-avatar"><CreditCard size={19} aria-hidden="true" /></span><div className="pr-record-info"><h3>{c.name}</h3><small>{c.owner || 'Владелец не указан'}</small></div><button type="button" className="pr-icon-button pr-delete" disabled={!cards.ready} aria-label={`Удалить карту «${c.name}»`} onClick={() => deleteDialog('card', c)}><Trash2 size={15} /></button></article>)}</div>{!filteredCards.length && (cards.data?.length ? noResults : <Empty icon={CreditCard} title="Карт пока нет" desc="Добавьте название карты для учёта безналичных операций." />)}</Resource></Panel>}
       </div>
     </div>
-    {dialog?.kind === 'manage' ? <ProfileManagedProfiles key={dialog.target.id} account={dialog.target} onClose={() => setDialog(null)} onChanged={(id, removedId) => { if (idEqual(id, dataAccountId)) { employees.reload(); if (removedId && idEqual(removedId, profile?.id)) chooseProfile(null); } }} /> : dialog && <ProfileEditDialog key={`${dialog.kind}-${dialog.target?.id || ''}`} dialog={dialog} onClose={() => setDialog(null)} onSubmit={submitDialog} workspaces={points.data || []} users={currentUsers} workspaceId={workspace?.id} isOwner={isOwner} pages={PAGES} />}
+    {dialog?.kind === 'manage' ? <ProfileManagedProfiles key={dialog.target.id} account={dialog.target} onClose={() => setDialog(null)} onChanged={cashiersChanged} /> : dialog && <ProfileEditDialog key={`${dialog.kind}-${dialog.target?.id || ''}`} dialog={dialog} onClose={() => setDialog(null)} onSubmit={submitDialog} workspaces={points.data || []} users={currentUsers} workspaceId={workspace?.id} isOwner={isOwner} pages={PAGES} />}
   </div>;
 }

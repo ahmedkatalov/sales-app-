@@ -179,7 +179,15 @@
 .pr-managed-list > article { display: flex; align-items: center; gap: .7rem; padding-block: .8rem; border-bottom: 1px solid var(--ui-rule, var(--border)); }
 .pr-managed-list > article > div { flex: 1; min-width: 0; }
 .pr-managed-list strong { font-size: .8rem; font-weight: 500; overflow-wrap: anywhere; }
-.pr-managed-list p { font-size: .6rem; color: var(--text-muted); margin-top: .25rem; }
+.pr-managed-list p { font-size: .75rem; color: var(--text-muted); margin-top: .25rem; }
+.pr-cashier-shared { margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid var(--ui-rule, var(--border)); }
+.pr-cashier-shared fieldset, .pr-cashier-shared .pr-label { min-inline-size: 0; overflow-wrap: anywhere; }
+.pr-cashier-links { display: flex; flex-wrap: wrap; gap: .55rem; margin-bottom: 1rem; }
+.pr-cashier-links a { text-decoration: none; }
+.pr-cashier-links .pr-button { text-align: center; flex: 1 1 auto; }
+.pr-employee-card .pr-record-info small { overflow-wrap: anywhere; line-height: 1.5; }
+.pr-employee-card .pr-record-info svg { flex-shrink: 0; }
+.pr-managed-list, .pr-modal-scope form + .pr-feedback { margin-top: 1rem; }
 .pr-delete-confirm { padding: 1rem; border: 1px solid color-mix(in srgb, var(--color-rose-400) 35%, var(--border)); border-radius: var(--ui-radius, var(--radius-lg)); margin-top: 1rem; }
 .pr-delete-confirm p { font-size: .75rem; line-height: 1.9; color: var(--text-muted); margin-bottom: .7rem; }
 @media (max-width: 1200px) {
@@ -286,6 +294,8 @@ html:root .pr-modal-scope .smart-modal-panel {
 .pr-record-actions { display: flex; gap: .45rem; }
 @media (max-width: 600px) {
   .pr-employee-card { flex-wrap: wrap; }
-  .pr-record-actions { width: 100%; padding-inline-start: 3.35rem; }
+  .pr-record-actions { width: 100%; flex-wrap: wrap; }
   .pr-record-actions > .pr-button { flex: 1; }
+  .pr-employee-card .pr-record-actions .pr-button { padding-inline: .5rem; }
+  .pr-modal-scope :is(.pr-label input, .pr-label select) { font-size: max(16px, .86rem); }
 }

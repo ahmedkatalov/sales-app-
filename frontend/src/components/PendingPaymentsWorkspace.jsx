@@ -6,9 +6,9 @@ import {
   ChevronRight, Clock, CreditCard, Loader2, Plus, Receipt, RefreshCw, Search,
   Trash2, UserRound, X,
 } from "lucide-react";
-import { del, get, post } from "../api";
+import { del, get, getCurrentProfile, getSession, post } from "../api";
 import { businessISO, formatMoney, num, prettyName } from "../utils/format";
-import { cashPayment } from "../utils/checkout";
+import { cashPayment, checkoutCashier } from "../utils/checkout";
 import Modal from "./Modal";
 import PurchaseReceiptDialog from "./PurchaseReceiptDialog";
 import "./PendingPaymentsWorkspace.css";
@@ -39,7 +39,7 @@ const itemsOf = (sale) => Array.isArray(sale.items) ? sale.items : [];
 const quantityOf = (item) => num(item.qty ?? item.quantity ?? 1);
 const itemTotal = (item) => num(item.total ?? num(item.price) * quantityOf(item));
 const sellerOf = (sale) => sale.employeeName || sale.sellerName || sale.seller_name || "Продавец не указан";
-function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, onConfirm, onAddItems, onCancel, onBack, onClearError }) {
+function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, onConfirm, onAddItems, onCancel, onBack, onClearError, cashierName, openProfile }) {
   const [method, setMethod] = useState("cash");
   const [cashGiven, setCashGiven] = useState("");
   const [cardId, setCardId] = useState("");
@@ -78,7 +78,7 @@ function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, on
         <button type="button" className="pending-icon-button pending-back" onClick={onBack} disabled={busy} aria-label="К списку чеков"><ArrowLeft size={19} /></button>
         <div>
           <h2>Чек №{sale.id}</h2>
-          <div className="pending-receipt-meta"><span>{sellerOf(sale)}</span><span>{dateLabel(sale)}</span></div>
+          <div className="pending-receipt-meta"><span>Заказ принял · {sellerOf(sale)}</span><span>{dateLabel(sale)}</span></div>
         </div>
         <span className={`pending-status${waitingMs(sale, now) >= 30 * 60000 ? " is-long" : ""}`}>
           <Clock size={14} />{waitingLabel(waitingMs(sale, now))}
@@ -100,6 +100,11 @@ function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, on
       </div>
       {discount > 0 && <dl className="pending-discount"><div><dt>До скидки</dt><dd>{formatMoney(subtotal)} ₽</dd></div><div><dt>Скидка{sale.discountPercent ? ` ${num(sale.discountPercent)}%` : ""}</dt><dd>−{formatMoney(discount)} ₽</dd></div></dl>}
       <div className="pending-payment-controls">
+        <div className="pending-payment-cashier">
+          <UserRound size={16} aria-hidden="true" />
+          <span>Кассир · <strong>{cashierName || "не выбран"}</strong></span>
+          {openProfile && <button type="button" disabled={disabled} onClick={() => openProfile()}>{cashierName ? "Сменить" : "Выбрать"}</button>}
+        </div>
         <div className="pending-payment-methods" role="group" aria-label="Способ оплаты">
           <button type="button" aria-pressed={method === "cash"} disabled={disabled} onClick={() => { setMethod("cash"); clearError(); }}><Banknote size={18} />Наличные</button>
           <button type="button" aria-pressed={method === "transfer"} disabled={disabled} onClick={() => { setMethod("transfer"); clearError(); }}><CreditCard size={18} />Перевод</button>
@@ -136,8 +141,11 @@ function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, on
   );
 }
 
-export default function PendingPaymentsWorkspace({ embedded = false, onCloseBlockedChange, onAddItems, initialSelectedId = null, initialMessage = "" }) {
+export default function PendingPaymentsWorkspace({ embedded = false, onCloseBlockedChange, onAddItems, initialSelectedId = null, initialMessage = "", currentProfile, isWorker, openProfile }) {
   const navigate = useNavigate();
+  const session = getSession();
+  const worker = isWorker || session?.role === "worker" || session?.role === "workspace";
+  const accountName = session?.role === "branch_admin" ? "Администратор" : "Владелец";
   const [list, setList] = useState([]);
   const [cards, setCards] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -261,17 +269,24 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
     window.dispatchEvent(new Event("sales-pending-change"));
   };
   const confirmPayment = async (sale, payment) => {
+    const active = isWorker || openProfile ? getCurrentProfile() : currentProfile;
+    const cashier = checkoutCashier(currentProfile, active, worker, accountName);
+    if (!cashier) {
+      setActionError({ id: sale.id, message: "Выберите кассира и подтвердите оплату ещё раз." });
+      openProfile?.();
+      return;
+    }
     if (!beginOperation(sale.id)) return;
     let refresh = false;
     try {
-      const paid = await post(`/pending-sales/${sale.id}/confirm`, { ...payment, revision: sale.revision ?? 0 });
+      const paid = await post(`/pending-sales/${sale.id}/confirm`, { ...payment, ...cashier, revision: sale.revision ?? 0 });
       if (!paid?.id || !Number.isFinite(paid.total)) throw new Error("Оплата не подтверждена. Проверьте чек в продажах.");
       removeFromQueue(sale.id);
-      setSuccess(`Чек №${sale.id} оплачен · ${formatMoney(paid?.total ?? sale.total)} ₽ · ${payment.paymentType === "cash" ? "наличные" : "перевод"}`);
+      setSuccess(`Чек №${paid.id} оплачен · ${formatMoney(paid.total)} ₽ · ${payment.paymentType === "cash" ? "наличные" : "перевод"}${paid.employeeName ? " · Кассир " + paid.employeeName : ""}`);
       if (paid?.receipt) setPurchaseReceipt(paid.receipt);
     } catch (error) {
       setActionError({ id: sale.id, message: error?.message || "Не удалось принять оплату. Обновите список и проверьте статус чека." });
-      refresh = error?.status === 409;
+      refresh = error?.status === 409 && error.code !== "cashier_required";
     } finally {
       finishOperation();
       if (refresh) load();
@@ -405,6 +420,8 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
             <PaymentDetails
               key={`${activeSale.id}-${activeSale.revision ?? 0}`}
               sale={activeSale}
+              cashierName={currentProfile?.name || (worker ? "" : accountName)}
+              openProfile={openProfile}
               cards={cards}
               cardsError={cardsError}
               now={now}

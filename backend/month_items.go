@@ -307,20 +307,27 @@ func createGlobalExpense(c *gin.Context) {
 	}
 
 	e.CreatedAt = time.Now().Format(time.RFC3339)
-	res, err := db.Exec(`
+	if err := insertGlobalExpense(db, &e); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, e)
+}
+
+func insertGlobalExpense(q interface {
+	Exec(string, ...any) (sql.Result, error)
+}, e *GlobalExpense) error {
+	res, err := q.Exec(`
 		INSERT INTO global_expenses(account_id, employee_id, category, type, name, amount, comment, payment_source, purchase_ref, created_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, e.AccountID, e.EmployeeID, e.Category, e.Type, e.Name, e.Amount, e.Comment, e.PaymentSource, strings.TrimSpace(e.PurchaseRef), e.CreatedAt)
 
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
+		return err
 	}
-
-	id, _ := res.LastInsertId()
+	id, err := res.LastInsertId()
 	e.ID = int(id)
-
-	c.JSON(http.StatusOK, e)
+	return err
 }
 
 func deleteGlobalExpense(c *gin.Context) {

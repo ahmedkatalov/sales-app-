@@ -7,6 +7,8 @@ import AppShell from "./components/AppShell";
 import { OWNER_LINKS as ownerLinks, WORKER_LINKS as workerLinks, RESTRICTED_LINKS as allRestrictedLinks, navigationDebtCount } from "./utils/navigation";
 import LoginPage from "./pages/LoginPage";
 import NavigationDialog from "./components/NavigationDialog";
+import CashierStart from "./components/CashierStart";
+import useCashierRoster from "./hooks/useCashierRoster";
 import InstallPrompt from "./components/InstallPrompt";
 import WorkspaceSelectPage from "./pages/WorkspaceSelectPage";
 
@@ -64,10 +66,11 @@ export default function App() {
   const [session, setSessionState] = useState(getSession());
   const [workspace, setWorkspaceState] = useState(getCurrentWorkspace());
   const [workspaceSelected, setWorkspaceSelected] = useState(!!getCurrentWorkspace());
-  const [profile, setProfile] = useState(getCurrentProfile());
-  const [employees, setEmployees] = useState([]);
-  const [employeeState, setEmployeeState] = useState({ loading: false, error: "" });
-  const [employeeRevision, setEmployeeRevision] = useState(0);
+  const [profile, setProfile] = useState(getCurrentProfile);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const dayAccount = workspace?.dataAccountId || session?.dataAccountId || session?.accountId;
+  const roster = useCashierRoster(session, dayAccount, setProfile);
+  const employees = roster.items;
   // Запрос пароля при выборе продавца за кассой (на общем устройстве)
   const [pwPrompt, setPwPrompt] = useState(null); // выбранный employee
   const [pwInput, setPwInput] = useState("");
@@ -158,19 +161,7 @@ export default function App() {
   const isWorker = session?.role === "worker" || session?.role === "workspace";
 
   useEffect(() => {
-    if (!session || !isWorker) { setEmployees([]); setEmployeeState({ loading: false, error: "" }); return; }
-    let alive = true;
-    const dataAccountId = workspace?.dataAccountId || session.dataAccountId || session.accountId;
-    setEmployees([]); setEmployeeState({ loading: true, error: "" });
-    get("/employees", { dataAccountId }).then(list => {
-      if (!Array.isArray(list)) throw new Error("Получен неполный список продавцов.");
-      if (alive) { setEmployees(list); setEmployeeState({ loading: false, error: "" }); }
-    }).catch(e => { if (alive) setEmployeeState({ loading: false, error: e.message || "Не удалось загрузить продавцов." }); });
-    return () => { alive = false; };
-  }, [session, workspace, isWorker, employeeRevision]);
-
-  useEffect(() => {
-    setPwPrompt(null); setPwInput(""); setPwError("");
+    setPickerOpen(false); setPwPrompt(null); setPwInput(""); setPwError("");
   }, [session?.accountId, session?.token, workspace?.dataAccountId]);
 
   // Общее оформление аккаунта: владелец задаёт — применяется у всех.
@@ -185,7 +176,6 @@ export default function App() {
 
   // Отчёты инициализируют диапазон дат при первом рендере. Сначала
   // загружаем настройки выбранной точки, отбрасывая ответы от предыдущей.
-  const dayAccount = workspace?.dataAccountId || session?.dataAccountId || session?.accountId;
   const [dayReady, setDayReady] = useState(null);
   useEffect(() => {
     setDayStartHour(0);
@@ -321,7 +311,7 @@ export default function App() {
       return;
     }
     setCurrentProfile(selected || null);
-    setProfile(selected || null);
+    setPickerOpen(false);
   };
 
   const confirmProfilePw = async () => {
@@ -332,16 +322,42 @@ export default function App() {
       const res = await post(`/employees/${selected.id}/verify`, { password: pwInput.trim() }, { dataAccountId });
       if (String(getCurrentWorkspace()?.dataAccountId) !== String(dataAccountId) || getSession()?.token !== token) return;
       if (!res?.ok) { setPwError("Неверный пароль"); return; }
-      setCurrentProfile(selected); setProfile(selected); setPwPrompt(null); setPwInput("");
+      setCurrentProfile(selected); setPickerOpen(false); setPwPrompt(null); setPwInput("");
     } catch (e) { setPwError(e.message || "Не удалось проверить пароль"); }
     finally { setPwBusy(false); }
   };
 
+  const selectionRequired = isWorker && (!profile || roster.loading || !!roster.error ||
+    !employees.some(e => e.id === profile.id));
+  const openCashiers = () => {
+    if (isWorker) setCurrentProfile(null);
+    else setPickerOpen(true);
+    roster.refresh();
+  };
+  const cancelPassword = () => { setPwPrompt(null); setPwInput(""); setPwError(""); };
+  const passwordFields = pwPrompt && (
+    <>
+          <p className="mb-4 text-sm text-(--text-muted)">
+            Введите пароль кассира <b className="text-(--text)">{pwPrompt.name}</b>, чтобы встать за кассу.
+          </p>
+          <input value={pwInput} type="password" aria-label="Пароль продавца" disabled={pwBusy}
+            onChange={(e) => { setPwInput(e.target.value); setPwError(""); }}
+            onKeyDown={(e) => e.key === "Enter" && confirmProfilePw()}
+            placeholder="Пароль"
+            className="sh-password-input" />
+          {pwError && <p role="alert" className="sh-profile-error">{pwError}</p>}
+          <div className="sh-dialog-actions">
+            <button type="button" disabled={pwBusy} onClick={() => { setPwPrompt(null); setPwInput(""); setPwError(""); }} className="sh-button">Отмена</button>
+            <button type="button" disabled={pwBusy} onClick={confirmProfilePw} className="sh-button workspace-primary">{pwBusy ? "Проверяю…" : "Выбрать кассу"}</button>
+          </div>
+    </>
+  );
+
   return (
     <>
       <AppShell links={links} session={session} workspace={currentWorkspace} profile={profile}
-        employees={employees} employeeLoading={employeeState.loading} employeeError={employeeState.error}
-        onRetryEmployees={() => setEmployeeRevision(v => v + 1)} onProfileChange={handleProfileChange} onLogout={logout}
+        employees={employees} employeeLoading={roster.loading} employeeError={roster.error}
+        onRetryEmployees={roster.refresh} onProfileChange={handleProfileChange} onLogout={logout}
         mode={desktopNavMode} onToggleMode={toggleDesktopNavMode} sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen(v => !v)} immersive={isImmersive}
         keyboardVisible={keyboardVisible} pendingCount={pendingCount} debtCount={debtCount}
@@ -360,12 +376,12 @@ export default function App() {
           <Route path="/" element={<Navigate to={isWorker ? "/pos" : "/home"} replace />} />
           <Route path="/home" element={isWorker ? <Navigate to="/pos" replace /> : <HomePage />} />
           <Route path="/appearance" element={isWorker ? <Navigate to="/pos" replace /> : <AppearancePage />} />
-          <Route path="/pos" element={<POSPage currentProfile={profile} ownerName={isWorker ? profile?.name : session.ownerName || session.username} openProfile={() => { if (!isWorker) navigate("/profile"); }} isWorker={isWorker} employees={employees} onProfileChange={handleProfileChange} onExit={() => navigate(isWorker ? "/pending-payments" : "/home")} receiptSettingsPath={isWorker ? null : "/profile?section=printer"} />} />
+          <Route path="/pos" element={<POSPage currentProfile={profile} ownerName={isWorker ? profile?.name : isAdmin ? "Администратор" : "Владелец"} openProfile={openCashiers} onShiftClosed={() => setCurrentProfile(null)} isWorker={isWorker} employees={employees} onProfileChange={handleProfileChange} onExit={() => navigate(isWorker ? "/pending-payments" : "/home")} receiptSettingsPath={isWorker ? null : "/profile?section=printer"} />} />
           <Route path="/expenses" element={<ExpensesPage currentProfile={profile} workerMode={isWorker} />} />
-          <Route path="/pending-payments" element={<PendingPaymentsPage />} />
+          <Route path="/pending-payments" element={<PendingPaymentsPage currentProfile={profile} isWorker={isWorker} openProfile={openCashiers} />} />
           <Route path="/debts" element={<DebtsPage />} />
           <Route path="/work" element={!canAccess("/work") ? forbidden : <WorkPage />} />
-          <Route path="/ai-warehouse" element={!canAccess("/ai-warehouse") ? forbidden : <AIWarehousePage key={currentWorkspace?.dataAccountId || session?.dataAccountId || "default"} />} />
+          <Route path="/ai-warehouse" element={!canAccess("/ai-warehouse") ? forbidden : <AIWarehousePage userPages={userPages} key={currentWorkspace?.dataAccountId || session?.dataAccountId || "default"} />} />
           <Route path="/warehouse" element={!canAccess("/warehouse") ? forbidden : <WarehousePage />} />
           <Route path="/profile" element={isWorker ? <Navigate to="/pos" replace /> : <ProfilePage session={session} workspace={currentWorkspace} profile={profile} setProfile={setProfile} setWorkspaceState={setWorkspaceState} logout={logout} />} />
           <Route path="/sales-analytics" element={!canAccess("/sales-analytics") ? forbidden : <SalesAnalyticsPage />} />
@@ -380,21 +396,15 @@ export default function App() {
         </Suspense>
       </AppShell>
 
-      {pwPrompt && (
-        <NavigationDialog title="Пароль продавца" busy={pwBusy} onClose={() => { setPwPrompt(null); setPwInput(""); setPwError(""); }}>
-          <p className="mb-4 text-sm text-slate-400">
-            Введите пароль продавца <b className="text-white">{pwPrompt.name}</b>, чтобы встать за кассу.
-          </p>
-          <input value={pwInput} type="password" aria-label="Пароль продавца" disabled={pwBusy}
-            onChange={(e) => { setPwInput(e.target.value); setPwError(""); }}
-            onKeyDown={(e) => e.key === "Enter" && confirmProfilePw()}
-            placeholder="Пароль"
-            className="sh-password-input" />
-          {pwError && <p role="alert" className="sh-profile-error">{pwError}</p>}
-          <div className="sh-dialog-actions">
-            <button type="button" disabled={pwBusy} onClick={() => { setPwPrompt(null); setPwInput(""); setPwError(""); }} className="sh-button">Отмена</button>
-            <button type="button" disabled={pwBusy} onClick={confirmProfilePw} className="sh-button workspace-primary">{pwBusy ? "Проверяю…" : "Выбрать продавца"}</button>
-          </div>
+      {selectionRequired || pickerOpen ? (
+        <CashierStart key={dayAccount} pointName={currentWorkspace.name} login={session.username}
+          roster={roster} onChoose={handleProfileChange} onLogout={logout} busy={pwBusy}
+          onClose={selectionRequired ? null : () => { setPickerOpen(false); cancelPassword(); }}>
+          {passwordFields}
+        </CashierStart>
+      ) : pwPrompt && (
+        <NavigationDialog title="Пароль кассира" busy={pwBusy} onClose={cancelPassword}>
+          {passwordFields}
         </NavigationDialog>
       )}
 

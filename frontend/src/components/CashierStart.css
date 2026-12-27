@@ -1,0 +1,50 @@
+dialog.cashier-start {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border: none;
+  background: var(--page-bg);
+  color: var(--text);
+  overscroll-behavior: contain;
+  overflow-y: auto;
+}
+.cashier-start::backdrop { background: var(--ui-canvas-base); }
+.cashier-screen { min-height: 100%; padding: max(1.25rem, env(safe-area-inset-top)) clamp(1.15rem,4vw,4rem) max(1.25rem,env(safe-area-inset-bottom)); display: flex; flex-direction: column; }
+.cashier-bar, .cashier-footer { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.cashier-brand, .cashier-location, .cashier-footer > span, .cashier-secondary, .cashier-search { display: flex; align-items: center; gap: .6rem; }
+.cashier-brand { font-size: 1.05rem; font-weight: 650; letter-spacing: -.025em; }
+.cashier-content { width: min(100%, 41rem); margin: auto; padding-block: clamp(2rem,7vh,5rem); }
+.cashier-location { color: var(--text-muted); flex-wrap: wrap; font-size: .85rem; overflow-wrap: anywhere; }
+.cashier-location svg { color: var(--ui-accent); }
+.cashier-content h1 { margin: 1.1rem 0 .55rem; font-size: clamp(1.85rem,4vw,2.65rem); line-height: 1.12; font-weight: 660; letter-spacing: -.04em; }
+.cashier-content p { color: var(--text-muted); line-height: 1.55; font-size: .94rem; }
+.cashier-list { margin-top: 1.55rem; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap: .75rem; }
+.cashier-start button { cursor: pointer; }
+.cashier-person, .cashier-empty, .cashier-search { border: 1px solid var(--border); border-radius: var(--ui-radius); background: var(--surface-opaque); }
+.cashier-person { display: flex; align-items: center; gap: .9rem; min-height: 5.3rem; padding: 1rem; text-align: left; }
+.cashier-person strong { flex: 1; min-width: 0; font-size: 1.07rem; font-weight: 600; overflow-wrap: anywhere; }
+.cashier-initial { flex: none; width: 2.85rem; aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; color: var(--ui-accent); background: var(--brand-soft); font-weight: 650; }
+.cashier-person > svg, .cashier-search svg { color: var(--text-muted); flex: none; }
+.cashier-person:is(:hover, :active) { background: var(--surface-hover); border-color: var(--ui-accent); }
+.cashier-start :is(button,input):focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
+.cashier-search { margin-top: 1.35rem; padding-inline: .85rem; }
+.cashier-search input { width: 100%; min-width: 0; padding: .8rem 0; background: transparent; font-size: 1rem; border: 0; }
+.cashier-search:focus-within { border-color: var(--ui-accent); }
+.cashier-search input:focus-visible { outline: none; }
+.cashier-footer { margin-top: 1.5rem; border-top: 1px solid var(--ui-rule); padding-top: .8rem; color: var(--text-muted); font-size: .8rem; }
+.cashier-footer svg { flex: none; }
+.cashier-secondary { color: var(--text-muted); min-height: 2.75rem; font-size: .85rem; }
+.cashier-secondary:hover { color: var(--text); }
+.cashier-empty { padding: 2rem 1rem; margin-top: 1.6rem; display: grid; justify-items: center; gap: .75rem; color: var(--text-muted); text-align: center; }
+.cashier-empty strong { color: var(--text); }
+.cashier-unlock { max-width: 28rem; }
+.cashier-unlock p b { color: var(--text); }
+@media(max-width: 520px) {
+  .cashier-footer { align-items: start; flex-direction: column; }
+  .cashier-person { min-height: 4.65rem; padding: .8rem; }
+}

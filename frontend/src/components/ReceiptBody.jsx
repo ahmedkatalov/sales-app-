@@ -16,6 +16,7 @@ export default function ReceiptBody({ receipt, printable = false, testPaperLabel
         : printable && <p>Подтверждение покупки</p>}
       <strong>{receipt.shopName || "Okvion Sales"}</strong>
       <p>№{receipt.saleId}{Number.isFinite(date.getTime()) ? ` · ${receiptDate.format(date)}` : ""}</p>
+      {receipt.employeeName && <p>Кассир · {receipt.employeeName}</p>}
       {testPaperLabel && <p>Формат бумаги · {testPaperLabel}</p>}
     </header>
     <ul className="purchase-receipt-items">

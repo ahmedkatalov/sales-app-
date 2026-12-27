@@ -54,6 +54,21 @@ export function cashPayment(total, input) {
 
 export const newClientRef = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
+// The payment dialog can stay open across the daily reset or a change in
+// another tab. Never silently replace the cashier whose name it shows.
+export function checkoutCashier(displayed, active, isWorker, fallbackName) {
+  if (!displayed && !active && !isWorker) {
+    return { employeeId: 0, employeeName: fallbackName || "Владелец" };
+  }
+  const employeeId = Number(active?.id);
+  if (!Number.isSafeInteger(employeeId) || employeeId <= 0 ||
+      employeeId !== Number(displayed?.id) || !active?.name || active.name !== displayed?.name ||
+      (active.accountId && displayed.accountId && String(active.accountId) !== String(displayed.accountId))) {
+    return null;
+  }
+  return { employeeId, employeeName: active.name };
+}
+
 // После обрыва связи повторяем именно исходный запрос. Для изменённого
 // заказа прежний ключ не подходит — иначе сервер вернёт чек другой суммы.
 export async function saveCheckout(post, attempt, path, payload) {

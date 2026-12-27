@@ -8,15 +8,15 @@ import useDialogFocus from "../utils/useDialogFocus";
 const ASSISTANT_STARTERS = [
   { title: "Проверить остатки", description: "Что пора заказать на склад", prompt: "Что заканчивается на складе?", icon: Boxes },
   { title: "Посмотреть продажи", description: "Выручка и чеки за сегодня", prompt: "Покажи продажи за сегодня", icon: ChartNoAxesCombined },
-  { title: "Добавить закупку", description: "Товары, количество и стоимость", prompt: "Купили молоко 4 пачки по 1 л за 420 ₽", icon: PackagePlus },
-  { title: "Записать расход", description: "Назначение и сумма платежа", prompt: "Запиши расход: доставка продуктов, 650 ₽", icon: ReceiptText },
+  { title: "Добавить закупку", description: "Товары, количество и стоимость", prompt: "Купили 4 л молока за 420 ₽", icon: PackagePlus },
+  { title: "Записать расход", description: "Назначение и сумма платежа", prompt: "Запиши расход доставка продуктов 650 ₽", icon: ReceiptText },
 ];
 
 export function AssistantWelcome({ onDraft, draft }) {
   return (
     <div className="assistant-welcome">
       <h2>С чего начнём?</h2>
-      <p>Выберите пример и отредактируйте его перед отправкой.</p>
+      <p>Продажи и остатки считаю без расхода ИИ. Перед записью покажу черновик.</p>
       <div className="assistant-starters">
         {ASSISTANT_STARTERS.map(({ title, description, prompt, icon: Icon }) => (
           <button type="button" key={title} aria-current={draft === prompt || undefined} onClick={() => onDraft(prompt)}>
@@ -43,7 +43,7 @@ function PanelHeading({ name, count, icon: Icon, open, onToggle }) {
   );
 }
 
-export function AssistantContext({ targetName, contextOpen, onClose, sidePanels, onToggle, items, recent, loading, error, ready, onDraft }) {
+export function AssistantContext({ suggestions, targetName, contextOpen, onClose, sidePanels, onToggle, items, recent, loading, error, ready, onDraft }) {
   const panelRef = useRef(null);
   useDialogFocus(panelRef, contextOpen);
   const emptyText = loading ? "Загружаем данные…" : error || !ready ? "Обновите данные точки" : "На складе пока нет позиций";
@@ -58,7 +58,7 @@ export function AssistantContext({ targetName, contextOpen, onClose, sidePanels,
             <div className="assistant-stock-list">
               {items.length ? items.map((item) => {
                 const minimum = num(item.minQuantity ?? item.min_quantity);
-                const low = minimum > 0 && num(item.quantity) <= minimum;
+                const low = num(item.quantity) <= Math.max(0, minimum);
                 return <div className={low ? "is-low" : ""} key={item.id}><span><strong>{item.name}</strong>{low && <small>Пора пополнить</small>}</span><span>{formatMoney(item.quantity)}<small>{unitLabel(item.unit)}</small></span></div>;
               }) : <p className="assistant-context-empty">{emptyText}</p>}
             </div>
@@ -78,7 +78,7 @@ export function AssistantContext({ targetName, contextOpen, onClose, sidePanels,
           <PanelHeading name="Примеры запросов" icon={MessageSquare} open={sidePanels.suggestions} onToggle={() => onToggle("suggestions")} />
           {sidePanels.suggestions && (
             <div className="assistant-context-suggestions">
-              {["Какие товары самые прибыльные?", "Кто должен деньги?", "Как снизить себестоимость меню?"].map((prompt) => <button type="button" key={prompt} onClick={() => { onDraft(prompt); onClose(); }}>{prompt}<ArrowRight size={13} /></button>)}
+              {suggestions.map((prompt) => <button type="button" key={prompt} onClick={() => { onDraft(prompt); onClose(); }}>{prompt}<ArrowRight size={13} /></button>)}
             </div>
           )}
         </div>

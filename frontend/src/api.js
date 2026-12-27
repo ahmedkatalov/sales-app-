@@ -1,3 +1,5 @@
+import { cashierTime, validCashierProfile } from "./utils/cashierClock.js";
+
 // На проде frontend ходит через Nginx:
 // https://okvionsales.ru/api
 //
@@ -44,6 +46,14 @@ export function clearSession() {
   localStorage.removeItem("sales_app_session");
   localStorage.removeItem("sales_app_workspace");
   localStorage.removeItem("sales_app_profile");
+  // На общей кассе при выходе удаляем и превью накладных в истории чата.
+  // Старый формат группировал переписки только по компании.
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const key = localStorage.key(i);
+    if (key?.startsWith("sales_app_ai_chat_v2_") || key?.startsWith("sales_app_ai_operator_chat_")) {
+      localStorage.removeItem(key);
+    }
+  }
 }
 
 export function getCurrentWorkspace() {
@@ -68,24 +78,22 @@ export function clearWorkspace() {
   window.dispatchEvent(new Event("sales-profile-change"));
 }
 
-// Граница «начала смены» — последние 6:00 утра.
-// Профиль продавца, выбранный до неё, считается просроченным и сбрасывается:
-// утром каждый сотрудник заново выбирает свой профиль.
-const SHIFT_RESET_HOUR = 6;
-function lastShiftReset() {
-  const now = new Date();
-  const boundary = new Date(now);
-  boundary.setHours(SHIFT_RESET_HOUR, 0, 0, 0);
-  if (now < boundary) boundary.setDate(boundary.getDate() - 1);
-  return boundary.getTime();
+const cashierTimeKey = point => "sales_app_cashier_time_" + point;
+
+export function getCashierTime(point) {
+  return cashierTime(localStorage.getItem(cashierTimeKey(point)));
+}
+
+export function saveCashierTime(point, time) {
+  localStorage.setItem(cashierTimeKey(point), cashierTime(time));
 }
 
 export function getCurrentProfile() {
   try {
     const p = JSON.parse(localStorage.getItem("sales_app_profile") || "null");
     if (!p) return null;
-    // Сброс профиля в начале новой смены (после 6:00 утра)
-    if (!p.selectedAt || p.selectedAt < lastShiftReset()) {
+    const point = workspaceAccountId();
+    if (!validCashierProfile(p, { point, user: getSession()?.id, resetTime: getCashierTime(point) })) {
       localStorage.removeItem("sales_app_profile");
       return null;
     }
@@ -99,12 +107,10 @@ export function setCurrentProfile(profile) {
   if (!profile) {
     localStorage.removeItem("sales_app_profile");
   } else {
-    localStorage.setItem(
-      "sales_app_profile",
-      JSON.stringify({ ...profile, selectedAt: Date.now() })
-    );
+    localStorage.setItem("sales_app_profile", JSON.stringify({
+      ...profile, selectedAt: Date.now(), selectedBy: getSession()?.id, pointId: workspaceAccountId(),
+    }));
   }
-
   window.dispatchEvent(new Event("sales-profile-change"));
 }
 
@@ -235,7 +241,12 @@ async function request(url, options = {}) {
     }
 
     if (!res.ok) {
-      throw Object.assign(new Error(data?.error || `Ошибка сервера: ${res.status}`), { status: res.status });
+      if (data?.code === "cashier_required" && requestToken === authHeaders().Authorization &&
+          String(headers["X-Data-Account-ID"]) === String(workspaceAccountId())) {
+        setCurrentProfile(null);
+        window.dispatchEvent(new Event("sales-cashiers-change"));
+      }
+      throw Object.assign(new Error(data?.error || `Ошибка сервера: ${res.status}`), { status: res.status, code: data?.code });
     }
 
     return data;

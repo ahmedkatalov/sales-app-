@@ -32,6 +32,7 @@ function purchaseReceipt(sale, settings, delivery = 'print') {
   if (!settings.enabled || !['cash', 'transfer'].includes(sale.paymentType)) return undefined;
   return {
     saleId: sale.id, shopName: settings.shopName || 'Noor Coffee · Центр', createdAt: sale.createdAt,
+    employeeName: sale.employeeName,
     paymentType: sale.paymentType, subtotal: sale.subtotal ?? sale.total, discountAmount: sale.discountAmount ?? 0,
     total: sale.total, cashGiven: sale.cashGiven ?? 0,
     items: sale.items.map(({ name, qty, price, total }) => ({ name, qty, price, total })),

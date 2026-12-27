@@ -75,6 +75,7 @@ export default function AppShell({ children, links = [], session, workspace, pro
           <div className="sh-page-context"><span>{workspace?.name || 'Рабочее пространство'}</span><ChevronRight size={13} /><strong>{active?.[1] || 'Раздел'}</strong></div>
           <div className="sh-header-navigation"><DesktopNavigation links={links} {...navProps} worker={worker} onOpenMenu={openMenu} /></div>
           <div className="sh-header-actions">
+            {worker && (mode === 'header' || !sidebarOpen) && <div className="sh-header-profile">{employeePicker}</div>}
             {theme}
             {mode === 'header' && <>
               <button type="button" className="sh-icon-button sh-layout-button" aria-label="Перенести меню сбоку" title="Меню сбоку" onClick={onToggleMode}><PanelLeft size={18} /></button>

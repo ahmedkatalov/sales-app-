@@ -203,6 +203,7 @@ function renderPurchaseCanvases(receipt, options, testPaperLabel) {
     const date = new Date(receipt.createdAt);
     const time = Number.isFinite(date.getTime()) ? ` · ${receiptDate.format(date)}` : "";
     text(`№${receipt.saleId}${time}`, font.regular, "center");
+    if (receipt.employeeName) text(`Кассир · ${receipt.employeeName}`, font.regular, "center");
     if (testPaperLabel) text(`Формат бумаги · ${testPaperLabel}`, font.regular, "center");
     rule();
 

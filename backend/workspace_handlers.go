@@ -234,8 +234,28 @@ func deleteWorkspace(c *gin.Context) {
 	c.Status(http.StatusOK)
 }
 
+// Owners manage all logins. A point administrator manages local logins and
+// can assign cashiers to workers explicitly granted access to this point.
+func loginScope(c *gin.Context) (owner, workspace int, ok bool) {
+	if !requireManager(c) {
+		return 0, 0, false
+	}
+	u, found := currentUser(c)
+	if !found || (u.Role == "branch_admin" && u.WorkspaceID <= 0) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Выберите доступную точку."})
+		return 0, 0, false
+	}
+	if u.Role == "branch_admin" {
+		return u.OwnerAccountID, u.WorkspaceID, true
+	}
+	return u.OwnerAccountID, 0, true
+}
+
 func getWorkspaceUsers(c *gin.Context) {
-	ownerID := ownerAccountID(c)
+	ownerID, localID, ok := loginScope(c)
+	if !ok {
+		return
+	}
 
 	rows, err := db.Query(`
 		SELECT 
@@ -251,11 +271,14 @@ func getWorkspaceUsers(c *gin.Context) {
 			END,
 			IFNULL(w.name, '')
 		FROM users u
-		LEFT JOIN workspaces w ON w.id = u.workspace_id AND w.account_id = u.owner_account_id
-		WHERE IFNULL(u.owner_account_id, u.account_id) = ?
+		LEFT JOIN workspaces w ON w.id = u.workspace_id AND w.account_id = COALESCE(NULLIF(u.owner_account_id, 0), u.account_id)
+		WHERE COALESCE(NULLIF(u.owner_account_id, 0), u.account_id) = ?
 		  AND u.role IN ('branch_admin', 'worker', 'workspace')
+		  AND (?=0 OR u.workspace_id=? OR EXISTS (
+		      SELECT 1 FROM user_workspaces uw WHERE uw.user_id=u.id AND uw.owner_account_id=?
+		      AND uw.workspace_id=? AND uw.role IN ('worker','workspace')))
 		ORDER BY u.id DESC
-	`, ownerID)
+	`, ownerID, localID, localID, ownerID, localID)
 
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -270,6 +293,9 @@ func getWorkspaceUsers(c *gin.Context) {
 		if err := rows.Scan(&u.ID, &u.AccountID, &u.OwnerAccountID, &u.WorkspaceID, &u.DataAccountID, &u.Username, &u.Role, &u.WorkspaceName); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
+		}
+		if u.DataAccountID == 0 && u.WorkspaceID > 0 {
+			u.DataAccountID = workspaceDataAccountID(ownerID, u.WorkspaceID)
 		}
 
 		list = append(list, gin.H{
@@ -288,7 +314,8 @@ func getWorkspaceUsers(c *gin.Context) {
 }
 
 func createWorkspaceUser(c *gin.Context) {
-	if !requireManager(c) {
+	ownerID, localID, ok := loginScope(c)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -304,11 +331,14 @@ func createWorkspaceUser(c *gin.Context) {
 		return
 	}
 
-	if req.OwnerAccountID == 0 {
-		req.OwnerAccountID = ownerAccountID(c)
+	if req.OwnerAccountID != 0 && req.OwnerAccountID != ownerID || localID != 0 && req.WorkspaceID != localID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Выберите доступную точку."})
+		return
 	}
+	req.OwnerAccountID = ownerID
 
 	req.Username = strings.TrimSpace(req.Username)
+	req.Password = strings.TrimSpace(req.Password)
 	req.Role = strings.TrimSpace(req.Role)
 	if req.Role == "" {
 		req.Role = "worker"
@@ -341,7 +371,8 @@ func createWorkspaceUser(c *gin.Context) {
 	// Хешируем пароль перед сохранением
 	hashedPassword, err := hashPassword(req.Password)
 	if err != nil {
-		hashedPassword = req.Password // fallback если bcrypt недоступен
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Не удалось задать пароль. Попробуйте более короткий пароль."})
+		return
 	}
 
 	// Email берём из username если похоже на email
@@ -375,20 +406,25 @@ func createWorkspaceUser(c *gin.Context) {
 }
 
 func deleteWorkspaceUser(c *gin.Context) {
-	if !requireManager(c) {
+	ownerID, localID, ok := loginScope(c)
+	if !ok {
 		return
 	}
-	ownerID := ownerAccountID(c)
 
-	_, err := db.Exec(`
+	result, err := db.Exec(`
 		DELETE FROM users
 		WHERE id = ?
-		  AND IFNULL(owner_account_id, account_id) = ?
+		  AND COALESCE(NULLIF(owner_account_id,0), account_id) = ?
+		  AND (?=0 OR workspace_id=?)
 		  AND role IN ('branch_admin', 'worker', 'workspace')
-	`, c.Param("id"), ownerID)
+	`, c.Param("id"), ownerID, localID, localID)
 
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Логин не найден на этой точке."})
 		return
 	}
 
@@ -399,7 +435,10 @@ func deleteWorkspaceUser(c *gin.Context) {
 
 // GET /workspace-access — список пользователей с доступами по всем точкам owner'а
 func getWorkspaceAccess(c *gin.Context) {
-	ownerID := ownerAccountID(c)
+	ownerID, localID, ok := loginScope(c)
+	if !ok {
+		return
+	}
 	rows, err := db.Query(`
 		SELECT 
 			uw.id, uw.user_id, u.username, uw.workspace_id, w.name, uw.role, uw.data_account_id
@@ -407,8 +446,9 @@ func getWorkspaceAccess(c *gin.Context) {
 		JOIN users u ON u.id = uw.user_id
 		JOIN workspaces w ON w.id = uw.workspace_id
 		WHERE uw.owner_account_id = ?
+		  AND (?=0 OR uw.workspace_id=?)
 		ORDER BY u.username, w.name
-	`, ownerID)
+	`, ownerID, localID, localID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -526,14 +566,25 @@ func getMyWorkspaces(c *gin.Context) {
 		c.JSON(http.StatusOK, list)
 		return
 	}
-	// branch_admin/worker — смотрим user_workspaces
-	rows, err := db.Query(`
+	query := `
 		SELECT uw.workspace_id, w.name, IFNULL(w.is_main,0), uw.data_account_id, uw.role
 		FROM user_workspaces uw
 		JOIN workspaces w ON w.id = uw.workspace_id
 		WHERE uw.user_id = ?
 		ORDER BY w.is_main DESC, w.name
-	`, u.ID)
+	`
+	if cashierWorker(u) {
+		// The login's original point is stored on users, independently of
+		// additional grants. Do not lose it when the first grant is added.
+		query = `SELECT w.id, w.name, IFNULL(w.is_main,0), w.account_id*100000+w.id, 'worker'
+			FROM users u JOIN workspaces w ON w.account_id=COALESCE(NULLIF(u.owner_account_id,0),u.account_id)
+			WHERE u.id=? AND (w.id=u.workspace_id OR EXISTS(
+				SELECT 1 FROM user_workspaces uw WHERE uw.user_id=u.id AND uw.owner_account_id=w.account_id
+				AND uw.workspace_id=w.id AND uw.data_account_id=w.account_id*100000+w.id
+				AND uw.role IN ('worker','workspace')))
+			ORDER BY w.is_main DESC, w.name`
+	}
+	rows, err := db.Query(query, u.ID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -543,14 +594,17 @@ func getMyWorkspaces(c *gin.Context) {
 	for rows.Next() {
 		var wsID, isMain, dataID int
 		var name, role string
-		rows.Scan(&wsID, &name, &isMain, &dataID, &role)
+		if err := rows.Scan(&wsID, &name, &isMain, &dataID, &role); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось прочитать список точек."})
+			return
+		}
 		list = append(list, gin.H{
 			"id": wsID, "name": name, "isMain": isMain == 1,
 			"dataAccountId": dataID, "role": role,
 		})
 	}
 	// Фолбэк — старый workspace_id если нет записей в user_workspaces
-	if len(list) == 0 && u.WorkspaceID > 0 {
+	if len(list) == 0 && u.WorkspaceID > 0 && !cashierWorker(u) {
 		var wsName string
 		_ = db.QueryRow(`SELECT name FROM workspaces WHERE id = ?`, u.WorkspaceID).Scan(&wsName)
 		list = append(list, gin.H{

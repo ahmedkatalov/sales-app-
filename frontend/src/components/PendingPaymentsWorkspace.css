@@ -141,6 +141,12 @@
 .pending-discount { padding: .65rem var(--pending-padding) 0; }
 .pending-discount > div { display: flex; justify-content: space-between; color: var(--text-muted); font-size: .71rem; margin-bottom: .2rem; }
 .pending-payment-controls { padding: var(--pending-padding); }
+.pending-payment-cashier { display: flex; align-items: center; gap: .45rem; color: var(--text-muted); font-size: .8rem; margin-bottom: .6rem; }
+.pending-payment-cashier svg { flex: none; }
+.pending-payment-cashier span { overflow-wrap: anywhere; }
+.pending-payment-cashier strong { color: var(--text); font-weight: 600; }
+.pending-payment-cashier button { color: var(--text); margin-left: auto; min-height: 2.5rem; padding-inline: .75rem; border-radius: var(--ui-radius); border: 1px solid var(--ui-rule); background: var(--ui-field); }
+.pending-payment-cashier button:hover:not(:disabled) { background: var(--surface-hover); }
 .pending-payment-methods { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
 .pending-payment-methods button {
   display: flex;

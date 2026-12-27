@@ -95,6 +95,19 @@ func currentUser(c *gin.Context) (User, bool) {
 	if u.DataAccountID == 0 && u.WorkspaceID > 0 {
 		u.DataAccountID = workspaceDataAccountID(u.OwnerAccountID, u.WorkspaceID)
 	}
+	// A shared worker login can also be explicitly assigned to another
+	// point. Use the same point for its permissions, cashiers and sales.
+	if requested := requestedDataAccountID(c); cashierWorker(u) && requested > 0 && requested != u.DataAccountID {
+		var workspace int
+		err := db.QueryRow(`SELECT uw.workspace_id FROM user_workspaces uw
+			JOIN workspaces w ON w.id=uw.workspace_id AND w.account_id=uw.owner_account_id
+			WHERE uw.user_id=? AND uw.owner_account_id=? AND uw.data_account_id=?
+			AND uw.data_account_id=w.account_id*100000+w.id AND uw.role IN ('worker','workspace')`,
+			u.ID, u.OwnerAccountID, requested).Scan(&workspace)
+		if err == nil {
+			u.WorkspaceID, u.DataAccountID = workspace, requested
+		}
+	}
 	return u, true
 }
 

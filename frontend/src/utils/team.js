@@ -8,6 +8,7 @@ export const teamQuantity = v => Number(v).toLocaleString('ru-RU', { maximumFrac
 export const teamPercent = v => v == null || !Number.isFinite(v) ? '—' : v.toLocaleString('ru-RU', { maximumFractionDigits: 1 });
 export const teamInitials = name => String(name || '?').trim().split(/\s+/).slice(0, 2).map(p => p[0]).join('').toUpperCase();
 export const teamUnknown = e => e.id <= 0 || e.name === 'Без продавца';
+export const teamSellerLabel = e => e.id > 0 ? `${e.name} · №${e.id}${e.deleted ? ' · удалена' : ''}` : e.name;
 export function teamPresets(today = businessISO()) {
   const [y, m, d] = today.split('-').map(Number);
   const ago = n => localISO(new Date(y, m - 1, d - n, 12));
@@ -38,7 +39,7 @@ export function validateTeamReport(data, period) {
   return { totals, employees: data.employees.map(e => ({ ...clean(e, employeeFields), aov: e.orders > 0 ? Number(e.revenue) / Number(e.orders) : null, share: totals.revenue > 0 ? Number(e.revenue) / totals.revenue * 100 : null })), trend: data.trend.map(r => clean(r, ['revenue', 'orders'])), byHour: data.byHour.map(r => clean(r, ['hour', 'revenue', 'orders'])), byWeekday: data.byWeekday.map(r => clean(r, ['weekday', 'revenue'])) };
 }
 export function teamLeader(employees) { return [...employees].filter(e => !teamUnknown(e) && e.revenue > 0).sort((a, b) => b.revenue - a.revenue || b.orders - a.orders || a.id - b.id)[0] || null; }
-export function teamEmployees(employees, sort = 'revenue', query = '') { return [...employees].filter(e => e.name.toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru'))).sort((a, b) => (b[sort] ?? -Infinity) - (a[sort] ?? -Infinity) || b.revenue - a.revenue || a.name.localeCompare(b.name, 'ru')); }
+export function teamEmployees(employees, sort = 'revenue', query = '') { return [...employees].filter(e => teamSellerLabel(e).toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru'))).sort((a, b) => (b[sort] ?? -Infinity) - (a[sort] ?? -Infinity) || b.revenue - a.revenue || a.name.localeCompare(b.name, 'ru')); }
 export function teamSeries(trend, period) {
   const base = salesSeries(trend.map(r => ({ day: r.date, total: r.revenue })), period.from === period.to ? { from: period.from, to: '' } : period);
   // The shared helper receives one row per day, so restore receipt counts instead of counting daily aggregates.
@@ -56,8 +57,8 @@ export function teamPayments(totals) {
 export function teamLastSale(value) { const date = new Date(value); return value && Number.isFinite(date.getTime()) ? date.toLocaleString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Не указана'; }
 export function teamCsvRows(report, period, workspace) {
   const metadata = [['Точка', workspace], ['Период', salesPeriodLabel(period)], ['Источник', 'Продажи, записанные на профили продавцов. Выручка после скидок, включая продажи в долг. Это не зарплата и не прибыль.']];
-  const header = ['Продавец', 'Выручка', 'Чеки', 'Средний чек', 'Наличные', 'Переводы', 'Долг', 'Товаров', 'Скидки', 'Крупнейший чек', 'Доля %', 'Последняя продажа'];
-  return { metadata, header, rows: teamEmployees(report.employees).map(e => [e.name, e.revenue, e.orders, e.aov ?? '', e.cash, e.transfer, e.debt, e.itemsSold, e.discounts, e.biggestSale, e.share ?? '', teamLastSale(e.lastSaleAt)]) };
+  const header = ['Продавец', 'Выручка', 'Чеки', 'Средний чек', 'Наличные', 'Переводы', 'Долг', 'Товаров', 'Скидки', 'Крупнейший чек', 'Доля %', 'Последняя продажа', 'Номер кассы', 'Статус кассы'];
+  return { metadata, header, rows: teamEmployees(report.employees).map(e => [e.name, e.revenue, e.orders, e.aov ?? '', e.cash, e.transfer, e.debt, e.itemsSold, e.discounts, e.biggestSale, e.share ?? '', teamLastSale(e.lastSaleAt), e.id || '', e.id > 0 ? e.deleted ? 'Удалена' : 'Активна' : 'Без кассы']) };
 }
 export const teamChartNumber = value => Math.abs(value) >= 1e6 ? `${formatMoney(value / 1e6)}м` : Math.abs(value) >= 1000 ? `${formatMoney(value / 1000)}к` : formatMoney(value);
 export { shortSalesDate as shortTeamDate };

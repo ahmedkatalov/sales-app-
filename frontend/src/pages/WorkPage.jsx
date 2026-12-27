@@ -14,21 +14,21 @@ import { formatMoney, money, num, businessISO, prettyName } from "../utils/forma
 import { catalogSales, catalogSalesPath } from "../utils/catalogSales";
 import { getWarehouseUnitCost } from "../utils/menu";
 import { csvCell, csvNum, downloadCsv } from "../utils/csv";
-import { useIngredientSuggest } from "../hooks/useIngredientSuggest";
+import { matchSuggestedIngredient, useIngredientSuggest, useMenuSuggestion } from "../hooks/useIngredientSuggest";
 
 
 // ─── Поиск ингредиента по складу ─────────────────────────────────────────────
 // Выпадающий список рендерится в портал с fixed-позиционированием, чтобы его
 // не обрезал overflow-y-auto тела модалки и он не пропадал. Закрытие — по клику
 // вне поля (а не по onBlur, который закрывал список слишком резко).
-function SmartIngredientInput({ value, onChange, warehouseItems = [], onSelectItem }) {
+function SmartIngredientInput({ value, onChange, warehouseItems = [], onSelectItem, advisorEnabled }) {
   const [open, setOpen] = useState(false);
   const [rect, setRect] = useState(null);
   const wrapRef = useRef(null);
   const inputRef = useRef(null);
 
   // AI-подсказки: общий хук (защита от гонок + кэш).
-  const { suggestions: aiSuggestions, loading: aiLoading } = useIngredientSuggest(value, warehouseItems);
+  const { suggestions: aiSuggestions, loading: aiLoading } = useIngredientSuggest(open && advisorEnabled ? value : "", warehouseItems);
 
   const q = (value || "").trim().toLowerCase();
   const localMatches = q.length >= 1
@@ -309,10 +309,8 @@ export default function WorkPage() {
   const [renaming, setRenaming] = useState(null);
   const [renameBusy, setRenameBusy] = useState(false);
   const [productModal, setProductModal] = useState(false);
-  const [aiSuggestion, setAiSuggestion] = useState(null);
-  const [aiSuggestionLoading, setAiSuggestionLoading] = useState(false);
+  const { aiSuggestion, aiSuggestionLoading, setSuggestionName } = useMenuSuggestion(productModal);
   const [aiAdvisorEnabled, setAiAdvisorEnabled] = useState(true);
-  const aiDebounceRef = useRef(null);
   const [importModal, setImportModal] = useState(false);
   const [transferModal, setTransferModal] = useState(false);
   const isOwner = (getSession()?.role || "") === "owner";
@@ -679,20 +677,6 @@ export default function WorkPage() {
     }
   }, [recipeCost]);
 
-  const analyzeProductNameWork = useCallback(async (name) => {
-    if (!name || name.trim().length < 3) { setAiSuggestion(null); return; }
-    if (!aiAdvisorEnabled) return;
-    setAiSuggestionLoading(true);
-    try {
-      const data = await post("/ai/menu/suggest", {
-        name,
-        warehouseItems: (Array.isArray(warehouseItems) ? warehouseItems : []).map(w => ({ id: w.id, name: w.name, unit: w.unit }))
-      });
-      if (data && data.displayName) setAiSuggestion(data);
-    } catch { setAiSuggestion(null); }
-    finally { setAiSuggestionLoading(false); }
-  }, [warehouseItems, aiAdvisorEnabled]);
-
   const applyAiSuggestionWork = () => {
     if (!aiSuggestion) return;
     setProductForm(p => ({
@@ -702,25 +686,21 @@ export default function WorkPage() {
       cost: p.cost || String(aiSuggestion.estimatedCost || ""),
     }));
     const rows = (aiSuggestion.ingredients || []).map(ing => {
-      const found = safeWarehouseItems.find(w =>
-        String(w.name || "").toLowerCase().includes(String(ing.name || "").toLowerCase()) ||
-        String(ing.name || "").toLowerCase().includes(String(w.name || "").toLowerCase())
-      );
+      const found = matchSuggestedIngredient(ing, safeWarehouseItems);
       return {
         warehouseItemId: found ? String(found.id) : "",
         ingredientName: ing.name,
         quantity: String(ing.quantity),
-        quantityUnit: ing.unit === "мл" ? "ml" : "g",
+        quantityUnit: ing.unit === "мл" ? "ml" : ing.unit === "г" ? "g" : "pcs",
         mode: found ? "warehouse" : "manual",
       };
     });
     if (rows.length) setRecipe(rows);
-    setAiSuggestion(null);
+    setSuggestionName("");
   };
 
   const openProductModal = () => {
-    setAiSuggestion(null);
-    setAiSuggestionLoading(false);
+    setSuggestionName("");
     setError("");
     setProductForm({ name: "", cost: "", price: "", isExtra: false, hidden: false });
     setRecipe([]);
@@ -762,7 +742,7 @@ export default function WorkPage() {
 
   // Дублировать товар: открыть форму создания, заполненную данными существующего
   const duplicateProduct = (p) => {
-    setAiSuggestion(null);
+    setSuggestionName("");
     setError("");
     setShowNewType(false);
     setShowNewFolder(false);
@@ -1586,10 +1566,7 @@ export default function WorkPage() {
                 value={productForm.name}
                 onChange={(e) => {
                   setProductForm((p) => ({ ...p, name: e.target.value }));
-                  if (aiAdvisorEnabled) {
-                    clearTimeout(aiDebounceRef.current);
-                    aiDebounceRef.current = setTimeout(() => analyzeProductNameWork(e.target.value), 800);
-                  }
+                  if (aiAdvisorEnabled) setSuggestionName(e.target.value);
                 }}
                 placeholder="Эспрессо, Капучино, Боул с курицей..."
                 className="w-full rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 pr-32 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent)"
@@ -1599,8 +1576,7 @@ export default function WorkPage() {
                 onClick={() => {
                   const next = !aiAdvisorEnabled;
                   setAiAdvisorEnabled(next);
-                  if (!next) setAiSuggestion(null);
-                  else if (productForm.name?.trim().length >= 3) analyzeProductNameWork(productForm.name);
+                  setSuggestionName(next ? productForm.name || "" : "");
                 }}
                 className={`absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1 rounded-[var(--ui-radius)] px-2.5 py-1.5 text-xs font-semibold transition ${
                   aiAdvisorEnabled ? "bg-(--brand-soft) text-(color:--ui-accent) border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border)"
@@ -1619,7 +1595,7 @@ export default function WorkPage() {
                     <p className="mt-1 font-semibold text-(color:--text)">{aiSuggestion.displayName}</p>
                     <p className="text-xs text-(color:--text-muted)">{aiSuggestion.description}</p>
                   </div>
-                  <button type="button" onClick={() => setAiSuggestion(null)} aria-label="Закрыть" title="Закрыть" className="text-(color:--text-muted) hover:text-(color:--text)"><X size={16} /></button>
+                  <button type="button" onClick={() => setSuggestionName("")} aria-label="Закрыть" title="Закрыть" className="text-(color:--text-muted) hover:text-(color:--text)"><X size={16} /></button>
                 </div>
                 <div className="flex gap-3 mb-3 text-sm">
                   <div className="rounded-[var(--ui-radius)] bg-(--ui-field) border border-(--border) px-3 py-2">
@@ -1633,13 +1609,13 @@ export default function WorkPage() {
                 </div>
                 <div className="mb-3 space-y-1">
                   {(aiSuggestion.ingredients || []).map((ing, i) => {
-                    const found = safeWarehouseItems.find(w => String(w.name || "").toLowerCase().includes(String(ing.name || "").toLowerCase()));
+                    const found = matchSuggestedIngredient(ing, safeWarehouseItems);
                     return (
                       <div key={i} className="flex items-center gap-2 text-xs">
                         <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${found ? "bg-(--ui-accent)" : "bg-(--color-amber-400)"}`}/>
                         <span className="font-bold text-(color:--text)">{ing.name}</span>
                         <span className="text-(color:--text-muted)">{ing.quantity} {ing.unit}</span>
-                        <span className="ml-auto text-[10px]">{found ? <span className="text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))]">есть на складе</span> : <span className="text-(color:--text-muted)">нет на складе</span>}</span>
+                        <span className="ml-auto text-[10px]">{found ? <span className="text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))]">есть на складе</span> : <span className="text-(color:--text-muted)">проверить вручную</span>}</span>
                       </div>
                     );
                   })}
@@ -1775,6 +1751,7 @@ export default function WorkPage() {
                           value={row.ingredientName || ""}
                           onChange={(val) => updateRecipeRow(index, "ingredientName", val)}
                           warehouseItems={safeWarehouseItems}
+                          advisorEnabled={aiAdvisorEnabled}
                           onSelectItem={(id) => {
                             const item = safeWarehouseItems.find(w => String(w.id) === String(id));
                             updateRecipeRow(index, "warehouseItemId", id);
@@ -1989,6 +1966,7 @@ export default function WorkPage() {
                           value={row.ingredientName || ""}
                           onChange={val => updateEditRecipeRow(index, "ingredientName", val)}
                           warehouseItems={safeWarehouseItems}
+                          advisorEnabled={aiAdvisorEnabled}
                           onSelectItem={id => {
                             const item = safeWarehouseItems.find(w => String(w.id) === String(id));
                             updateEditRecipeRow(index, "warehouseItemId", id);

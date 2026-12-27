@@ -27,6 +27,7 @@ func TestPendingSaleAdditions(t *testing.T) {
 	createTables()
 	wsExec(t, db, `INSERT INTO users(id, username, password, role, data_account_id)
 		VALUES (11, 'cashier', '', 'worker', 101), (12, 'other-cashier', '', 'worker', 102)`)
+	wsExec(t, db, `INSERT INTO employees(id, account_id, name) VALUES (7, 101, 'Анна')`)
 	wsExec(t, db, `INSERT INTO menu_products(id, account_id, name, price)
 		VALUES (21, 101, 'Чай', 100), (22, 102, 'Товар другой точки', 200)`)
 	wsExec(t, db, `INSERT INTO warehouse_items(id, account_id, name, quantity, unit_cost)

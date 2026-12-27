@@ -136,8 +136,21 @@ func setSalePaymentTx(tx *sql.Tx, req *Sale, cash *float64) error {
 	return nil
 }
 
+// Имя фиксируется при пробитии. Ни текст из браузера, ни имя оператора,
+// отложившего заказ раньше, не заменяют выбранного сейчас кассира.
+func bindSaleCashier(tx *sql.Tx, c *gin.Context, req *Sale) bool {
+	name, err := cashierForSale(tx, c, req.AccountID, req.EmployeeID)
+	if err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "cashier_required"})
+		return false
+	}
+	req.EmployeeName = name
+	return true
+}
+
 func saveSaleInTx(tx *sql.Tx, req *Sale, now string, reservedLineCosts map[int]float64) error {
-	res, err := tx.Exec(`INSERT INTO sales(account_id, employee_id, payment_type, card_id, subtotal, discount_percent, discount_amount, total, cash_given, change_amount, client_ref, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, req.AccountID, req.EmployeeID, req.PaymentType, req.CardID, req.Subtotal, req.DiscountPercent, req.DiscountAmount, req.Total, req.CashGiven, req.ChangeAmount, req.ClientRef, now)
+	res, err := tx.Exec(`INSERT INTO sales(account_id, employee_id, employee_name, payment_type, card_id, subtotal, discount_percent, discount_amount, total, cash_given, change_amount, client_ref, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, req.AccountID, req.EmployeeID, req.EmployeeName, req.PaymentType, req.CardID, req.Subtotal, req.DiscountPercent, req.DiscountAmount, req.Total, req.CashGiven, req.ChangeAmount, req.ClientRef, now)
 	if err != nil {
 		return err
 	}
@@ -282,6 +295,9 @@ func createSale(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось проверить продажу"})
 			return
 		}
+	}
+	if !bindSaleCashier(tx, c, &req) {
+		return
 	}
 	if err := prepareNewItemsTx(tx, req.AccountID, req.Items); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -451,6 +467,9 @@ func createPendingSale(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось проверить отложенный чек"})
 			return
 		}
+	}
+	if !bindSaleCashier(tx, c, &req) {
+		return
 	}
 	if err := prepareNewItemsTx(tx, req.AccountID, req.Items); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -632,6 +651,7 @@ func confirmPendingSale(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	var payment struct {
 		PaymentType  string   `json:"paymentType"`
+		EmployeeID   *int     `json:"employeeId"`
 		CardID       int      `json:"cardId"`
 		CashGiven    *float64 `json:"cashGiven"`
 		CustomerName string   `json:"customerName"`
@@ -670,6 +690,14 @@ func confirmPendingSale(c *gin.Context) {
 	}
 
 	req := order.Sale
+	// Старые клиенты не присылают поле. Даже в этом случае проверяем,
+	// что первоначальный кассир всё ещё доступен в этой точке.
+	if payment.EmployeeID != nil {
+		req.EmployeeID = *payment.EmployeeID
+	}
+	if !bindSaleCashier(tx, c, &req) {
+		return
+	}
 	req.PaymentType = payment.PaymentType
 	req.CardID = payment.CardID
 	req.CustomerName = payment.CustomerName
@@ -763,7 +791,7 @@ func querySalesWhere(where []string, args []any) ([]Sale, error) {
 			s.id,
 			s.account_id,
 			IFNULL(s.employee_id, 0),
-			IFNULL(e.name, ''),
+			COALESCE(NULLIF(s.employee_name, ''), e.name, ''),
 			s.payment_type,
 			IFNULL(s.card_id, 0),
 			IFNULL(c.name, ''),

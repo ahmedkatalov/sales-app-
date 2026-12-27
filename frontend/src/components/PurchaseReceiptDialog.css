@@ -7,7 +7,7 @@
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
 }
-.purchase-receipt header { display: grid; gap: .25rem; }
+.purchase-receipt header { display: grid; gap: .25rem; overflow-wrap: anywhere; }
 .purchase-receipt header strong { font-size: 1.05rem; }
 .purchase-receipt header p, .purchase-receipt-items small { color: var(--text-muted); font-size: .78rem; }
 .purchase-receipt-items, .purchase-receipt-totals { border-top: 1px solid var(--ui-rule, var(--border)); padding-top: .65rem; margin-top: .8rem; }

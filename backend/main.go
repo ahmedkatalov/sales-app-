@@ -100,6 +100,7 @@ func buildRouter() *gin.Engine {
 	auth.GET("/employees", getEmployees)
 	auth.POST("/employees", createEmployee)
 	auth.PUT("/employees/:id/password", setEmployeePassword)
+	auth.PUT("/employees/:id/assignment", assignCashier)
 	auth.POST("/employees/:id/verify", verifyEmployeePassword)
 	auth.DELETE("/employees/:id", deleteEmployee)
 
@@ -110,6 +111,8 @@ func buildRouter() *gin.Engine {
 	// Оформление — общее на аккаунт (владелец задаёт, у всех применяется)
 	auth.GET("/settings/appearance", getAppearanceSettings)
 	auth.PUT("/settings/appearance", setAppearanceSettings)
+	auth.GET("/settings/cashier", getCashierSettings)
+	auth.PUT("/settings/cashier", setCashierSettings)
 	auth.GET("/settings/business-day", getBusinessDaySettings)
 	auth.PUT("/settings/business-day", setBusinessDaySettings)
 	// Настройки ИИ (ключ/модель/базовый URL) — только владелец/админ.
@@ -147,6 +150,8 @@ func buildRouter() *gin.Engine {
 	auth.POST("/ai/warehouse/parse-photo", parseReceiptPhotoAI)
 	auth.GET("/ai/warehouse/parse-photo/:jobId", getReceiptPhotoJob)
 	auth.POST("/ai/intent", detectIntent)
+	auth.POST("/ai/menu/price", applyAssistantPrice)
+	auth.POST("/ai/warehouse/purchase", applyAssistantPurchase)
 	auth.POST("/ai/warehouse/ask", askWarehouseAI)
 	auth.POST("/ai/expense/parse", parseExpenseAI)
 	auth.POST("/ai/menu/parse", parseMenuProductAI)

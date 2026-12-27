@@ -161,6 +161,7 @@ func createTables() {
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		account_id INTEGER DEFAULT 1,
 		employee_id INTEGER DEFAULT 0,
+		employee_name TEXT NOT NULL DEFAULT '',
 		payment_type TEXT,
 		card_id INTEGER,
 		subtotal REAL DEFAULT 0,
@@ -383,6 +384,13 @@ func createTables() {
 		`ALTER TABLE product_categories ADD COLUMN type TEXT DEFAULT ''`,
 		`ALTER TABLE sales ADD COLUMN account_id INTEGER DEFAULT 1`,
 		`ALTER TABLE sales ADD COLUMN employee_id INTEGER DEFAULT 0`,
+		`ALTER TABLE sales ADD COLUMN employee_name TEXT NOT NULL DEFAULT ''`,
+		// В старых чеках сохранился только id. Фиксируем доступные имена
+		// до удаления профилей, не перезаписывая уже выданные чеки.
+		`UPDATE sales AS s SET employee_name = e.name
+			FROM employees AS e
+			WHERE s.employee_id = e.id AND s.account_id = e.account_id
+			  AND s.employee_id > 0 AND IFNULL(s.employee_name,'') = ''`,
 		`ALTER TABLE global_expenses ADD COLUMN account_id INTEGER DEFAULT 1`,
 		`ALTER TABLE global_expenses ADD COLUMN employee_id INTEGER DEFAULT 0`,
 		// Источник оплаты расхода: 'cash' (из кассы) | 'card' (с карты) | 'owner' (личные деньги владельца).
@@ -480,6 +488,8 @@ func createTables() {
 		`ALTER TABLE pending_sale_reservations ADD COLUMN total_cost REAL DEFAULT 0`,
 		`ALTER TABLE pending_sale_reservations ADD COLUMN created_at TEXT DEFAULT ''`,
 		`ALTER TABLE employees ADD COLUMN password TEXT DEFAULT ''`,
+		`ALTER TABLE employees ADD COLUMN user_id INTEGER NOT NULL DEFAULT 0`,
+		`CREATE INDEX IF NOT EXISTS idx_employee_login ON employees(account_id, user_id)`,
 		`ALTER TABLE menu_products ADD COLUMN is_extra INTEGER DEFAULT 0`,
 		`ALTER TABLE sale_items ADD COLUMN is_extra INTEGER DEFAULT 0`,
 		// Настройки аккаунта: оформление (appearance) — общее для всех сотрудников
@@ -530,6 +540,7 @@ func createTables() {
 		// Начало рабочего дня точки (во сколько открывается кофейня, 0..23). Смещает
 		// «день» в отчётах: продажа в 00:30 у точки, работающей с 09:00, относится к
 		// вчерашнему рабочему дню. 0 = обычный календарный день (поведение по умолчанию).
+		`ALTER TABLE account_settings ADD COLUMN cashier_reset_time TEXT NOT NULL DEFAULT '07:00'`,
 		`ALTER TABLE account_settings ADD COLUMN day_start_hour INTEGER DEFAULT 0`,
 		// Фото накладной/чека к расходу: храним ПУТЬ к файлу на диске (data/uploads/…),
 		// не сам блоб — при SetMaxOpenConns(1) блоб в БД тормозил бы всё.

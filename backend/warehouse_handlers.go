@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"math"
 	"net/http"
 	"slices"
@@ -311,19 +312,6 @@ func saveWarehousePurchase(c *gin.Context, itemID int) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	create := itemID == 0
-	if create {
-		item.Name = strings.Join(strings.Fields(item.Name), " ")
-		if item.Name == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Укажите название сырья"})
-			return
-		}
-	}
-	if item.Quantity <= 0 || item.MinQuantity < 0 || item.Price < 0 || item.Price > maxSaleCents/100.0 || item.LossPercent < 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Проверьте количество, стоимость закупки и минимальный остаток"})
-		return
-	}
-	item.Price = roundMoney(item.Price)
 	accID := accountID(c)
 	tx, err := db.Begin()
 	if err != nil {
@@ -331,11 +319,39 @@ func saveWarehousePurchase(c *gin.Context, itemID int) {
 		return
 	}
 	defer tx.Rollback()
+	saved, status, err := saveWarehousePurchaseTx(tx, accID, itemID, item, time.Now().Format(time.RFC3339))
+	if err != nil {
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if itemID == 0 {
+		linkUnlinkedRecipes(accID, saved.ID, saved.Name)
+	}
+	c.JSON(http.StatusOK, saved)
+}
+
+// Both a single restock and an entire assistant invoice use the same lot,
+// movement and valuation logic. Callers own the transaction and recipe links.
+func saveWarehousePurchaseTx(tx *sql.Tx, accID, itemID int, item WarehouseItem, now string) (WarehouseItem, int, error) {
+	create := itemID == 0
+	if create {
+		item.Name = strings.Join(strings.Fields(item.Name), " ")
+		if item.Name == "" {
+			return WarehouseItem{}, http.StatusBadRequest, errors.New("Укажите название сырья")
+		}
+	}
+	if item.Quantity <= 0 || item.MinQuantity < 0 || item.Price < 0 || item.Price > maxSaleCents/100.0 || item.LossPercent < 0 {
+		return WarehouseItem{}, http.StatusBadRequest, errors.New("Проверьте количество, стоимость закупки и минимальный остаток")
+	}
+	item.Price = roundMoney(item.Price)
 	var existingUnit string
 	if !create {
 		if err := tx.QueryRow(`SELECT unit FROM warehouse_items WHERE id = ? AND account_id = ? AND IFNULL(deleted,0)=0`, itemID, accID).Scan(&existingUnit); err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Товар склада не найден"})
-			return
+			return WarehouseItem{}, http.StatusNotFound, errors.New("Товар склада не найден")
 		}
 		if item.Unit == "" {
 			item.Unit = existingUnit
@@ -343,18 +359,15 @@ func saveWarehousePurchase(c *gin.Context, itemID int) {
 	}
 	unit, qty, minQty, note, err := normalizePurchaseQuantity(item, existingUnit)
 	if err != nil || math.IsInf(qty, 0) || math.IsInf(minQty, 0) || math.IsInf(item.Price/qty, 0) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Проверьте количество и единицы закупки. Для пересчёта упаковок укажите вес или объём одной штуки."})
-		return
+		return WarehouseItem{}, http.StatusBadRequest, errors.New("Проверьте количество и единицы закупки. Для пересчёта упаковок укажите вес или объём одной штуки.")
 	}
 	if strings.TrimSpace(item.Note) != "" {
 		note = item.Note + "; " + note
 	}
-	now := time.Now().Format(time.RFC3339)
 	if create {
 		itemID, err = findWarehouseItemTx(tx, accID, unit, item.Name)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
+			return WarehouseItem{}, http.StatusInternalServerError, err
 		}
 	}
 	if itemID == 0 {
@@ -372,13 +385,11 @@ func saveWarehousePurchase(c *gin.Context, itemID int) {
 			VALUES(?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, accID, item.Name, unit, item.Supplier, item.ExpiryDate, minQty, note, now, item.ControlMode, item.LossPercent, item.InventoryMethod, item.PackagingQuantity)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
+			return WarehouseItem{}, http.StatusInternalServerError, err
 		}
 		id, err := res.LastInsertId()
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
+			return WarehouseItem{}, http.StatusInternalServerError, err
 		}
 		itemID = int(id)
 	} else if minQty > 0 || item.PackagingQuantity > 1 {
@@ -390,8 +401,7 @@ func saveWarehousePurchase(c *gin.Context, itemID int) {
 			    packaging_quantity = CASE WHEN ? > 1 THEN ? ELSE packaging_quantity END
 			WHERE id = ? AND account_id = ?
 		`, minQty, minQty, item.PackagingQuantity, item.PackagingQuantity, itemID, accID); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
+			return WarehouseItem{}, http.StatusInternalServerError, err
 		}
 	}
 	batch, err := tx.Exec(`
@@ -399,13 +409,11 @@ func saveWarehousePurchase(c *gin.Context, itemID int) {
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, accID, itemID, qty, qty, item.Price, item.Price/qty, item.Supplier, item.ExpiryDate, note, strings.TrimSpace(item.PurchaseRef), now)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
+		return WarehouseItem{}, http.StatusInternalServerError, err
 	}
 	batchID, err := batch.LastInsertId()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
+		return WarehouseItem{}, http.StatusInternalServerError, err
 	}
 	reason := "Новая закупка"
 	if create {
@@ -415,22 +423,25 @@ func saveWarehousePurchase(c *gin.Context, itemID int) {
 		INSERT INTO warehouse_movements(account_id, warehouse_item_id, movement_type, quantity, reason, note, created_at)
 		VALUES(?, ?, 'in', ?, ?, ?, ?)
 	`, accID, itemID, qty, reason, note, now); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
+		return WarehouseItem{}, http.StatusInternalServerError, err
 	}
-	saved, err := closeWarehouseUpdate(tx, itemID, accID)
+	saved, err := readWarehouseUpdateTx(tx, itemID, accID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	if create {
-		linkUnlinkedRecipes(accID, itemID, saved.Name)
+		return WarehouseItem{}, http.StatusInternalServerError, err
 	}
 	saved.LastBatchID = int(batchID)
-	c.JSON(http.StatusOK, saved)
+	return saved, http.StatusOK, nil
 }
 
 func closeWarehouseUpdate(tx *sql.Tx, itemID, accID int) (WarehouseItem, error) {
+	item, err := readWarehouseUpdateTx(tx, itemID, accID)
+	if err != nil {
+		return item, err
+	}
+	return item, tx.Commit()
+}
+
+func readWarehouseUpdateTx(tx *sql.Tx, itemID, accID int) (WarehouseItem, error) {
 	var item WarehouseItem
 	if err := recalcWarehouseItemTx(tx, itemID, accID); err != nil {
 		return item, err
@@ -444,7 +455,7 @@ func closeWarehouseUpdate(tx *sql.Tx, itemID, accID int) (WarehouseItem, error) 
 		return item, err
 	}
 	item.Hidden = hiddenInt == 1
-	return item, tx.Commit()
+	return item, nil
 }
 
 func getWarehouseMovements(c *gin.Context) {

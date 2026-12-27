@@ -81,6 +81,9 @@
 .sh-all-sections { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; min-height: 2.7rem; padding: .55rem .8rem; font-size: .79rem !important; color: var(--text-muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--ui-radius); white-space: nowrap; }
 .sh-all-sections.is-active { border-color: var(--ui-accent); color: var(--text); background: var(--brand-soft); }
 .sh-profile-picker { display: block; min-width: 0; }
+.sh-header-profile { width: clamp(8rem, 12vw, 13rem); }
+.sh-header-profile .sh-profile-picker > span { display: none; }
+.sh-header-profile select { text-overflow: ellipsis; }
 .sh-profile-picker > span { display: flex; align-items: center; gap: .4rem; font-size: .59rem; color: var(--text-muted); line-height: 1.8; margin-bottom: .4rem; }
 .sh-profile-picker select { width: 100%; min-width: 0; padding: .65rem .7rem; min-height: 2.6rem; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--ui-radius); font-size: .73rem; }
 .sh-sidebar-profile { padding: 1rem .9rem 0; }
@@ -126,6 +129,7 @@
 @keyframes sh-spin { to { transform: rotate(360deg); } }
 @media (max-width:1250px) and (min-width:1024px) { .sh-layout-header .sh-header-workspace { flex-basis: 13rem; } .sh-top-links .sh-nav-label { display: none; } .sh-top-links .sh-nav-item { min-width: 2.5rem; justify-content: center; } .sh-header { gap: .7rem; padding-inline: 1rem; } }
 @media (max-width:1023px) {
+  .sh-header-profile { display: none; }
   .sh-header, .sh-mobile-profile, .sh-mobile-dock { background: var(--surface-opaque); backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
   .app-shell { flex-direction: column; }
   .sh-sidebar { display: none; }

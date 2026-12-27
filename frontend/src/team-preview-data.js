@@ -53,6 +53,21 @@ export function teamPreviewResponse(url, options = {}) {
   if (scenario === 'other') source = source.map((s, i) => i % 5 === 0 ? { ...s, payment: 'other' } : s);
   const dataId = Number(options.headers?.['X-Data-Account-ID'] || parsed.searchParams.get('accountId'));
   if (dataId === 900102) source = source.filter((_, i) => i % 5 === 0).map(s => ({ ...s, employee: { id: 31, name: 'Лейла · Парк' } }));
+  if (parsed.searchParams.has('employeeId')) {
+    const employeeId = Number(parsed.searchParams.get('employeeId'));
+    const before = Number(parsed.searchParams.get('before')) || Infinity;
+    const page = source.map((sale, i) => ({ ...sale, id: i + 1 }))
+      .filter(s => s.employee.id === employeeId && s.id < before).reverse();
+    return json({
+      sales: page.slice(0, 20).map(s => ({
+        id: s.id, employeeId, employeeName: s.employee.name, paymentType: s.payment,
+        createdAt: `${s.day}T${String(s.hour).padStart(2, '0')}:24:00+03:00`,
+        total: s.revenue, discountAmount: s.discount,
+        items: [{ name: 'Заказ в кофейне', qty: 1, price: s.revenue + s.discount, total: s.revenue + s.discount }],
+      })),
+      hasMore: page.length > 20,
+    });
+  }
   const report = aggregate(source);
   if (scenario === 'invalid') report.byHour.pop();
   return json(report);
