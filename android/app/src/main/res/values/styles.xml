@@ -1,0 +1,8 @@
+<resources>
+    <style name="OkvionTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0f1216</item>
+        <item name="android:navigationBarColor">#0f1216</item>
+        <item name="android:statusBarColor">#0f1216</item>
+        <item name="android:colorAccent">#78D8B9</item>
+    </style>
+</resources>

@@ -16,7 +16,7 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import useDialogFocus from "../utils/useDialogFocus";
 import { useReceiptPrinter } from "../utils/receiptPrinter";
 import {
-  AlertTriangle, ArrowRight, Banknote, Beef, CakeSlice, Check, Cherry, ChevronDown, ChevronLeft, ChevronRight, ClipboardList,
+  AlertTriangle, ArrowRight, Banknote, Beef, CakeSlice, Check, Cherry, ChevronLeft, ChevronRight, ClipboardList,
   Clock, Clock3, Coffee, CookingPot, CreditCard, Croissant, CupSoda, EggFried, HandCoins, IceCreamCone, LayoutGrid, Leaf, Lightbulb,
   MapPin, MessageSquare, Minus, Package, PenLine, Plus, Printer, Receipt, ReceiptText, Search, Settings, Trash2, UserRound,
   Pizza, Salad, Sandwich, Soup, Utensils, Wallet, X,
@@ -260,11 +260,10 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [selectedSectionId, setSelectedSectionId] = useState("all");
   const [openedCategory, setOpenedCategory] = useState(null);
   const [search, setSearch] = useState("");
-  const [categoriesExpanded, setCategoriesExpanded] = useState(true);
   const menuScrollRef = useRef(null);
   useLayoutEffect(() => {
     if (menuScrollRef.current) menuScrollRef.current.scrollTop = 0;
-  }, [selectedSectionId, openedCategory?.id, search, categoriesExpanded]);
+  }, [selectedSectionId, openedCategory?.id, search]);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const receiptDrawer = useMediaQuery(receiptDrawerQuery);
   const receiptRef = useRef(null);
@@ -737,36 +736,38 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
     load().catch((e) => setError(e.message));
   }, []);
 
-  const visibleCategories = useMemo(() => {
-    const list = Array.isArray(categories) ? categories : [];
-    return selectedSectionId === "all" ? list : list.filter((category) => String(category.typeId) === String(selectedSectionId));
-  }, [categories, selectedSectionId]);
-
   const availableProducts = useMemo(
-    () => (Array.isArray(products) ? products : []).filter((product) => !product.hidden && !product.isExtra),
+    () => asArray(products).filter((product) => !product.hidden && !product.isExtra),
     [products]
   );
-  const displayProducts = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    const sectionCategoryIds = new Set(visibleCategories.map((category) => String(category.id)));
-    return availableProducts.filter((product) => {
-      const sameSection = selectedSectionId === "all"
-        || String(product.typeId) === String(selectedSectionId)
-        || (!product.typeId && sectionCategoryIds.has(String(product.categoryId)));
-      const sameCategory = !openedCategory || String(product.categoryId) === String(openedCategory.id);
-      const matchesSearch = !query || String(product.name || "").toLowerCase().includes(query);
-      // From the category overview, search the whole menu, as in the original register.
-      return matchesSearch && (query && !openedCategory || sameSection && sameCategory);
-    });
-  }, [availableProducts, selectedSectionId, openedCategory, search, visibleCategories]);
+  const { visibleCategories, productsByCategory } = useMemo(() => {
+    const list = asArray(categories).filter(category =>
+      selectedSectionId === "all" || String(category.typeId) === selectedSectionId
+    );
+    const groups = new Map(list.map(category => [String(category.id), []]));
+    const ungrouped = [];
+    for (const product of availableProducts) {
+      const group = groups.get(String(product.categoryId));
+      if (group) group.push(product);
+      else if (selectedSectionId === "all" || String(product.typeId) === selectedSectionId) ungrouped.push(product);
+    }
+    // Keep products without a folder accessible without creating a real category.
+    if (ungrouped.length) {
+      list.push({ id: 0, name: "Без категории" });
+      groups.set("0", ungrouped);
+    }
+    return { visibleCategories: list, productsByCategory: groups };
+  }, [categories, selectedSectionId, availableProducts]);
 
-  const categoryCounts = new Map();
-  availableProducts.forEach((product) => {
-    const id = String(product.categoryId);
-    categoryCounts.set(id, (categoryCounts.get(id) || 0) + 1);
-  });
-  const sectionNames = new Map(safe_sections.map(section => [String(section.id), prettyName(section.name)]));
   const showCategoryOverview = !openedCategory && !search.trim();
+  const displayProducts = useMemo(() => {
+    if (showCategoryOverview) return [];
+    const items = openedCategory ? productsByCategory.get(String(openedCategory.id)) || [] : availableProducts;
+    const query = search.trim().toLowerCase();
+    return query ? items.filter(product => String(product.name || "").toLowerCase().includes(query)) : items;
+  }, [availableProducts, openedCategory, productsByCategory, search, showCategoryOverview]);
+
+  const sectionNames = new Map(safe_sections.map(section => [String(section.id), prettyName(section.name)]));
   const categoryNames = new Map(safe_categories.map((category) => [String(category.id), prettyName(category.name)]));
   const cartQuantities = new Map();
   for (const item of safe_cart) cartQuantities.set(item.productId, (cartQuantities.get(item.productId) || 0) + item.qty);
@@ -1314,11 +1315,11 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             <div className="pos-menu-heading">
               <div className="pos-menu-context">
                 {openedCategory && <button type="button" className="pos-back-categories" onClick={() => { setOpenedCategory(null); setSearch(""); }} aria-label="Назад к категориям"><ChevronLeft size={18} /><span>Категории</span></button>}
-                {showCategoryOverview && visibleCategories.length ? (
-                  <h2><button className="pos-category-toggle" type="button" aria-expanded={categoriesExpanded} onClick={() => setCategoriesExpanded(value => !value)}>
-                    Категории <span>{visibleCategories.length}</span><ChevronDown size={16} aria-hidden="true" />
-                  </button></h2>
-                ) : <div><h2>{openedCategory ? prettyName(openedCategory.name) : search.trim() ? "Результаты поиска" : "Товары"}</h2><span>{displayProducts.length} поз.</span></div>}
+                {showCategoryOverview ? (
+                  <div><h2>Категории</h2><span>{visibleCategories.length}</span></div>
+                ) : (
+                  <div><h2>{openedCategory ? prettyName(openedCategory.name) : "Результаты поиска"}</h2><span>{displayProducts.length} поз.</span></div>
+                )}
               </div>
               {!editingOrder && !isWorkspaceUser && <button type="button" onClick={() => setMenuToolsOpen((value) => !value)} aria-expanded={menuToolsOpen} className="pos-icon-button" aria-label="Управление меню" title="Управление меню"><Settings size={18} /></button>}
             </div>
@@ -1391,8 +1392,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                   )}
 
                   {/* ── Добавить товар ── */}
-                  <button onClick={openProductModal} disabled={!openedCategory}
-                    title={openedCategory ? `Добавить товар в «${prettyName(openedCategory.name)}»` : "Сначала откройте категорию"}
+                  <button onClick={openProductModal} disabled={!openedCategory?.id}
+                    title={openedCategory?.id ? `Добавить товар в «${prettyName(openedCategory.name)}»` : "Сначала откройте категорию"}
                     className="pos-admin-button">
                     <span className="pos-admin-icon">
                       <Plus size={17} strokeWidth={1.7} aria-hidden="true" />
@@ -1400,7 +1401,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                     <span className="leading-tight">
                       <span className="block text-sm font-semibold">Товар</span>
                       <span className="pos-dialog-muted block text-xs">
-                        {openedCategory ? `в «${prettyName(openedCategory.name)}»` : "откройте категорию"}
+                        {openedCategory?.id ? `в «${prettyName(openedCategory.name)}»` : "откройте категорию"}
                       </span>
                     </span>
                   </button>
@@ -1414,7 +1415,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                 <div className="pos-menu-empty"><AlertTriangle size={30} /><h3>Не удалось загрузить меню</h3><p>{menuLoadError}</p><button type="button" className="pos-button" onClick={() => load().catch((e) => setError(e.message))}>Попробовать снова</button></div>
               ) : (
                 <>
-                  {showCategoryOverview && categoriesExpanded && visibleCategories.length > 0 && <div className="pos-category-grid" aria-label="Категории меню">
+                  {showCategoryOverview && visibleCategories.length > 0 && <div className="pos-category-grid" aria-label="Категории меню">
                     {visibleCategories.map((category) => {
                       const name = prettyName(category.name);
                       const section = sectionNames.get(String(category.typeId)) || prettyName(category.typeName || category.type);
@@ -1424,14 +1425,14 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                           <span className="pos-category-icon" data-tone={tone} aria-hidden="true"><Icon size={22} /></span>
                           <span className="pos-category-copy">
                             <strong>{name}</strong>
-                            <small>{[selectedSectionId === "all" && section, `${categoryCounts.get(String(category.id)) || 0} поз.`].filter(Boolean).join(" · ")}</small>
+                            <small>{[selectedSectionId === "all" && section, `${productsByCategory.get(String(category.id)).length} поз.`].filter(Boolean).join(" · ")}</small>
                           </span>
                           <ChevronRight size={16} aria-hidden="true" />
                         </button>
                       );
                     })}
                   </div>}
-                  {extraProducts.length > 0 && (
+                  {!showCategoryOverview && extraProducts.length > 0 && (
                     <section className="pos-extras" aria-label="Дополнения к заказу">
                       <h3>Дополнения</h3>
                       <div>{extraProducts.map(product => (
@@ -1442,31 +1443,28 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                     </section>
                   )}
                   {displayProducts.length > 0 ? (
-                    <>
-                      {showCategoryOverview && visibleCategories.length > 0 && <h3 className="pos-products-heading">Товары <span>{displayProducts.length}</span></h3>}
-                      <div className="pos-product-grid">
-                        {displayProducts.map((product) => {
-                          const quantity = cartQuantities.get(product.id) || 0;
-                          return (
-                            <button type="button" key={product.id} disabled={additionsLocked} onClick={() => addToCart(product)} className={`pos-product ${quantity ? "is-in-cart" : ""}`} aria-label={`Добавить ${prettyName(product.name)} · ${formatMoney(product.price)} ₽`}>
-                              <strong>{prettyName(product.name)}</strong>
-                              {!openedCategory && <span className="pos-product-category">{categoryNames.get(String(product.categoryId)) || "Без категории"}</span>}
-                              <div className="pos-product-bottom">
-                                <span className="pos-product-price">{formatMoney(product.price)}<small>₽</small></span>
-                                {quantity > 0
-                                  ? <span className="pos-product-quantity" aria-label={`В чеке ${quantity} шт.`}>×{quantity}</span>
-                                  : <span className="pos-product-add" aria-hidden="true"><Plus size={17} /></span>}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </>
-                  ) : (!showCategoryOverview || !visibleCategories.length || !categoriesExpanded) && (
+                    <div className="pos-product-grid">
+                      {displayProducts.map((product) => {
+                        const quantity = cartQuantities.get(product.id) || 0;
+                        return (
+                          <button type="button" key={product.id} disabled={additionsLocked} onClick={() => addToCart(product)} className={`pos-product ${quantity ? "is-in-cart" : ""}`} aria-label={`Добавить ${prettyName(product.name)} · ${formatMoney(product.price)} ₽`}>
+                            <strong>{prettyName(product.name)}</strong>
+                            {!openedCategory && <span className="pos-product-category">{categoryNames.get(String(product.categoryId)) || "Без категории"}</span>}
+                            <div className="pos-product-bottom">
+                              <span className="pos-product-price">{formatMoney(product.price)}<small>₽</small></span>
+                              {quantity > 0
+                                ? <span className="pos-product-quantity" aria-label={`В чеке ${quantity} шт.`}>×{quantity}</span>
+                                : <span className="pos-product-add" aria-hidden="true"><Plus size={17} /></span>}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (!showCategoryOverview || !visibleCategories.length) && (
                     <div className="pos-menu-empty">
                       <Package size={32} />
                       <h3>{search.trim() ? "Товар не найден" : openedCategory ? "В этой категории пока нет товаров" : "В этом разделе пока нет товаров"}</h3>
-                      <button type="button" onClick={() => { setSearch(""); setOpenedCategory(null); setSelectedSectionId("all"); setCategoriesExpanded(true); }} className="pos-button">Всё меню</button>
+                      <button type="button" onClick={() => { setSearch(""); setOpenedCategory(null); setSelectedSectionId("all"); }} className="pos-button">Всё меню</button>
                     </div>
                   )}
                 </>

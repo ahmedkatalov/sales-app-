@@ -1,0 +1,49 @@
+.android-demo #root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--page-bg);
+}
+.demo-strip {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left));
+  gap: .6rem;
+  color: var(--text-muted);
+  background: var(--surface);
+  border-bottom: 1px solid var(--ui-rule);
+  font-size: .76rem;
+}
+.demo-strip strong { color: var(--ui-accent); font-size: .85rem; }
+.demo-strip button {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 44px;
+  margin-left: auto;
+  color: var(--text);
+  font-weight: 600;
+  touch-action: manipulation;
+}
+.demo-strip + .pos-shell { padding-top: .5rem; }
+.demo-strip + .pos-shell .pos-printer-tools { display: none; }
+.demo-notice:not(:empty) {
+  position: fixed;
+  z-index: 9999;
+  top: max(env(safe-area-inset-top), 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(94vw, 26rem);
+  padding: .8rem 1rem;
+  border-radius: var(--ui-radius);
+  background: var(--ui-primary-bg);
+  color: var(--ui-primary-ink);
+  text-align: center;
+  font-size: .875rem;
+  font-weight: 600;
+  pointer-events: none;
+}

@@ -9,7 +9,10 @@ import tailwindcss from '@tailwindcss/vite'
 // одновременно с переходом на HTTPS). Локально (http) остаётся обычный ws — ничего не ломаем.
 const publicWss = process.env.HMR_PUBLIC_WSS === '1'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  build: mode === 'android' ? {
+    rollupOptions: { input: ['index.html', 'demo.html'] },
+  } : {},
   plugins: [
     tailwindcss(),
     react()
@@ -48,5 +51,4 @@ export default defineConfig({
       }
     }
   }
-})
- 
+}))

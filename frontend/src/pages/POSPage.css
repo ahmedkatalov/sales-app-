@@ -91,13 +91,6 @@
 .pos-sections button:hover { color: var(--text); background: var(--pos-hover); }
 .pos-sections button[aria-pressed="true"] { color: var(--pos-action-ink); background: var(--pos-action); }
 .pos-sections button:focus-visible { outline-offset: -3px; }
-.pos-menu-heading h2 .pos-category-toggle, .pos-products-heading { display: inline-flex; align-items: center; gap: .55rem; font-size: 1rem; letter-spacing: -.025em; font-weight: 610; }
-.pos-category-toggle { min-height: var(--pos-control); }
-.pos-category-toggle svg { color: var(--text-muted); }
-.pos-category-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
-.pos-category-toggle span, .pos-products-heading span { font-size: .8rem; font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.pos-products-heading { margin-block: .2rem .7rem; }
-.pos-category-grid + .pos-products-heading { margin-top: 1.2rem; }
 .pos-menu-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: calc(var(--spacing) * 2.5); flex-shrink: 0; }
 .pos-menu-heading h2 { font-size: 1.05rem; font-weight: 620; letter-spacing: -.025em; overflow-wrap: anywhere; }
 .pos-menu-context { display: flex; align-items: center; gap: .8rem; min-width: 0; }
@@ -145,7 +138,6 @@
 .pos-menu-empty h3 { font-size: 1rem; color: var(--text); font-weight: 550; }
 .pos-menu-empty p { font-size: .8rem; max-width: 25rem; line-height: 1.6; }
 .pos-extras { display: flex; align-items: center; gap: .75rem; margin-bottom: .85rem; }
-.pos-category-grid + .pos-extras { margin-block: var(--pos-gap); }
 .pos-extras h3 { font-size: .8rem; color: var(--text-muted); font-weight: 550; }
 .pos-extras > div { display: flex; gap: .5rem; overflow-x: auto; scrollbar-width: thin; min-width: 0; }
 .pos-extras button { display: flex; flex: none; align-items: center; gap: .5rem; padding: .55rem .75rem; min-height: var(--pos-control); border: 1px solid var(--pos-rule); border-radius: var(--pos-radius); background: var(--pos-panel); font-size: .78rem; }
@@ -313,8 +305,6 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
   .pos-category-card { min-height: 3.9rem; padding: .55rem .6rem; }
   .pos-category-copy strong { font-size: .85rem; }
   .pos-category-copy small { margin-top: .12rem; }
-  .pos-category-grid + .pos-extras { margin-block: .55rem; }
-  .pos-products-heading { margin-block: .15rem .5rem; }
 }
 @media (min-width: 761px) and (max-width: 1350px) and (max-height: 820px) {
   .pos-product { padding: .6rem; }

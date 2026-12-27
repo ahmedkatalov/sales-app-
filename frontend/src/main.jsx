@@ -1,3 +1,4 @@
+import { isNativeApp, printNative } from "./utils/nativeTools";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import AppRouter from "./router/AppRouter";
@@ -7,6 +8,7 @@ import "./pwa"; // регистрация сервис-воркера + пере
 
 // Применяем сохранённое оформление до рендера (движок тем).
 initAppearance();
+if (isNativeApp()) window.print = () => printNative();
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>

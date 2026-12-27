@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { createAndroidPrinter } from "./androidPrinter.js";
 import { getReceiptExportSettings } from "./receiptExport.js";
 
 const usb = globalThis.navigator?.usb;
@@ -28,8 +29,9 @@ const approvedDevices = new Map();
 const deniedModels = new Set();
 const detachedDevices = new WeakSet();
 let autoReconnectEnabled = false;
+const android = createAndroidPrinter("usb", () => snapshot, update);
 let snapshot = {
-  supported: typeof usb?.requestDevice === "function",
+  supported: Boolean(android) || typeof usb?.requestDevice === "function",
   status: "disconnected",
   model: null,
   deviceName: "",
@@ -148,6 +150,7 @@ function release(active, error = "") {
 }
 
 export function disconnectP83UsbPrinter({ pauseReconnect = false, model = connection?.model ?? getSelectedUsbModel() } = {}) {
+  if (android) return android.disconnect(pauseReconnect);
   const remembered = rememberedDevices.get(model);
   if (pauseReconnect && remembered) {
     remembered.autoReconnect = false;
@@ -162,6 +165,7 @@ export function disconnectP83UsbPrinter({ pauseReconnect = false, model = connec
 export function connectP83UsbPrinter(model = "p83", { chooseDevice = false } = {}) {
   const profile = profiles.get(model);
   if (!profile) return Promise.resolve(false);
+  if (android) return android.connect(model, chooseDevice);
   deniedModels.delete(model);
   return connectUsbPrinter(
     model,
@@ -283,6 +287,7 @@ function canRestoreUsbPrinter(model) {
 export async function restoreP83UsbPrinter(connectedDevice) {
   const model = getSelectedUsbModel();
   if (!autoReconnectEnabled || !snapshot.supported || !model || globalThis.document?.hidden) return false;
+  if (android) return android.restore(model);
   if (snapshot.status === "connected" && connection?.model === model && connection.device?.opened) {
     reportRestore(model, "ready");
     return true;
@@ -325,6 +330,7 @@ export function setP83UsbAutoReconnect(enabled) {
 }
 
 export async function sendP83UsbPrinterData(data, model = "p83") {
+  if (android) return android.send(data, model);
   const active = connection;
   if (active?.model !== model || !active.device?.opened || active.endpoint == null) {
     throw new Error("Сначала подключите принтер по USB.");
@@ -356,7 +362,7 @@ export async function sendP83UsbPrinterData(data, model = "p83") {
   }
 }
 
-if (snapshot.supported) {
+if (snapshot.supported && !android) {
   for (const [model, profile] of profiles) {
     try {
       const remembered = JSON.parse(globalThis.localStorage?.getItem(profile.selectionKey));
@@ -390,7 +396,13 @@ if (snapshot.supported) {
       release(connection, snapshot.printing ? interrupted : "Кабель принтера отключён.");
     }
   });
+}
+
+if (snapshot.supported) {
   globalThis.document?.addEventListener("visibilitychange", () => {
-    if (!document.hidden) void restoreP83UsbPrinter();
+    if (document.hidden) return;
+    const model = android && autoReconnectEnabled && getSelectedUsbModel();
+    if (model) void android.restore(model, true);
+    else void restoreP83UsbPrinter();
   });
 }

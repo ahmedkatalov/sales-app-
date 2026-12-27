@@ -1,3 +1,4 @@
+import { isNativeApp, saveNative } from '../utils/nativeTools';
 import WorkspaceHeading from "../components/WorkspaceHeading";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronRight, Copy, Download, Eye, EyeOff, Laptop, Monitor, Moon, Palette, Plus, RotateCcw, Search, Settings2, Shuffle, Smartphone, SwatchBook, Sun, Trash2, Undo2, Upload, Users, X } from 'lucide-react';
@@ -137,7 +138,9 @@ export default function AppearancePage({ preview = false, roleOverride, previewA
     e.target.value = '';
   };
   const download = () => {
-    const url = URL.createObjectURL(new Blob([transferText], { type: 'application/json;charset=utf-8' }));
+    const blob = new Blob([transferText], { type: 'application/json;charset=utf-8' });
+    if (isNativeApp()) return saveNative(blob, 'okvion-theme.json');
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a'); link.href = url; link.download = 'okvion-theme.json'; link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     status('JSON темы подготовлен для скачивания.');

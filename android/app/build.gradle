@@ -1,0 +1,40 @@
+plugins { id 'com.android.application' }
+
+// Keep any signing material outside the checkout. The release script signs with apksigner.
+android {
+    namespace 'ru.okvionsales.app'
+    compileSdk 36
+    buildToolsVersion '35.0.0'
+    defaultConfig {
+        applicationId 'ru.okvionsales.app'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '1.0.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/web')
+}
+
+def webDir = rootProject.file('../frontend')
+def bundleWeb = tasks.register('bundleWeb', Exec) {
+    workingDir webDir
+    commandLine 'npm', 'run', 'build', '--', '--mode', 'android', '--outDir',
+            layout.buildDirectory.dir('generated/web/www').get().asFile.absolutePath, '--emptyOutDir'
+    environment 'VITE_API_URL', '/api'
+    inputs.files(fileTree(webDir) {
+        include 'src/**', 'public/**', '*.html', 'package*.json', 'vite.config.js'
+    })
+    outputs.dir layout.buildDirectory.dir('generated/web/www')
+}
+tasks.named('preBuild').configure { dependsOn bundleWeb }
+
+dependencies {
+    implementation "androidx.core:core:1.17.0"
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.2.20"
+    implementation "androidx.profileinstaller:profileinstaller:1.4.0"
+    implementation 'androidx.webkit:webkit:1.14.0'
+}

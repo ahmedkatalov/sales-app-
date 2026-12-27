@@ -1,3 +1,4 @@
+import { isNativeApp, saveNative } from "./nativeTools.js";
 import { useSyncExternalStore } from "react";
 
 const SETTINGS_KEY = "okvion_receipt_export";
@@ -41,6 +42,7 @@ export function setReceiptExportSettings(settings) {
 }
 
 export function downloadReceiptPdf(blob, filename) {
+  if (isNativeApp()) return saveNative(blob, filename);
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

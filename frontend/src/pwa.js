@@ -7,6 +7,7 @@ let deferredPrompt = null;
 
 export function isStandalone() {
   return (
+    import.meta.env.MODE === 'android' ||
     window.matchMedia('(display-mode: standalone)').matches ||
     window.matchMedia('(display-mode: minimal-ui)').matches ||
     window.navigator.standalone === true // iOS Safari
@@ -54,7 +55,7 @@ if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('pwa:installed'));
   });
 
-  if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
+  if (import.meta.env.MODE !== 'android' && 'serviceWorker' in navigator && window.location.protocol === 'https:') {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('/sw.js').catch(() => { /* тихо игнорируем */ });
     });

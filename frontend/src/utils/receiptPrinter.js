@@ -6,14 +6,16 @@ import {
   connectP83UsbPrinter, disconnectP83UsbPrinter, getP83UsbPrinterSnapshot, sendP83UsbPrinterData, useP83UsbPrinter,
 } from "./p83UsbPrinter";
 import { useReceiptPrinterSettings } from "./receiptExport";
+import { isNativeApp } from "./nativeTools.js";
 
+const nativeApp = isNativeApp();
 export const RECEIPT_PRINTER_MODES = [
   { value: "browser", label: "Системная печать", printer: "browser", transport: "bluetooth" },
-  { value: "ble-escpos", label: "ESC/POS · Bluetooth LE", printer: "system", transport: "bluetooth" },
+  { value: nativeApp ? "classic-escpos" : "ble-escpos", label: nativeApp ? "ESC/POS · Bluetooth Classic" : "ESC/POS · Bluetooth LE", printer: "system", transport: "bluetooth" },
   { value: "usb-escpos", label: "ESC/POS · USB", printer: "usb-escpos", transport: "usb" },
   { value: "p83-bluetooth", label: "Xprinter P83 · Bluetooth", printer: "p83", transport: "bluetooth" },
   { value: "p83-usb", label: "Xprinter P83 · USB", printer: "p83", transport: "usb" },
-];
+].filter(mode => !nativeApp || mode.value !== "p83-bluetooth");
 
 export function useReceiptPrinter() {
   const settings = useReceiptPrinterSettings();

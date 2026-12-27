@@ -2,6 +2,7 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Bluetooth, Check, Printer, Usb } from "lucide-react";
 import { disconnectBluetoothPrinter, restoreBluetoothPrinter } from "../utils/bluetoothPrinter";
+import { isNativeApp } from "../utils/nativeTools.js";
 import { encodeBluetoothPrinterTest, getReceiptPaperWidth, setReceiptPaperWidth } from "../utils/receiptRaster";
 import { encodeP83PrinterTest, encodeP83UsbPrinterTest } from "../utils/p83Receipt";
 import { disconnectP83UsbPrinter, restoreP83UsbPrinter } from "../utils/p83UsbPrinter";
@@ -18,6 +19,7 @@ const formatOptions = [
 ];
 
 export default function PrinterConnection() {
+  const nativeApp = isNativeApp();
   const printer = useReceiptPrinter();
   const { active, busy, connected, connecting, isP83, isUsb, method, mode, settings, state, stateLabel, systemPrint } = printer;
   const [paperWidth, setPaperWidth] = useState(getReceiptPaperWidth);
@@ -37,12 +39,15 @@ export default function PrinterConnection() {
       ? isP83
         ? "Подключите включённый P83 кабелем передачи данных. Он может отображаться как USB Composite Device."
         : "Подключите принтер, который поддерживает ESC/POS по USB."
-      : "Включите принтер и выберите его в списке Bluetooth. Если канал занят, закройте другие программы печати.";
+      : nativeApp
+        ? "Сначала выполните сопряжение в настройках Bluetooth на Android. Затем нажмите «Подключить по Bluetooth» и выберите принтер из списка сопряжённых устройств."
+        : "Включите принтер и выберите его в списке Bluetooth. Если канал занят, закройте другие программы печати.";
 
-  function changeMode(event) {
+  async function changeMode(event) {
     const next = RECEIPT_PRINTER_MODES.find(({ value }) => value === event.target.value);
-    disconnectBluetoothPrinter();
-    void disconnectP83UsbPrinter();
+    const closing = [disconnectBluetoothPrinter(), disconnectP83UsbPrinter()];
+    // Both native transports use a single worker, which accepts one command at a time.
+    if (nativeApp) await Promise.all(closing);
     setReceiptExportSettings({
       printer: next.printer,
       transport: next.transport,
@@ -132,7 +137,7 @@ export default function PrinterConnection() {
       {!systemPrint && active.supported && !connected && <button type="button" className="workspace-primary" disabled={busy || testing} onClick={() => connect()}>
         <ConnectionIcon size={16} />{connecting ? "Подключаем…" : `Подключить по ${method}`}
       </button>}
-      {!systemPrint && active.supported && (connected || active.error) && <button type="button" className="printer-connection-button" disabled={busy || testing} onClick={() => connect(true)}>
+      {!systemPrint && active.supported && (connected || (!nativeApp && active.error)) && <button type="button" className="printer-connection-button" disabled={busy || testing} onClick={() => connect(true)}>
         {connected ? "Выбрать другой принтер" : "Выбрать принтер заново"}
       </button>}
       {connected && <button type="button" className="printer-connection-button" disabled={busy || testing} onClick={disconnect}>Отключить</button>}
@@ -142,7 +147,9 @@ export default function PrinterConnection() {
       <summary>Совместимость и подключение</summary>
       <ul className="printer-connection-note">
         <li><strong>Системная печать.</strong> Принтер устанавливается в системе. Размер ленты в драйвере должен совпадать с форматом чека.</li>
-        <li><strong>ESC/POS.</strong> Для прямой печати нужен USB-интерфейс принтера или Bluetooth LE с профилем 18F0 / 2AF1. Для Xprinter P83 выберите его модель.</li>
+        <li><strong>ESC/POS.</strong> {nativeApp
+          ? "Поддерживаются USB и Bluetooth Classic (SPP). В приложении нет поддержки Bluetooth LE. Для Xprinter P83 выберите подключение по USB."
+          : "Для прямой печати нужен USB-интерфейс принтера или Bluetooth LE с профилем 18F0 / 2AF1. Для Xprinter P83 выберите его модель."}</li>
         <li><strong>USB на Android.</strong> Включите принтер, используйте кабель передачи данных и OTG, если он нужен телефону.</li>
         <li><strong>Повторный вход.</strong> Okvion восстанавливает ранее разрешённое подключение. После отзыва разрешения принтер нужно выбрать снова.</li>
       </ul>

@@ -128,6 +128,9 @@ export default function LoginPage({ onAuth, request = post, pendingStore = otpPe
         <div className="entry-resend">{secondsLeft > 0 ? <span>Новый код через {secondsLeft} сек.</span> : <button type="button" className="entry-text-button" onClick={resendCode} disabled={busy}>Отправить код ещё раз</button>}</div>
         <button type="button" className="entry-text-button entry-back" disabled={busy} onClick={changeCredentials}><ArrowLeft size={15} />Изменить данные входа</button>
       </form>}
+      {import.meta.env.MODE === 'android' && step === 'credentials' && !busy && (
+        <a className="entry-secondary w-full mt-3" href="https://demo.okvionsales.ru/">Открыть демо-кассу</a>
+      )}
       <div className="entry-help"><strong>{step === 'otp' ? 'Письмо не пришло?' : 'Нужен доступ?'}</strong>{step === 'otp' ? 'Проверьте папку «Спам» и почту, привязанную к логину.' : 'Обратитесь к владельцу аккаунта.'}</div>
     </section>
   </EntryLayout>;

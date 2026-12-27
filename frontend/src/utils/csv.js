@@ -1,3 +1,4 @@
+import { isNativeApp, saveNative } from "./nativeTools.js";
 import { num } from "./format";
 
 // Экспорт CSV для русского Excel: UTF-8 BOM + запятая как десятичный разделитель,
@@ -15,6 +16,7 @@ export const csvNum = (value) => `"${String(num(value)).replace(".", ",")}"`;
 export const downloadCsv = (filename, rows) => {
   const csv = rows.map((r) => r.join(";")).join("\n");
   const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" });
+  if (isNativeApp()) return saveNative(blob, filename);
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
