@@ -93,6 +93,10 @@ test("после обрыва станция сообщает о неопред�
   await pollStation("id", () => false, () => { sends++; });
   assert.equal(sends, 1);
   assert.equal(finish.at(-1).status, "failed");
+  await pollStation("id", () => true, async () => ({ idleConfirmed: false }));
+  assert.equal(finish.at(-1).status, "unknown");
+  await pollStation("id", () => true, async () => ({ idleConfirmed: true }));
+  assert.equal(finish.at(-1).status, "sent");
 });
 
 test("во время долгой печати станция лишь продлевает соединение", async t => {

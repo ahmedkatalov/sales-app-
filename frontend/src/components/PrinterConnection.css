@@ -171,6 +171,8 @@
 .printer-connection-result, .printer-connection-error { font-size: .82rem; line-height: 1.45; }
 .printer-connection-result { display: flex; align-items: center; gap: .48rem; color: var(--color-emerald-400); }
 .printer-connection-result svg { flex: none; }
+.printer-connection-result[data-warning="true"] { color: var(--text); }
+.printer-connection-result[data-warning="true"] svg { color: var(--color-amber-400); }
 .printer-connection-error { color: var(--color-rose-400); }
 @container (max-width: 410px) {
   .printer-connection-device:has(.printer-system-test) { flex-wrap: wrap; }

@@ -55,7 +55,7 @@ export function useReceiptPrinter() {
     stateLabel = station ? "Станция недоступна" : "Проверьте принтер";
   } else if (connected) {
     state = active.printing ? "printing" : "connected";
-    stateLabel = active.printing ? "Передаём чек…" : station ? "Станция в сети" : epson ? "Epson в сети" : `Подключён по ${driver.method}`;
+    stateLabel = active.printing ? active.progress || "Передаём чек…" : station ? "Станция в сети" : epson ? "Epson в сети" : `Подключён по ${driver.method}`;
   } else if (connecting) {
     state = "connecting";
     stateLabel = "Подключаем…";

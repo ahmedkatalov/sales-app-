@@ -9,7 +9,7 @@ import { epsonCommands, requestEpson } from "./epsonPrint.js";
 import { printAtStation } from "./receiptStation.js";
 import { paperDefaults } from "./printerModel.js";
 
-export function localTransport({ printer, transport }) {
+export function localTransport({ printer, transport, p83Compatible }) {
   if (printer === "serial") return {
     method: "COM", snapshot: getSerialPrinterSnapshot, restore: restoreSerialPrinter,
     connect: connectSerialPrinter, disconnect: disconnectSerialPrinter, send: sendSerialPrinterData,
@@ -23,7 +23,7 @@ export function localTransport({ printer, transport }) {
   if (printer === "system" || printer === "p83") return {
     method: "Bluetooth", snapshot: getBluetoothPrinterSnapshot, restore: restoreBluetoothPrinter,
     connect: options => connectBluetoothPrinter(printer, options), disconnect: disconnectBluetoothPrinter,
-    send: data => sendBluetoothPrinterData(data, printer),
+    send: data => sendBluetoothPrinterData(data, printer, { p83Compatible }),
   };
 }
 
@@ -36,10 +36,11 @@ function encodeLocal(settings, name, receipt, test) {
   if (settings.printer !== "p83") {
     return test ? encodeBluetoothPrinterTest(settings.paperWidth, settings) : encodeBluetoothReceipt(receipt, settings.paperWidth, settings);
   }
-  const usb = settings.transport === "usb";
-  return test
-    ? (usb ? encodeP83UsbPrinterTest : encodeP83PrinterTest)(settings.format, name)
-    : (usb ? encodeP83UsbReceipt : encodeP83Receipt)(receipt, settings.format, name);
+  if (settings.transport === "usb") {
+    return test ? encodeP83UsbPrinterTest(settings.format, name) : encodeP83UsbReceipt(receipt, settings.format, name);
+  }
+  return test ? encodeP83PrinterTest(settings.format, name, settings.p83Dpi)
+    : encodeP83Receipt(receipt, settings.format, name, settings.p83Dpi);
 }
 
 let busy = false;
@@ -81,7 +82,7 @@ export async function connectLocalPrinter(settings, { detect, chooseDevice = fal
     const automationCleared = !same && Boolean(settings.autoPrint || settings.stationId);
     setReceiptExportSettings({
       ...settings, printer: active.model, transport, deviceId: active.deviceId, deviceName: active.deviceName,
-      ...(!same && { autoPrint: false, stationId: "", cutPaper: false, compact80: false }),
+      ...(!same && { autoPrint: false, stationId: "", cutPaper: false, compact80: false, p83Dpi: 0, p83Compatible: false }),
       ...(detect && !same && paperDefaults(settings, active.model, active.deviceName)),
     });
     if (previous && previous.snapshot !== driver.snapshot) await previous.disconnect();
@@ -120,7 +121,7 @@ export async function printReceiptJob(settings, { receipt, test = false, automat
       if ((automatic || incoming) && !samePrinter(settings, active)) {
         throw new Error("Принтер изменился. Проверьте устройство и включите автоматическую печать заново.");
       }
-      await driver.send(encodeLocal(settings, active.deviceName, receipt, test));
+      return await driver.send(encodeLocal(settings, active.deviceName, receipt, test));
     }
   } finally {
     busy = false;

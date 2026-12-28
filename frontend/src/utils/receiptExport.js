@@ -42,6 +42,8 @@ function normalize(saved) {
     baudRate: SERIAL_RATES.includes(saved?.baudRate) ? saved.baudRate : 9600,
     paperWidth: [58, 80].includes(saved?.paperWidth) ? saved.paperWidth : legacyWidth(),
     compact80: saved?.compact80 === true,
+    p83Dpi: [203, 300].includes(saved?.p83Dpi) ? saved.p83Dpi : 0,
+    p83Compatible: saved?.p83Compatible === true,
     cutPaper: saved?.cutPaper === true,
     deviceId: typeof saved?.deviceId === "string" ? saved.deviceId : "",
     deviceName: typeof saved?.deviceName === "string" ? saved.deviceName : "",

@@ -16,6 +16,7 @@ const deliveryText = {
   pending: "Отправка данных ещё не подтверждена.",
   blocked: "Эта покупка была отправлена на другой адрес программы. Проверьте её в программе выдачи чеков.",
 };
+const noConfirmation = "P83 не подтвердил завершение печати. Проверьте ленту перед повтором.";
 
 export default function PurchaseReceiptDialog({ saleId, initialReceipt = null, onClose }) {
   const [receipt, setReceipt] = useState(initialReceipt);
@@ -36,9 +37,10 @@ export default function PurchaseReceiptDialog({ saleId, initialReceipt = null, o
   const path = `/sales/${saleId}/receipt`;
   const mounted = useRef(false);
   const started = useRef(false);
-  const finishAutomatic = useEffectEvent(() => {
-    window.notify?.(`Чек №${saleId} передан на принтер`, "success");
-    onClose();
+  const finishAutomatic = useEffectEvent(report => {
+    if (report?.idleConfirmed === false) window.notify?.(`Чек №${saleId} передан. ${noConfirmation}`, "warning");
+    else if (mounted.current) window.notify?.(`Чек №${saleId} передан на принтер`, "success");
+    if (mounted.current) onClose();
   });
 
   useEffect(() => {
@@ -46,9 +48,7 @@ export default function PurchaseReceiptDialog({ saleId, initialReceipt = null, o
     mounted.current = true;
     if (!started.current) {
       started.current = true;
-      printPaidReceipt(checkout.settings, checkout.initialReceipt).then(() => {
-        if (mounted.current) finishAutomatic();
-      }).catch(failure => {
+      printPaidReceipt(checkout.settings, checkout.initialReceipt).then(finishAutomatic).catch(failure => {
         const message = `Оплата прошла. Чек №${saleId}. ${failure.message || "Проверьте принтер."}`;
         if (mounted.current) {
           setError(message);
@@ -86,8 +86,8 @@ export default function PurchaseReceiptDialog({ saleId, initialReceipt = null, o
     setError("");
     setPrintFeedback("");
     try {
-      await printReceiptJob(settings, { receipt });
-      setPrintFeedback(success);
+      const report = await printReceiptJob(settings, { receipt });
+      setPrintFeedback(report?.idleConfirmed === false ? noConfirmation : success);
     } catch (failure) {
       setError(failure.message || "Не удалось отправить чек на принтер.");
     } finally {
@@ -130,7 +130,7 @@ export default function PurchaseReceiptDialog({ saleId, initialReceipt = null, o
       {error && <p className="purchase-receipt-status is-error" role="alert">{error}</p>}
       {printFeedback && <p className="purchase-receipt-status" role="status">{printFeedback}</p>}
       {!systemPrint && !error && !printFeedback && <p className="purchase-receipt-status" role="status">
-        {printing ? "Отправляем чек…" : printer.error || printer.stateLabel}{!printing && printer.connected && active.deviceName ? ` · ${active.deviceName}` : ""}
+        {printing ? active.progress || "Отправляем чек…" : printer.error || printer.stateLabel}{!printing && printer.connected && active.deviceName ? ` · ${active.deviceName}` : ""}
       </p>}
       {!receipt && !error && <p className="purchase-receipt-status" role="status">Загружаем покупку…</p>}
       {receipt && <>

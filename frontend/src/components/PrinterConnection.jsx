@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bluetooth, Check, ChevronRight, Download, Network, Printer, Share, Usb } from "lucide-react";
+import { Bluetooth, Check, ChevronRight, CircleAlert, Download, Network, Printer, Share, Usb } from "lucide-react";
 import { isNativeApp } from "../utils/nativeTools.js";
 import { get } from "../api";
 import { canShareReceiptPdf, downloadReceiptPdf, getReceiptExportSettings, isAppleMobile, SERIAL_RATES, setReceiptExportSettings, shareReceiptPdf } from "../utils/receiptExport";
 import { buildTestReceiptPdf } from "../utils/receiptPdf";
+import { p83BluetoothDpi } from "../utils/p83Receipt";
 import { RECEIPT_PRINTER_MODES, receiptPrintStyle, useReceiptPrinter } from "../utils/receiptPrinter";
 import { connectLocalPrinter, isPrinterBusy, localTransport, printReceiptJob } from "../utils/receiptPrintJob";
 import { checkPrinterNetwork } from "../utils/printerService";
@@ -92,7 +93,7 @@ export default function PrinterConnection({ issuance }) {
       if (settings !== getReceiptExportSettings()) return;
       const format = next.printer === "epson" ? "80" : next.printer === "p83" && settings.format === "58" ? "a4" : settings.format;
       setAddress(settings.epsonHost);
-      setReceiptExportSettings({ ...settings, ...next, format, autoPrint: false, stationId: "", deviceId: "", deviceName: "" });
+      setReceiptExportSettings({ ...settings, ...next, format, autoPrint: false, stationId: "", deviceId: "", deviceName: "", p83Dpi: 0, p83Compatible: false });
       setChoosing(false);
       await localTransport(next)?.restore();
     } finally { setChanging(false); }
@@ -129,8 +130,12 @@ export default function PrinterConnection({ issuance }) {
     if (systemPrint) return setSystemTest(true);
     setTesting(true);
     try {
-      await printReceiptJob(settings, { test: true });
-      setFeedback({ text: "Пробный чек передан. Проверьте ленту." });
+      const report = await printReceiptJob(settings, { test: true });
+      if (isP83 && !isUsb && report) {
+        const seconds = (report.elapsedMs / 1000).toLocaleString("ru-RU", { maximumFractionDigits: 1 });
+        const note = report.idleConfirmed ? "Проверьте ленту." : "P83 не подтвердил завершение печати. Проверьте ленту перед повтором.";
+        setFeedback({ text: `Пробный чек передан за ${seconds} с. ${note}`, warning: !report.idleConfirmed });
+      } else setFeedback({ text: "Пробный чек передан. Проверьте ленту." });
     } catch (failure) {
       setFeedback({ error: failure.message || "Не удалось отправить пробный чек." });
     } finally { setTesting(false); }
@@ -244,7 +249,9 @@ export default function PrinterConnection({ issuance }) {
     </label>}
     {(station || epson || serial || systemPrint && !canDetect) && <p className="printer-connection-note">{guidance(printer)}</p>}
     {epson && connected && network.message && <p className="printer-connection-note">{network.message}</p>}
-    {feedback?.text && connected && <p className="printer-connection-result" role="status"><Check size={16} />{feedback.text}</p>}
+    {feedback?.text && connected && <p className="printer-connection-result" data-warning={feedback.warning} role="status">
+      {feedback.warning ? <CircleAlert size={16} /> : <Check size={16} />}{feedback.text}
+    </p>}
 
     <div className="printer-connection-actions">
       {(systemPrint && !canDetect || connected && !edited) && <button type="button" className="workspace-primary" disabled={busy} onClick={testPrinter}>
@@ -270,6 +277,26 @@ export default function PrinterConnection({ issuance }) {
         description={receiverNote} onChange={enabled => changeAutomation({ stationId: enabled ? printerId() : "" })} />}
     </div>}
 
+    {isP83 && !isUsb && <details className="printer-connection-help">
+      <summary>Печать P83 по Bluetooth</summary>
+      <div className="printer-connection-manual">
+        <label className="printer-connection-paper">
+          Разрешение принтера
+          <select value={settings.p83Dpi} disabled={busy} onChange={event => {
+            setReceiptExportSettings({ ...settings, p83Dpi: Number(event.target.value) });
+            setFeedback(null);
+          }}>
+            <option value="0">Авто · {p83BluetoothDpi(active.deviceName || settings.deviceName)} dpi</option>
+            <option value="203">203 dpi</option>
+            <option value="300">300 dpi</option>
+          </select>
+        </label>
+        <p className="printer-connection-note">Если текст смещён или обрезается, выберите разрешение, указанное на принтере.</p>
+        <PrinterToggle label="Режим совместимости" checked={settings.p83Compatible} disabled={busy}
+          description="Если пропадают строки, попробуйте передачу меньшими порциями. Печать может занять больше времени."
+          onChange={p83Compatible => { setReceiptExportSettings({ ...settings, p83Compatible }); setFeedback(null); }} />
+      </div>
+    </details>}
     <details className="printer-connection-help">
       <summary>Другие способы</summary>
       <div className="printer-connection-manual">

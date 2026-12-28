@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { createAndroidPrinter } from "./androidPrinter.js";
 import { getReceiptExportSettings } from "./receiptExport.js";
 import { printerIO } from "./printerTimeout.js";
+import { sendP83Frames } from "./p83BluetoothJob.js";
 import { p83Model } from "./printerModel.js";
 
 const escPos = {
@@ -15,15 +16,6 @@ const p83 = {
   notify: "0000ff01-0000-1000-8000-00805f9b34fb",
   flowControl: "0000ff03-0000-1000-8000-00805f9b34fb",
 };
-const p83StatusRequest = Uint8Array.of(0x64, 0x10, 0, 0, 0, 0, 0, 0, 0, 0x9b);
-const p83BatchProbe = Uint8Array.of(...p83StatusRequest, ...p83StatusRequest);
-const p83StatusReply = 0xff;
-const p83StatusTimeout = 700;
-const p83RasterCommand = 0x03;
-// Astra reports physical printing, cutting and feeding separately from queue flags.
-const p83MotionFlags = 0x07;
-const p83MotionTimeout = 5000;
-const p83StatusInterval = 350;
 // Fits the payload of the minimum BLE ATT MTU.
 const chunkSize = 20;
 const unavailable = "Этот браузер не может подключиться к BLE-принтеру.";
@@ -148,7 +140,7 @@ function release(active, error = "") {
   if (connection !== active) return;
   connection = null;
   closeLink(active);
-  update({ status: "disconnected", model: null, deviceId: "", deviceName: "", printing: false, error });
+  update({ status: "disconnected", model: null, deviceId: "", deviceName: "", printing: false, progress: "", error });
 }
 
 export function disconnectBluetoothPrinter({ pauseReconnect = false } = {}) {
@@ -419,181 +411,23 @@ function requireConnection(active) {
   if (connection !== active || !active.device.gatt.connected) throw new Error(interrupted);
 }
 
-function negotiatedWriteSize(active) {
-  const size = active.device.gatt.maxWriteWithoutResponseSize;
-  return Number.isInteger(size) && size >= chunkSize ? Math.min(size, 512) : null;
-}
-
-async function writePrinterFrame(active, bytes) {
-  const maxChunk = active.model === "p83"
-    ? (active.withResponse ? 512 : negotiatedWriteSize(active) ?? chunkSize)
-    : chunkSize;
-  for (let offset = 0; offset < bytes.length; offset += maxChunk) {
+async function writeEscPosFrame(active, bytes) {
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
     requireConnection(active);
-    const chunk = bytes.subarray(offset, offset + maxChunk);
+    const chunk = bytes.subarray(offset, offset + chunkSize);
     try {
       if (active.withResponse) await printerIO(active.channel.writeValueWithResponse(chunk));
       else await printerIO(active.channel.writeValueWithoutResponse(chunk));
     } catch (error) {
       throw new Error(interrupted, { cause: error });
     }
-    // Keep fast writes from overflowing small printer buffers.
-    if (!active.withResponse && (active.model === "p83" || offset + maxChunk < bytes.length)) {
+    if (!active.withResponse && offset + chunkSize < bytes.length) {
       await new Promise(resolve => setTimeout(resolve, 8));
     }
   }
 }
 
-async function writeP83Frames(active, frames) {
-  for (let first = 0; first < frames.length;) {
-    let end = first + 1;
-    let length = frames[first].length;
-    // Keep job boundaries and paper-feed commands in their own acknowledged writes.
-    const batchSize = frames[first][1] === p83RasterCommand ? active.batchSize : 0;
-    while (end < frames.length && frames[end][1] === p83RasterCommand && length + frames[end].length <= batchSize) {
-      length += frames[end].length;
-      end += 1;
-    }
-    if (end === first + 1) {
-      await writePrinterFrame(active, frames[first]);
-    } else {
-      const batch = new Uint8Array(length);
-      let offset = 0;
-      for (let index = first; index < end; index += 1) {
-        batch.set(frames[index], offset);
-        offset += frames[index].length;
-      }
-      requireConnection(active);
-      try {
-        await printerIO(active.channel.writeValueWithResponse(batch));
-      } catch (error) {
-        // GATT rejected the length without applying the write. Only this error is safe to retry.
-        if (error?.name !== "InvalidModificationError") throw new Error(interrupted, { cause: error });
-        active.batchSize = 0;
-        continue;
-      }
-    }
-    first = end;
-  }
-}
-
-async function readP83Statuses(active, probeBatching = false) {
-  const characteristic = active.notifications;
-  const statuses = [];
-  let packet = new Uint8Array();
-  let timer;
-  let finish;
-  const response = new Promise((resolve) => { finish = resolve; });
-  const onData = (event) => {
-    const value = event.target.value;
-    if (!value?.byteLength) return;
-    const chunk = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    const next = new Uint8Array(packet.length + chunk.length);
-    next.set(packet);
-    next.set(chunk, packet.length);
-    packet = next;
-    while (packet.length >= 5) {
-      const start = packet.indexOf(0x64);
-      if (start !== 0) {
-        packet = packet.subarray(start < 0 ? packet.length : start);
-        continue;
-      }
-      const payloadLength = packet[3] | (packet[4] << 8);
-      if (payloadLength > 128) {
-        packet = packet.subarray(1);
-        continue;
-      }
-      const frameLength = payloadLength + 10;
-      if (packet.length < frameLength) return;
-      if (packet[frameLength - 1] !== 0x9b) {
-        packet = packet.subarray(1);
-        continue;
-      }
-      // Other printer notifications can arrive before the status reply.
-      if (packet[1] === p83StatusReply && payloadLength >= 3) {
-        statuses.push({ activity: packet[5], faults: packet[7] });
-        if (statuses.length === (probeBatching ? 2 : 1)) {
-          finish(statuses);
-          return;
-        }
-      }
-      packet = packet.subarray(frameLength);
-    }
-  };
-  characteristic.addEventListener("characteristicvaluechanged", onData);
-  active.cancelStatusRead = () => finish(statuses);
-  try {
-    // Older firmware may omit the reply. A missing reply does not confirm print success.
-    timer = setTimeout(active.cancelStatusRead, p83StatusTimeout);
-    await writePrinterFrame(active, probeBatching ? p83BatchProbe : p83StatusRequest);
-    return await response;
-  } finally {
-    clearTimeout(timer);
-    characteristic.removeEventListener("characteristicvaluechanged", onData);
-    active.cancelStatusRead = null;
-  }
-}
-
-function checkP83Faults(status, afterSending = false) {
-  if (!status) return;
-  const retry = afterSending
-    ? "Перед повтором проверьте, вышел ли чек полностью."
-    : "Затем повторите печать.";
-  if (status.faults & 1) throw new Error(`Закройте крышку принтера P83. ${retry}`);
-  if (status.faults & 8) throw new Error(`Вставьте бумагу в P83. ${retry}`);
-  if (status.faults & 4) throw new Error(`P83 перегрелся. Дайте ему остыть. ${retry}`);
-}
-
-function hasP83Motion(status) {
-  return Boolean(status?.activity & p83MotionFlags);
-}
-
-async function waitForP83Idle(active, status) {
-  checkP83Faults(status);
-  const deadline = Date.now() + p83MotionTimeout;
-  while (hasP83Motion(status)) {
-    if (Date.now() >= deadline) {
-      throw new Error("P83 всё ещё сообщает о печати или подаче бумаги. Проверьте принтер перед повтором.");
-    }
-    await new Promise(resolve => setTimeout(resolve, p83StatusInterval));
-    const [latest] = await readP83Statuses(active);
-    requireConnection(active);
-    status = latest ?? status;
-    checkP83Faults(status);
-  }
-  return status;
-}
-
-async function sendP83Frames(active, frames) {
-  const probeBatching = active.withResponse && active.batchSize === undefined;
-  let statuses;
-  try {
-    statuses = await readP83Statuses(active, probeBatching);
-  } catch (error) {
-    if (!probeBatching || error.cause?.name !== "InvalidModificationError") throw error;
-    requireConnection(active);
-    active.batchSize = 0;
-    statuses = await readP83Statuses(active);
-  }
-  if (probeBatching) {
-    // Two harmless replies confirm this printer accepts adjacent Astra frames in one GATT write.
-    active.batchSize = statuses.length === 2 ? negotiatedWriteSize(active) ?? 244 : 0;
-  }
-  requireConnection(active);
-  const status = await waitForP83Idle(active, statuses.at(-1));
-  await writeP83Frames(active, frames);
-  if (status) {
-    const [after] = await readP83Statuses(active);
-    checkP83Faults(after, true);
-    if (hasP83Motion(after)) {
-      await new Promise(resolve => setTimeout(resolve, 450));
-      const [followUp] = await readP83Statuses(active);
-      checkP83Faults(followUp, true);
-    }
-  }
-}
-
-export async function sendBluetoothPrinterData(data, model = "system") {
+export async function sendBluetoothPrinterData(data, model = "system", options = {}) {
   if (android) return android.send(data, model);
   const active = connection;
   if (snapshot.status === "connecting") throw new Error("Дождитесь подключения принтера.");
@@ -608,15 +442,23 @@ export async function sendBluetoothPrinterData(data, model = "system") {
     throw new Error("Не удалось подготовить чек к печати.");
   }
 
-  update({ printing: true, error: "" });
+  update({ printing: true, progress: "", error: "" });
   try {
-    if (model === "p83") await sendP83Frames(active, frames);
-    else for (const frame of frames) await writePrinterFrame(active, frame);
+    let result;
+    if (model === "p83") {
+      result = await sendP83Frames(active, frames, {
+        compatible: options.p83Compatible,
+        interrupted,
+        check: () => requireConnection(active),
+        progress: value => { if (connection === active) update({ progress: value }); },
+      });
+    } else for (const frame of frames) await writeEscPosFrame(active, frame);
     requireConnection(active);
+    return result;
   } catch (error) {
     if (!active.device.gatt.connected || error.message === interrupted) release(active, interrupted);
     throw error;
   } finally {
-    if (connection === active) update({ printing: false });
+    if (connection === active) update({ printing: false, progress: "" });
   }
 }

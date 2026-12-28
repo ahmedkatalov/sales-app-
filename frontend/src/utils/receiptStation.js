@@ -53,8 +53,8 @@ export async function pollStation(stationId, canPrint, send) {
   let failure;
   if (canPrint() && (job.test || job.receipt?.saleId === job.saleId)) {
     try {
-      await send(job);
-      status = "sent";
+      const report = await send(job);
+      status = report?.idleConfirmed === false ? "unknown" : "sent";
     } catch (error) {
       // The printer may have consumed some or all bytes before the connection dropped.
       status = "unknown";
