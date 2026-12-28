@@ -2,7 +2,7 @@
   "id": "/?source=pwa",
   "name": "Okvion Sales — Касса и склад",
   "short_name": "Okvion Sales",
-  "description": "Касса, склад, долги, расходы и аналитика кофейни — в одном приложении.",
+  "description": "Okvion Sales — касса, склад и аналитика продаж для вашего бизнеса.",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",

@@ -1,4 +1,5 @@
 import { renderReceiptCanvases, renderTestReceiptCanvases } from "./receiptRaster.js";
+import { p83Model } from "./printerModel.js";
 
 const HEAD_WIDTH_MM = 216;
 const RENDER_DOTS_PER_MM = 8;
@@ -22,7 +23,7 @@ function command(operation, payload, flags = 0) {
 
 function getModel(name, viaUsb) {
   const advertised = (name ?? "").toUpperCase();
-  const model = advertised.match(/\bP83(?:C[CD]?|-D)?/)?.[0];
+  const model = p83Model(advertised);
   if (model === "P83CC" && !viaUsb) throw new Error("У этой версии P83CC другой режим Bluetooth-печати.");
   // Match the resolution in the XLife driver. Unidentified 203 dpi units use the product specification.
   return {

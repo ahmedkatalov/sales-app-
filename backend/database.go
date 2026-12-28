@@ -207,6 +207,26 @@ func createTables() {
 		PRIMARY KEY (account_id, sale_id)
 	);
 
+	CREATE TABLE IF NOT EXISTS receipt_stations (
+		account_id INTEGER PRIMARY KEY,
+		station_key TEXT NOT NULL,
+		last_seen INTEGER NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS receipt_print_jobs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		account_id INTEGER NOT NULL,
+		station_key TEXT NOT NULL,
+		request_id TEXT NOT NULL,
+		sale_id INTEGER NOT NULL CHECK (sale_id >= 0),
+		status TEXT NOT NULL CHECK (status IN ('queued','claimed','sent','failed','expired','unknown')),
+		updated_at INTEGER NOT NULL,
+		UNIQUE (account_id, request_id)
+	);
+	CREATE INDEX IF NOT EXISTS receipt_print_queue ON receipt_print_jobs(account_id, id) WHERE status = 'queued';
+	CREATE INDEX IF NOT EXISTS receipt_print_sale ON receipt_print_jobs(account_id, sale_id, updated_at);
+	CREATE INDEX IF NOT EXISTS receipt_print_transient ON receipt_print_jobs(account_id, updated_at) WHERE request_id NOT GLOB 'auto-*';
+
 	CREATE TABLE IF NOT EXISTS pending_sales (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		account_id INTEGER DEFAULT 1,

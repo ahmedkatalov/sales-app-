@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowLeft, ArrowRight, Check, Eye, EyeOff, LoaderCircle, LockKeyhole, UserRound } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Eye, EyeOff, LoaderCircle, LockKeyhole, UserRound } from 'lucide-react';
 import { post } from '../api';
 import EntryLayout from '../components/EntryLayout';
 import { authErrorMessage, otpDigits, otpPendingStore, otpSecondsLeft, validOtpPending } from '../utils/auth';
+import './LoginPage.css';
 
 export default function LoginPage({ onAuth, request = post, pendingStore = otpPendingStore, themeControl }) {
   const [initialPending] = useState(() => validOtpPending(pendingStore.read()));
@@ -42,7 +43,7 @@ export default function LoginPage({ onAuth, request = post, pendingStore = otpPe
     if (inFlight.current) return;
     const login = username.trim(), secret = password.trim();
     const errors = {};
-    if (!login) errors.username = 'Введите логин или email.';
+    if (!login) errors.username = 'Введите логин или почту.';
     if (!secret) errors.password = 'Введите пароль.';
     setError(''); setFieldErrors(errors);
     if (Object.keys(errors).length) { (errors.username ? usernameRef : passwordRef).current?.focus(); return; }
@@ -89,24 +90,26 @@ export default function LoginPage({ onAuth, request = post, pendingStore = otpPe
 
   return <EntryLayout themeControl={themeControl}>
     <section className="entry-signin-panel" aria-labelledby="entry-title">
-      <ol className="entry-progress" aria-label="Этапы входа" role="list">
-        <li aria-current={step === 'credentials' ? 'step' : undefined}>
-          <span aria-hidden="true">{step === 'otp' ? <Check size={16} /> : 1}</span>
-          {step === 'otp' && <span className="sr-only">Пройдено. </span>}Данные входа
-        </li>
-        <li aria-current={step === 'otp' ? 'step' : undefined}>
-          <span aria-hidden="true">2</span>Код из письма
-        </li>
-      </ol>
+      <p className="entry-progress" data-step={step}>
+        <span aria-hidden="true" />
+        Шаг {step === 'otp' ? '2' : '1'} из 2
+      </p>
       <h1 id="entry-title">{step === 'otp' ? 'Проверьте почту' : 'Вход в аккаунт'}</h1>
-      <p className="entry-copy" id="entry-instructions" aria-live="polite">{step === 'otp' ? <>Отправили код на <strong>{maskedEmail || 'ваш email'}</strong>. Введите шесть цифр из письма.</> : 'После проверки пароля отправим код на почту.'}</p>
+      <p className="entry-copy" id="entry-instructions" aria-live="polite">{step === 'otp' ? <>Введите код из шести цифр. Мы отправили его на <strong>{maskedEmail || 'вашу почту'}</strong>.</> : 'Код для входа придёт на почту.'}</p>
       {error && <div className="entry-feedback" role="alert"><AlertCircle size={18} /><span>{error}</span></div>}
       {step === 'credentials' ? <form className="entry-form" onSubmit={sendCode} aria-busy={busy} noValidate>
         <div className="entry-field">
-          <label htmlFor="entry-username" className="entry-code-label">Логин или email</label>
+          <label htmlFor="entry-username" className="entry-code-label">Логин или почта</label>
           <div className="entry-control">
             <UserRound size={19} aria-hidden="true" />
-            <input ref={usernameRef} id="entry-username" className="entry-input" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="Ваш логин" value={username} readOnly={busy} aria-invalid={!!fieldErrors.username} aria-describedby={fieldErrors.username ? 'entry-login-error' : undefined} onChange={e => { setUsername(e.target.value); setFieldErrors(p => ({ ...p, username: '' })); setError(''); }} />
+            <input ref={usernameRef} id="entry-username" className="entry-input" name="username" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="next" placeholder="Введите логин или почту" value={username} readOnly={busy} aria-invalid={!!fieldErrors.username} aria-describedby={fieldErrors.username ? 'entry-login-error' : undefined}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && username.trim() && !password) {
+                  e.preventDefault();
+                  passwordRef.current?.focus();
+                }
+              }}
+              onChange={e => { setUsername(e.target.value); setFieldErrors(p => ({ ...p, username: '' })); setError(''); }} />
           </div>
           {fieldErrors.username && <small id="entry-login-error" className="entry-field-error">{fieldErrors.username}</small>}
         </div>
@@ -131,7 +134,7 @@ export default function LoginPage({ onAuth, request = post, pendingStore = otpPe
       {import.meta.env.MODE === 'android' && step === 'credentials' && !busy && (
         <a className="entry-secondary w-full mt-3" href="https://demo.okvionsales.ru/">Открыть демо-кассу</a>
       )}
-      <div className="entry-help"><strong>{step === 'otp' ? 'Письмо не пришло?' : 'Нужен доступ?'}</strong>{step === 'otp' ? 'Проверьте папку «Спам» и почту, привязанную к логину.' : 'Обратитесь к владельцу аккаунта.'}</div>
+      <div className="entry-help"><strong>{step === 'otp' ? 'Письмо не пришло?' : 'Нужен доступ?'}</strong> {step === 'otp' ? 'Проверьте папку «Спам» и адрес почты.' : 'Обратитесь к владельцу аккаунта.'}</div>
     </section>
   </EntryLayout>;
 }

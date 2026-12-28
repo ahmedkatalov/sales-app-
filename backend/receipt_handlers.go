@@ -259,6 +259,9 @@ func setReceiptSettings(c *gin.Context) {
 		ON CONFLICT (account_id) DO UPDATE SET enabled = excluded.enabled, mode = excluded.mode,
 			shop_name = excluded.shop_name, endpoint = excluded.endpoint, token = excluded.token
 	`, accID, cfg.Enabled, cfg.Mode, cfg.ShopName, cfg.Endpoint, cfg.token)
+	if err == nil && !cfg.Enabled {
+		err = releaseReceiptStation(ctx, tx, accID)
+	}
 	if err != nil || tx.Commit() != nil {
 		receiptSettingsError(c)
 		return
@@ -324,6 +327,7 @@ type purchaseReceipt struct {
 	purchaseReceiptData
 	// Shown on the register and its printouts, excluded from receiptBridgePayload.
 	EmployeeName string  `json:"employeeName,omitempty"`
+	ManualOnly   bool    `json:"manualOnly,omitempty"`
 	CashGiven    float64 `json:"cashGiven"`
 	Delivery     string  `json:"delivery"`
 	hasAttempt   bool
@@ -340,9 +344,9 @@ type receiptDeliveryState struct {
 	updatedAt                  int64
 }
 
-func readReceiptDelivery(ctx context.Context, accountID, saleID int) (receiptDeliveryState, error) {
+func readReceiptDelivery(ctx context.Context, reader receiptSettingsReader, accountID, saleID int) (receiptDeliveryState, error) {
 	var state receiptDeliveryState
-	err := db.QueryRowContext(ctx, `
+	err := reader.QueryRowContext(ctx, `
 		SELECT status, endpoint, shop_name, destination_locked, updated_at
 		FROM receipt_deliveries WHERE account_id = ? AND sale_id = ?
 	`, accountID, saleID).Scan(&state.status, &state.endpoint, &state.shopName, &state.locked, &state.updatedAt)
@@ -365,15 +369,20 @@ func (state receiptDeliveryState) result(endpoint string) string {
 	}
 }
 
-func loadPurchaseReceipt(ctx context.Context, accountID, saleID int) (receiptSettings, *purchaseReceipt, error) {
-	cfg, err := readReceiptSettings(ctx, db, accountID)
+type receiptSource interface {
+	receiptSettingsReader
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func loadPurchaseReceipt(ctx context.Context, reader receiptSource, accountID, saleID int) (receiptSettings, *purchaseReceipt, error) {
+	cfg, err := readReceiptSettings(ctx, reader, accountID)
 	if err != nil {
 		return cfg, nil, err
 	}
 	if !cfg.Enabled {
 		return cfg, nil, sql.ErrNoRows
 	}
-	rows, err := db.QueryContext(ctx, `
+	rows, err := reader.QueryContext(ctx, `
 		SELECT s.id, COALESCE(s.created_at, ''), s.payment_type, COALESCE(s.subtotal, 0),
 			COALESCE(s.discount_amount, 0), COALESCE(s.total, 0), COALESCE(s.cash_given, 0),
 			COALESCE(NULLIF(s.employee_name, ''), e.name, ''),
@@ -410,7 +419,7 @@ func loadPurchaseReceipt(ctx context.Context, accountID, saleID int) (receiptSet
 	if r.SaleID == 0 {
 		return cfg, nil, sql.ErrNoRows
 	}
-	state, err := readReceiptDelivery(ctx, accountID, saleID)
+	state, err := readReceiptDelivery(ctx, reader, accountID, saleID)
 	if err != nil {
 		return cfg, nil, err
 	}
@@ -473,7 +482,7 @@ func dispatchPurchaseReceipt(ctx context.Context, accountID int, cfg receiptSett
 		return err
 	}
 	if claimed == 0 {
-		state, err := readReceiptDelivery(ctx, accountID, r.SaleID)
+		state, err := readReceiptDelivery(ctx, db, accountID, r.SaleID)
 		if err != nil {
 			return err
 		}
@@ -517,10 +526,13 @@ func receiptForPaidSale(c *gin.Context, saleID int, automatic bool) *purchaseRec
 	ctx, cancel := context.WithTimeout(c.Request.Context(), receiptRequestBudget)
 	defer cancel()
 	accID := accountID(c)
-	cfg, r, err := loadPurchaseReceipt(ctx, accID, saleID)
+	cfg, r, err := loadPurchaseReceipt(ctx, db, accID, saleID)
 	if err != nil {
 		return nil
 	}
+	// A checkout retry can return a previously paid sale. The first client
+	// may already have handed it to a local printer.
+	r.ManualOnly = !automatic
 	if !automatic && !r.hasAttempt {
 		r.Delivery = "print"
 	} else if automatic && r.Delivery == "pending" && cfg.Mode == receiptWebhookMode {
@@ -544,7 +556,7 @@ func sendSaleReceipt(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), receiptRequestBudget)
 	defer cancel()
 	accID := accountID(c)
-	cfg, r, err := loadPurchaseReceipt(ctx, accID, parsePositiveInt(c.Param("id")))
+	cfg, r, err := loadPurchaseReceipt(ctx, db, accID, parsePositiveInt(c.Param("id")))
 	if errors.Is(err, sql.ErrNoRows) {
 		c.JSON(http.StatusNotFound, gin.H{"error": errReceiptUnavailable})
 		return

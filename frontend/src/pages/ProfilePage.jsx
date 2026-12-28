@@ -50,6 +50,7 @@ function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspac
   const points = useProfileResource('/workspaces', dataAccountId, isOwner);
   const access = useProfileResource('/workspace-access', dataAccountId, isManager);
   const permissions = useProfileResource('/user-permissions', dataAccountId, isOwner);
+  const receipts = useProfileResource('/settings/receipts', dataAccountId, isManager && active === 'printer', false);
   const currentUsers = useMemo(() => (users.data || []).filter(u => isOwner || idEqual(u.workspaceId, workspace?.id)), [users.data, isOwner, workspace?.id]);
   const allResources = [employees, ...(isManager ? [users, cards, access] : []), ...(isOwner ? [points, permissions] : [])];
   const loading = allResources.some(r => r.loading);
@@ -238,8 +239,8 @@ function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspac
         </>}
         {active === 'settings' && isManager && <ProfileSettings dataAccountId={dataAccountId} preview={preview} onRotate={run => open({ kind: 'rotate', run })} />}
         {active === 'printer' && isManager && <div className="pr-printer-panels">
-          <Panel title="Принтер на этом устройстве" icon={Printer}><PrinterConnection /></Panel>
-          <ReceiptSettings dataAccountId={dataAccountId} />
+          <Panel title="Принтер на этом устройстве" icon={Printer}><PrinterConnection issuance={receipts.ready ? receipts.data : null} /></Panel>
+          <ReceiptSettings resource={receipts} dataAccountId={dataAccountId} />
         </div>}
         {active === 'ai' && isManager && <AISettings key={dataAccountId} dataAccountId={dataAccountId} />}
         {active === 'branches' && isOwner && <Panel title="Точки и филиалы" desc="У каждой точки свои товары, склад, продавцы и продажи. Выберите точку для работы." action={actions('Новая точка', 'workspace', points.ready)}><Resource resource={points}><Search value={query} onChange={setQuery} label="Найти точку" /><div className="pr-record-list">{filteredPoints.map(w => <button type="button" key={w.id} className={`pr-point-card ${idEqual(w.id, workspace?.id) ? 'is-active' : ''}`} aria-pressed={idEqual(w.id, workspace?.id)} onClick={() => switchPoint(w)}><span className="pr-avatar"><Building2 size={19} aria-hidden="true" /></span><span className="pr-record-info"><strong>{w.name}</strong><small>{w.isMain ? 'Основная точка' : 'Филиал'} · {users.error ? 'Логины недоступны' : users.data ? `Логинов: ${userCount(w.id)}` : 'Загрузка логинов…'}</small></span>{idEqual(w.id, workspace?.id) ? <span className="pr-badge"><Check size={14} />Выбрана</span> : <ArrowRight size={16} aria-hidden="true" />}</button>)}</div>{!filteredPoints.length && noResults}</Resource></Panel>}

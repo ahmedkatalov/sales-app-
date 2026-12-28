@@ -1,70 +1,77 @@
-import {
-  connectBluetoothPrinter, disconnectBluetoothPrinter, getBluetoothPrinterRestoreState, getBluetoothPrinterSnapshot,
-  sendBluetoothPrinterData, useBluetoothPrinter,
-} from "./bluetoothPrinter";
-import {
-  connectP83UsbPrinter, disconnectP83UsbPrinter, getP83UsbPrinterSnapshot, sendP83UsbPrinterData, useP83UsbPrinter,
-} from "./p83UsbPrinter";
-import { useReceiptPrinterSettings } from "./receiptExport";
+import { getBluetoothPrinterRestoreState, useBluetoothPrinter } from "./bluetoothPrinter.js";
+import { useP83UsbPrinter } from "./p83UsbPrinter.js";
+import { useSerialPrinter } from "./serialPrinter.js";
+import { isAppleMobile, useReceiptPrinterSettings } from "./receiptExport.js";
+import { localTransport, samePrinter } from "./receiptPrintJob.js";
+import { usePrinterNetwork } from "./printerService.js";
 import { isNativeApp } from "./nativeTools.js";
 
-const nativeApp = isNativeApp();
+const native = isNativeApp();
+export const systemPrinterLabel = isAppleMobile() ? "AirPrint" : "Системная печать";
 export const RECEIPT_PRINTER_MODES = [
-  { value: "browser", label: "Системная печать", printer: "browser", transport: "bluetooth" },
-  { value: nativeApp ? "classic-escpos" : "ble-escpos", label: nativeApp ? "ESC/POS · Bluetooth Classic" : "ESC/POS · Bluetooth LE", printer: "system", transport: "bluetooth" },
-  { value: "usb-escpos", label: "ESC/POS · USB", printer: "usb-escpos", transport: "usb" },
-  { value: "p83-bluetooth", label: "Xprinter P83 · Bluetooth", printer: "p83", transport: "bluetooth" },
-  { value: "p83-usb", label: "Xprinter P83 · USB", printer: "p83", transport: "usb" },
-].filter(mode => !nativeApp || mode.value !== "p83-bluetooth");
+  { value: "browser", label: systemPrinterLabel, printer: "browser" },
+  { value: "station", label: "Станция печати", printer: "station" },
+  !native && { value: "epson", label: "Epson ePOS · сеть", printer: "epson" },
+  (native || navigator.usb?.requestDevice) && { value: "usb-escpos", label: "ESC/POS · USB", printer: "usb-escpos", transport: "usb" },
+  (native || navigator.bluetooth?.requestDevice) && { value: native ? "classic-escpos" : "ble-escpos", label: native ? "ESC/POS · Bluetooth Classic" : "ESC/POS · Bluetooth LE", printer: "system", transport: "bluetooth" },
+  !native && navigator.serial?.requestPort && { value: "serial", label: "ESC/POS · COM-порт", printer: "serial" },
+  !native && navigator.bluetooth?.requestDevice && { value: "p83-bluetooth", label: "Xprinter P83 · Bluetooth", printer: "p83", transport: "bluetooth" },
+  (native || navigator.usb?.requestDevice) && { value: "p83-usb", label: "Xprinter P83 · USB", printer: "p83", transport: "usb" },
+].filter(Boolean);
 
 export function useReceiptPrinter() {
   const settings = useReceiptPrinterSettings();
   const bluetooth = useBluetoothPrinter();
   const usb = useP83UsbPrinter();
+  const serial = useSerialPrinter();
+  const network = usePrinterNetwork(settings);
   const mode = RECEIPT_PRINTER_MODES.find(({ printer, transport }) =>
     settings.printer === printer && (printer !== "p83" || settings.transport === transport)
   ) ?? RECEIPT_PRINTER_MODES[0];
   const systemPrint = mode.value === "browser";
   const isP83 = mode.printer === "p83";
   const isUsb = mode.transport === "usb";
-  const active = isUsb ? usb : bluetooth;
-  const method = isUsb ? "USB" : "Bluetooth";
-  const connected = !systemPrint && active.status === "connected" && active.model === mode.printer;
+  const station = mode.printer === "station";
+  const epson = mode.printer === "epson";
+  const driver = localTransport(settings);
+  const active = !driver ? { status: network.state, deviceName: epson ? settings.epsonHost : "" }
+    : isUsb ? usb : mode.printer === "serial" ? serial : bluetooth;
+  const connected = !systemPrint && active.status === "connected" && (!driver || active.model === mode.printer);
   const connecting = !systemPrint && active.status === "connecting";
-  const needsPermission = !systemPrint && (isUsb
-    ? active.reconnect?.model === mode.printer && active.reconnect.status === "permission-denied"
-    : getBluetoothPrinterRestoreState(mode.printer).needsPermission);
+  const needsPermission = driver && (active.reconnect?.status === "permission-denied" ||
+    (driver.method === "Bluetooth" && getBluetoothPrinterRestoreState(mode.printer).needsPermission));
+  const changedDevice = driver && connected && (settings.stationId || settings.autoPrint) && !samePrinter(settings, active);
+  const error = changedDevice ? "Выбран другой принтер. Снова включите автоматические функции для этого устройства."
+    : active.reconnect?.status === "ambiguous" ? "Найдено несколько одинаковых принтеров. Выберите нужный вручную."
+    : driver ? !connected && active.error : network.state === "error" && network.message;
 
   let state = "disconnected";
   let stateLabel = "Не подключён";
   if (systemPrint) {
     state = "system";
-    stateLabel = "Системная печать";
+    stateLabel = systemPrinterLabel;
+  } else if (error) {
+    state = "error";
+    stateLabel = station ? "Станция недоступна" : "Проверьте принтер";
   } else if (connected) {
     state = active.printing ? "printing" : "connected";
-    stateLabel = active.printing ? "Передаём чек…" : `Подключён по ${method}`;
+    stateLabel = active.printing ? "Передаём чек…" : station ? "Станция в сети" : epson ? "Epson в сети" : `Подключён по ${driver.method}`;
   } else if (connecting) {
     state = "connecting";
     stateLabel = "Подключаем…";
-  } else if (!active.supported || active.error) {
-    state = "error";
-    stateLabel = active.supported ? "Проверьте подключение" : `${method} недоступен`;
+  } else if (epson) {
+    stateLabel = "Настроить Epson";
   }
 
   return {
-    settings, mode, systemPrint, isP83, isUsb, method, active, connected, connecting, needsPermission, state, stateLabel,
-    busy: bluetooth.printing || usb.printing || bluetooth.status === "connecting" || usb.status === "connecting",
-    getSnapshot: isUsb ? getP83UsbPrinterSnapshot : getBluetoothPrinterSnapshot,
-    connect: (options) => isUsb ? connectP83UsbPrinter(mode.printer, options) : connectBluetoothPrinter(mode.printer, options),
-    disconnect: () => isUsb
-      ? disconnectP83UsbPrinter({ pauseReconnect: true, model: mode.printer })
-      : disconnectBluetoothPrinter({ pauseReconnect: true }),
-    send: (bytes) => isUsb ? sendP83UsbPrinterData(bytes, mode.printer) : sendBluetoothPrinterData(bytes, mode.printer),
+    settings, mode, systemPrint, isP83, isUsb, station, epson, driver, active, connected, connecting, needsPermission,
+    state, stateLabel, error, network, changedDevice,
+    supportsUsb: usb.supported, supportsBluetooth: bluetooth.supported,
+    busy: [bluetooth, usb, serial].some(device => device.printing || device.status === "connecting"),
   };
 }
 
 const printWidths = { a4: "74mm", 53: "45mm", 58: "50mm", 80: "72mm" };
-
 export function receiptPrintStyle(format) {
   return { "--receipt-print-width": printWidths[format] || printWidths.a4 };
 }

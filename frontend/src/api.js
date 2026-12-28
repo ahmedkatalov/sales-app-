@@ -5,7 +5,7 @@ import { cashierTime, validCashierProfile } from "./utils/cashierClock.js";
 //
 // В локальной разработке можешь запустить так:
 // VITE_API_URL=http://localhost:3000 npm run dev
-const API = import.meta.env.VITE_API_URL || "/api";
+const API = import.meta.env?.VITE_API_URL || "/api";
 
 export function getSession() {
   try {
@@ -114,7 +114,7 @@ export function setCurrentProfile(profile) {
   window.dispatchEvent(new Event("sales-profile-change"));
 }
 
-function workspaceAccountId() {
+export function workspaceAccountId() {
   const workspace = getCurrentWorkspace();
   const session = getSession();
 

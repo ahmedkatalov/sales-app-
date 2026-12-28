@@ -405,17 +405,9 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [receiptsSales, setReceiptsSales] = useState([]);
   const [printerModal, setPrinterModal] = useState(false);
   const printer = useReceiptPrinter();
-  const canConnectPrinter = !printer.systemPrint && printer.active.supported && !printer.connected && !printer.connecting;
-  const connectPrinterLabel = printer.needsPermission ? "Разрешить принтер" : "Подключить принтер";
-  const openPrinterControl = async () => {
-    if (!canConnectPrinter) {
-      setPrinterModal(true);
-      return;
-    }
-    if (await printer.connect()) return;
-    const message = printer.getSnapshot().error;
-    if (message) window.notify?.(message, "error");
-  };
+  const canConnectPrinter = Boolean(printer.driver && !printer.connected && !printer.connecting);
+  const printerLabel = canConnectPrinter ? "Подключить принтер"
+    : printer.systemPrint && (printer.supportsUsb || printer.supportsBluetooth) ? "Настроить принтер" : printer.stateLabel;
   const [receiptIssuing, setReceiptIssuing] = useState(false);
   const [purchaseReceipt, setPurchaseReceipt] = useState(null);
   const loadReceipts = async (day) => {
@@ -1250,19 +1242,15 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             </div>
             {!editingOrder && <div className="pos-header-tools">
               <div className="pos-printer-tools">
-                <button type="button" className="pos-icon-button pos-printer-button" onClick={openPrinterControl}
-                  aria-label={canConnectPrinter ? connectPrinterLabel : `Настройки принтера. ${printer.stateLabel}`}
-                  title={canConnectPrinter ? connectPrinterLabel : printer.active.deviceName || printer.stateLabel}
+                <button type="button" className="pos-icon-button pos-printer-button" onClick={() => setPrinterModal(true)}
+                  aria-label={`Настройки принтера. ${printerLabel}`}
+                  title={printer.active.deviceName || printerLabel}
                   data-printer-state={printer.state} data-printer-connect={canConnectPrinter}
-                  aria-haspopup={canConnectPrinter ? undefined : "dialog"}>
+                  aria-haspopup="dialog">
                   <Printer size={18} aria-hidden="true" />
-                  <span aria-live="polite">{canConnectPrinter ? connectPrinterLabel : printer.stateLabel}</span>
+                  <span aria-live="polite">{printerLabel}</span>
                   {!printer.systemPrint && <i aria-hidden="true" />}
                 </button>
-                {canConnectPrinter && <button type="button" className="pos-icon-button" onClick={() => setPrinterModal(true)}
-                  aria-label="Настройки принтера" title="Настройки принтера" aria-haspopup="dialog">
-                  <Settings size={16} aria-hidden="true" />
-                </button>}
               </div>
               <button type="button" onClick={openCashCheck} className="pos-header-cash"><Wallet size={17} /><span>Наличные<strong>{shiftUnavailable ? "Обновить" : cashShift ? `${formatMoney(cashShift.expectedCash)} ₽` : "Открыть смену"}</strong></span></button>
               <div className={`pos-seller${canSwitchCashier ? " is-selectable" : ""}`}>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus, RefreshCw, Search, ReceiptText, Trash2, X } from "lucide-react";
-import { apiGet, apiPost } from "../api";
+import { apiGet, apiPost, getSession } from "../api";
+import { usePrinterService } from "../utils/printerService";
 import { canReplaceCart, cashPayment, checkoutTotals, lineTotal, saveCheckout } from "../utils/checkout";
 import { formatMoney } from "../utils/format";
 import ThemeToggle from "../components/ThemeToggle";
@@ -10,6 +11,7 @@ import useDialogFocus from "../utils/useDialogFocus";
 import "./ShopPage.css";
 
 export default function ShopPage() {
+  usePrinterService(Boolean(getSession()), true);
   const [products, setProducts] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [cards, setCards] = useState([]);

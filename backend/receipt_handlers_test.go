@@ -172,8 +172,9 @@ func TestPurchaseReceiptAppearsAfterPayment(t *testing.T) {
 	if err := json.Unmarshal(open.Body.Bytes(), &pending); err != nil || pending.ID == 0 || strings.Contains(open.Body.String(), `"receipt":`) {
 		t.Fatalf("pending order was not saved or issued a receipt before payment: %s", open.Body)
 	}
+	identifiedSale := strings.Replace(cashSale, "{", `{"clientRef":"printer-idempotency-0001",`, 1)
 	completed := []*httptest.ResponseRecorder{
-		post("/sales", cashSale),
+		post("/sales", identifiedSale),
 		post("/pending-sales/"+strconv.Itoa(pending.ID)+"/confirm", `{"paymentType":"cash","cashGiven":300}`),
 	}
 	for _, w := range completed {
@@ -183,9 +184,16 @@ func TestPurchaseReceiptAppearsAfterPayment(t *testing.T) {
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &paid); err != nil || paid.Receipt == nil ||
 			paid.Receipt.SaleID != paid.ID || paid.Receipt.Total != 220 || paid.Receipt.CashGiven != 300 ||
-			paid.Receipt.Delivery != "print" || len(paid.Receipt.Items) != 1 || paid.Receipt.Items[0].Name != "Чай" {
+			paid.Receipt.ManualOnly || paid.Receipt.Delivery != "print" || len(paid.Receipt.Items) != 1 || paid.Receipt.Items[0].Name != "Чай" {
 			t.Fatalf("paid sale should contain its saved customer receipt: %s", w.Body)
 		}
+		history := receiptTestRequest(r, "GET", "/sales/"+strconv.Itoa(paid.ID)+"/receipt", "", 8, receiptTestA)
+		if !strings.Contains(history.Body.String(), `"manualOnly":true`) {
+			t.Fatalf("history must not initiate automatic printing: %s", history.Body)
+		}
+	}
+	if retry := post("/sales", identifiedSale); !strings.Contains(retry.Body.String(), `"manualOnly":true`) {
+		t.Fatalf("a retried payment must not print again: %s", retry.Body)
 	}
 }
 

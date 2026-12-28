@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bluetooth, Check, Printer, Usb } from "lucide-react";
-import { disconnectBluetoothPrinter, restoreBluetoothPrinter } from "../utils/bluetoothPrinter";
+import { Bluetooth, Check, ChevronRight, Download, Network, Printer, Share, Usb } from "lucide-react";
 import { isNativeApp } from "../utils/nativeTools.js";
-import { encodeBluetoothPrinterTest, getReceiptPaperWidth, setReceiptPaperWidth } from "../utils/receiptRaster";
-import { encodeP83PrinterTest, encodeP83UsbPrinterTest } from "../utils/p83Receipt";
-import { disconnectP83UsbPrinter, restoreP83UsbPrinter } from "../utils/p83UsbPrinter";
-import { setReceiptExportSettings } from "../utils/receiptExport";
+import { get } from "../api";
+import { canShareReceiptPdf, downloadReceiptPdf, getReceiptExportSettings, isAppleMobile, SERIAL_RATES, setReceiptExportSettings, shareReceiptPdf } from "../utils/receiptExport";
+import { buildTestReceiptPdf } from "../utils/receiptPdf";
 import { RECEIPT_PRINTER_MODES, receiptPrintStyle, useReceiptPrinter } from "../utils/receiptPrinter";
+import { connectLocalPrinter, isPrinterBusy, localTransport, printReceiptJob } from "../utils/receiptPrintJob";
+import { checkPrinterNetwork } from "../utils/printerService";
+import { epsonHost } from "../utils/epsonPrint";
+import { printerId } from "../utils/receiptStation";
 import { TEST_RECEIPT, TEST_RECEIPT_TITLE } from "../utils/testReceipt";
 import Modal from "./Modal";
 import ReceiptBody from "./ReceiptBody";
@@ -18,148 +20,302 @@ const formatOptions = [
   ["a4", "A4"], ["53", "Рулон 53 мм"], ["58", "Рулон 58 мм"], ["80", "Рулон 80 мм"],
 ];
 
-export default function PrinterConnection() {
-  const nativeApp = isNativeApp();
+function guidance({ systemPrint, station, epson, isUsb, isP83, mode }) {
+  if (systemPrint) return isAppleMobile()
+    ? "Подключите iPad или iPhone и принтер с AirPrint к одной сети. Выберите принтер и подтвердите печать в системном окне. Для автопечати выберите станцию или Epson ePOS."
+    : "Подходит для принтеров, установленных в системе. Устройство и размер бумаги выбираются в окне печати.";
+  if (station) return "На Android или компьютере той же точки подключите принтер в Okvion и включите «Принимать чеки с других касс». Оставьте Okvion открытым. Ленту настройте на станции.";
+  if (epson) return "Для сетевого принтера с ePOS-Print XML. Подключитесь к одной сети, включите ePOS-Print и настройте доверенный сертификат HTTPS на адрес принтера.";
+  if (mode.value === "serial") return "Выберите COM-порт чекового принтера ESC/POS. Скорость должна совпадать с параметрами принтера.";
+  if (isUsb) return isP83
+    ? "Подключите P83 кабелем передачи данных. Он может отображаться как USB Composite Device."
+    : "Подключите принтер ESC/POS кабелем передачи данных. На Android может понадобиться переходник OTG.";
+  if (isNativeApp()) return "Сначала выполните сопряжение в настройках Bluetooth на Android. Затем выберите принтер из списка сопряжённых устройств.";
+  return "Включите принтер и выберите его в списке Bluetooth. Если канал занят, закройте другие программы печати.";
+}
+
+function PrinterToggle({ label, description, checked, onChange, disabled }) {
+  return <label className="printer-connection-toggle">
+    <span><strong>{label}</strong><small>{description}</small></span>
+    <input type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled}
+      onChange={event => onChange(event.target.checked)} />
+  </label>;
+}
+
+export default function PrinterConnection({ issuance }) {
   const printer = useReceiptPrinter();
-  const { active, busy, connected, connecting, isP83, isUsb, method, mode, settings, state, stateLabel, systemPrint } = printer;
-  const [paperWidth, setPaperWidth] = useState(getReceiptPaperWidth);
+  const { active, connected, connecting, driver, epson, isP83, isUsb, mode, network, settings, station, state, stateLabel, systemPrint } = printer;
   const [systemTest, setSystemTest] = useState(false);
+  const [canShare] = useState(canShareReceiptPdf);
   const [feedback, setFeedback] = useState(null);
   const [testing, setTesting] = useState(false);
-  const ConnectionIcon = systemPrint ? Printer : isUsb ? Usb : Bluetooth;
-  const unavailable = !systemPrint && !active.supported;
-  const paperFormat = systemPrint || isP83 ? settings.format : String(paperWidth);
+  const [changing, setChanging] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const [detecting, setDetecting] = useState("");
+  const [address, setAddress] = useState(settings.epsonHost);
+  const serial = mode.value === "serial";
+  const busy = printer.busy || testing || changing || !!detecting;
+  const canDetect = printer.supportsUsb || printer.supportsBluetooth;
+  const showPicker = choosing || systemPrint || (driver && !serial && !connected);
+  const showOptions = !systemPrint && (!driver || connected || settings.deviceId || serial);
+  const [cashierStatus, setCashierStatus] = useState(null);
+  useEffect(() => {
+    // The settings page shares its saved configuration. At the till only ask
+    // for the public on/off flag, which is also available to cashiers.
+    if (issuance !== undefined || !showOptions) return;
+    let active = true;
+    get("/receipts/status").then(status => {
+      if (active) setCashierStatus(status);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [issuance, showOptions]);
+  const delivery = issuance === undefined ? cashierStatus : issuance;
+  const printNote = delivery?.enabled === false
+    ? "Выдача чеков в точке выключена. Для автопечати включите выдачу и выберите «Подтверждение покупки»."
+    : delivery?.mode === "webhook" ? "В точке выбрана программа для ККТ. Этот принтер не получит чек автоматически."
+    : delivery?.mode === "print" ? "После оплаты касса отправит чек на этот принтер и вернётся к заказам."
+    : "Автопечать работает в режиме «Подтверждение покупки».";
+  const ConnectionIcon = systemPrint ? Printer : station || epson ? Network : isUsb || serial ? Usb : Bluetooth;
+  const paperFormat = driver && !isP83 ? String(settings.paperWidth) : settings.format;
   const paperLabel = paperFormat === "a4" ? "A4" : `${paperFormat} мм`;
-  const availableFormats = formatOptions.filter(([value]) => systemPrint || (isP83
-    ? value !== "58"
-    : value === "58" || value === "80"));
-  const connectionNote = unavailable
-    ? `Откройте Okvion в Chrome с поддержкой ${method} или выберите системную печать.`
-    : isUsb
-      ? isP83
-        ? "Подключите включённый P83 кабелем передачи данных. Он может отображаться как USB Composite Device."
-        : "Подключите принтер, который поддерживает ESC/POS по USB."
-      : nativeApp
-        ? "Сначала выполните сопряжение в настройках Bluetooth на Android. Затем нажмите «Подключить по Bluetooth» и выберите принтер из списка сопряжённых устройств."
-        : "Включите принтер и выберите его в списке Bluetooth. Если канал занят, закройте другие программы печати.";
+  const availableFormats = formatOptions.filter(([value]) => systemPrint || station || (isP83
+    ? value !== "58" : value === "58" || value === "80"));
+  const edited = epson && address !== settings.epsonHost;
+  const ready = connected && !edited && (!driver || !!active.deviceId);
 
-  async function changeMode(event) {
-    const next = RECEIPT_PRINTER_MODES.find(({ value }) => value === event.target.value);
-    const closing = [disconnectBluetoothPrinter(), disconnectP83UsbPrinter()];
-    // Both native transports use a single worker, which accepts one command at a time.
-    if (nativeApp) await Promise.all(closing);
-    setReceiptExportSettings({
-      printer: next.printer,
-      transport: next.transport,
-      format: next.printer === "p83" && settings.format === "58" ? "a4" : settings.format,
-    });
-    if (next.transport === "usb") void restoreP83UsbPrinter();
-    else if (next.printer !== "browser") void restoreBluetoothPrinter();
+  async function changeMode(next) {
+    if (isPrinterBusy()) return;
+    setChanging(true);
     setFeedback(null);
+    try {
+      await driver?.disconnect();
+      if (settings !== getReceiptExportSettings()) return;
+      const format = next.printer === "epson" ? "80" : next.printer === "p83" && settings.format === "58" ? "a4" : settings.format;
+      setAddress(settings.epsonHost);
+      setReceiptExportSettings({ ...settings, ...next, format, autoPrint: false, stationId: "", deviceId: "", deviceName: "" });
+      setChoosing(false);
+      await localTransport(next)?.restore();
+    } finally { setChanging(false); }
   }
 
   function changePaper(event) {
     const { value } = event.target;
-    if (isP83 || systemPrint) setReceiptExportSettings({ ...settings, format: value });
-    else {
-      setPaperWidth(Number(value));
-      setReceiptPaperWidth(Number(value));
-    }
+    if (!driver || isP83) setReceiptExportSettings({ ...settings, format: value });
+    else setReceiptExportSettings({ ...settings, paperWidth: Number(value) });
     setFeedback(null);
   }
 
-  const testPrinter = async () => {
+  function changeAutomation(changes) {
+    const reset = printer.changedDevice ? { autoPrint: false, stationId: "" } : {};
+    setReceiptExportSettings({ ...settings, ...reset, ...changes, deviceId: active.deviceId || settings.deviceId, deviceName: active.deviceName || settings.deviceName });
     setFeedback(null);
-    if (systemPrint) {
-      setSystemTest(true);
-      return;
+  }
+
+  function checkNetwork() {
+    setFeedback(null);
+    if (!epson) return checkPrinterNetwork();
+    try {
+      const host = epsonHost(address);
+      setAddress(host);
+      if (host === settings.epsonHost) checkPrinterNetwork();
+      else setReceiptExportSettings({ ...settings, epsonHost: host, autoPrint: false });
+    } catch (error) {
+      setFeedback({ error: error.message });
     }
+  }
+
+  async function testPrinter() {
+    setFeedback(null);
+    if (systemPrint) return setSystemTest(true);
     setTesting(true);
     try {
-      const data = isP83
-        ? (isUsb ? encodeP83UsbPrinterTest : encodeP83PrinterTest)(settings.format, active.deviceName)
-        : encodeBluetoothPrinterTest(paperWidth);
-      await printer.send(data);
+      await printReceiptJob(settings, { test: true });
       setFeedback({ text: "Пробный чек передан. Проверьте ленту." });
     } catch (failure) {
       setFeedback({ error: failure.message || "Не удалось отправить пробный чек." });
-    } finally {
-      setTesting(false);
-    }
-  };
-
-  function connect(chooseDevice = false) {
-    setFeedback(null);
-    void printer.connect({ chooseDevice });
+    } finally { setTesting(false); }
   }
 
-  function disconnect() {
+  async function exportTest(share) {
     setFeedback(null);
-    void printer.disconnect();
+    setTesting(true);
+    try {
+      const file = await buildTestReceiptPdf(paperFormat, paperLabel);
+      if (share) await shareReceiptPdf(file, "okvion-test.pdf");
+      else downloadReceiptPdf(file, "okvion-test.pdf");
+    } catch (error) {
+      setFeedback({ error: error.message || "Не удалось подготовить PDF." });
+    } finally { setTesting(false); }
   }
+
+  async function connect(options = {}) {
+    setFeedback(null);
+    setDetecting(options.detect || "manual");
+    try {
+      const result = await connectLocalPrinter(settings, options);
+      if (!result) return;
+      setChoosing(false);
+      setFeedback({ text: result.automationCleared
+        ? "Принтер изменился. Проверьте пробный чек и включите автоматические функции заново."
+        : "Проверьте ширину бумаги и распечатайте пробный чек." });
+    } catch (failure) {
+      setFeedback({ error: failure.message || "Не удалось подключить принтер." });
+    } finally { setDetecting(""); }
+  }
+
+  const receiverNote = !settings.stationId ? "Сделайте это устройство станцией печати для своей точки."
+    : network.state === "connected" ? "Станция в сети. Оставьте Okvion открытым и экран включённым."
+    : network.message || "Проверяем доступность станции…";
+  const error = feedback?.error || (!detecting && printer.error);
+  const title = connected ? active.deviceName || mode.label : (driver && settings.deviceName) || mode.label;
+  const paper = <label className="printer-connection-paper">
+    {station ? "Бумага для PDF" : "Формат бумаги"}
+    <select value={paperFormat} disabled={busy} onChange={changePaper}>
+      {availableFormats.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select>
+  </label>;
 
   return <div className="printer-connection">
-    <div className="printer-connection-device" role="status">
+    {showPicker && canDetect && <section className="printer-connection-quick" aria-label="Быстрое подключение">
+      <strong>{connected ? "Подключить другой принтер" : "Подключить принтер"}</strong>
+      <div className="printer-connection-choices">
+        {printer.supportsBluetooth && <button type="button" disabled={busy} onClick={() => connect({ detect: "bluetooth" })}>
+          <Bluetooth aria-hidden="true" size={22} />
+          <span>Bluetooth<small>{detecting === "bluetooth" ? "Подключаем…" : "Без проводов"}</small></span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>}
+        {printer.supportsUsb && <button type="button" disabled={busy} onClick={() => connect({ detect: "usb" })}>
+          <Usb aria-hidden="true" size={22} />
+          <span>USB<small>{detecting === "usb" ? "Подключаем…" : "Через кабель"}</small></span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>}
+      </div>
+      <p className="printer-connection-note" aria-live="polite">
+        {detecting === "usb" ? "Разрешите доступ к принтеру. Проверяем модель и подключение."
+          : detecting === "bluetooth" ? "Выберите принтер в списке Bluetooth. Проверяем канал печати."
+          : isNativeApp() ? "Для Bluetooth сначала выполните сопряжение в Android. Режим печати касса подберёт сама."
+          : "Выберите устройство в списке. Касса подберёт режим печати и запомнит принтер."}
+      </p>
+    </section>}
+    {showPicker && !canDetect && <section className="printer-connection-quick" aria-label="Способ подключения">
+      <strong>{isAppleMobile() ? "Печать с iPad и iPhone" : "Подключить принтер"}</strong>
+      <div className="printer-connection-choices">
+        {["browser", "station"].map(value => {
+          const option = RECEIPT_PRINTER_MODES.find(item => item.value === value);
+          const Icon = value === "browser" ? Printer : Network;
+          return <button type="button" key={value} disabled={busy} aria-pressed={mode.value === value}
+            onClick={() => mode.value !== value && changeMode(option)}>
+            <Icon size={20} aria-hidden="true" />
+            <span>{option.label}<small>{value === "browser" ? "Выбор при печати" : "Через другую кассу"}</small></span>
+          </button>;
+        })}
+      </div>
+      <p className="printer-connection-note">Прямое подключение по USB и Bluetooth здесь недоступно. Для такого принтера выберите станцию печати на другой кассе.</p>
+    </section>}
+
+    {error && <p className="printer-connection-error" role="alert">{error}</p>}
+    {(!systemPrint || canDetect) && <div className="printer-connection-device" role="status">
       <span className="printer-connection-icon"><ConnectionIcon size={20} aria-hidden="true" /></span>
       <div>
-        <strong>{connected ? active.deviceName || mode.label : mode.label}</strong>
+        <strong>{title}</strong>
         <span className="printer-connection-state" data-state={state}>
           {!systemPrint && <i aria-hidden="true" />}
-          {systemPrint ? "Принтер выбирается в окне устройства" : stateLabel}
+          {systemPrint ? "Выбор принтера при печати" : stateLabel}
         </span>
       </div>
-    </div>
+      {systemPrint && <button type="button" className="printer-connection-button printer-system-test" disabled={busy} onClick={testPrinter}>
+        Пробный чек
+      </button>}
+      {!systemPrint && (!showPicker || choosing) && <button type="button" className="printer-connection-link"
+        disabled={busy} onClick={() => { setChoosing(!choosing); setFeedback(null); }}>
+        {choosing ? "Отмена" : "Сменить"}
+      </button>}
+    </div>}
 
-    <div className="printer-connection-fields">
-      <label className="printer-connection-paper">
-        <span>Способ печати</span>
-        <select value={mode.value} disabled={busy || testing} onChange={changeMode}>
-          {RECEIPT_PRINTER_MODES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-        </select>
-      </label>
-      <label className="printer-connection-paper">
-        <span>Формат бумаги</span>
-        <select value={paperFormat} disabled={busy || testing} onChange={changePaper}>
-          {availableFormats.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
-      </label>
-    </div>
-
-    {systemPrint && <p className="printer-connection-note">Подходит для USB- и сетевых принтеров, которые уже настроены в телефоне или компьютере.</p>}
-    {!systemPrint && !connected && <p className="printer-connection-note">{connectionNote}</p>}
-    {!systemPrint && (active.error || feedback?.error) && <p className="printer-connection-error" role="alert">{feedback?.error || active.error}</p>}
+    {epson && <label className="printer-connection-paper">Адрес принтера
+      <input type="text" autoCapitalize="none" autoComplete="off" spellCheck={false} value={address} disabled={busy}
+        placeholder="192.168.1.40" onChange={event => { setAddress(event.target.value); setFeedback(null); }}
+        onKeyDown={event => { if (event.key === "Enter") checkNetwork(); }} />
+    </label>}
+    {serial && <label className="printer-connection-paper">Скорость порта, бит/с
+      <select value={settings.baudRate} disabled={busy} onChange={event => changeMode({ ...mode, baudRate: Number(event.target.value) })}>
+        {SERIAL_RATES.map(rate => <option key={rate}>{rate}</option>)}
+      </select>
+    </label>}
+    {(station || epson || serial || systemPrint && !canDetect) && <p className="printer-connection-note">{guidance(printer)}</p>}
+    {epson && connected && network.message && <p className="printer-connection-note">{network.message}</p>}
     {feedback?.text && connected && <p className="printer-connection-result" role="status"><Check size={16} />{feedback.text}</p>}
 
     <div className="printer-connection-actions">
-      {(systemPrint || connected) && <button type="button" className="workspace-primary" disabled={busy || testing} onClick={testPrinter}>
+      {(systemPrint && !canDetect || connected && !edited) && <button type="button" className="workspace-primary" disabled={busy} onClick={testPrinter}>
         <Printer size={16} />{testing ? "Отправляем…" : "Пробный чек"}
       </button>}
-      {!systemPrint && active.supported && !connected && <button type="button" className="workspace-primary" disabled={busy || testing} onClick={() => connect()}>
-        <ConnectionIcon size={16} />{connecting ? "Подключаем…" : `Подключить по ${method}`}
+      {(station || epson) && <button type="button" className={connected && !edited ? "printer-connection-button" : "workspace-primary"}
+        disabled={busy || connecting || (epson && !address.trim())} onClick={checkNetwork}>
+        <Network size={16} />{connecting ? "Проверяем…" : edited ? "Сохранить и проверить" : "Проверить связь"}
       </button>}
-      {!systemPrint && active.supported && (connected || (!nativeApp && active.error)) && <button type="button" className="printer-connection-button" disabled={busy || testing} onClick={() => connect(true)}>
-        {connected ? "Выбрать другой принтер" : "Выбрать принтер заново"}
+      {driver && !connected && (settings.deviceId || serial || printer.needsPermission) && <button type="button" className="workspace-primary" disabled={busy} onClick={() => connect()}>
+        <ConnectionIcon size={16} />{connecting ? "Подключаем…" : serial ? "Выбрать порт" : printer.needsPermission ? "Разрешить принтер" : "Подключить снова"}
       </button>}
-      {connected && <button type="button" className="printer-connection-button" disabled={busy || testing} onClick={disconnect}>Отключить</button>}
+      {driver && connected && <button type="button" className="printer-connection-button" disabled={busy}
+        onClick={() => { setFeedback(null); setChoosing(false); void driver.disconnect({ pauseReconnect: true }); }}>Отключить</button>}
     </div>
 
+    {showOptions && !station && paper}
+    {showOptions && <div className="printer-connection-options">
+      <PrinterToggle label="Печатать после оплаты" checked={settings.autoPrint && !printer.changedDevice} disabled={busy || !ready && !settings.autoPrint}
+        description={printNote}
+        onChange={autoPrint => changeAutomation({ autoPrint })} />
+      {driver && <PrinterToggle label="Принимать чеки с других касс" checked={!!settings.stationId && !printer.changedDevice} disabled={busy || !ready && !settings.stationId}
+        description={receiverNote} onChange={enabled => changeAutomation({ stationId: enabled ? printerId() : "" })} />}
+    </div>}
+
     <details className="printer-connection-help">
-      <summary>Совместимость и подключение</summary>
+      <summary>Другие способы</summary>
+      <div className="printer-connection-manual">
+        <div className="printer-connection-fields">
+          <label className="printer-connection-paper">
+            Режим печати
+            <select value={mode.value} disabled={busy} onChange={event => changeMode(RECEIPT_PRINTER_MODES.find(m => m.value === event.target.value))}>
+              {RECEIPT_PRINTER_MODES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          {(systemPrint || station) && paper}
+        </div>
+        {!epson && !station && !serial && (canDetect || !systemPrint) && <p className="printer-connection-note">{guidance(printer)}</p>}
+        {driver && <button type="button" className="printer-connection-button" disabled={busy} onClick={() => connect({ chooseDevice: true })}>
+          <ConnectionIcon size={16} />{serial ? "Выбрать другой порт" : "Подключить вручную"}
+        </button>}
+        {driver && !isP83 && <>
+          {settings.paperWidth === 80 && <PrinterToggle label="Узкая печатающая головка" checked={settings.compact80} disabled={busy}
+            description="512 точек вместо 576. Включите, если на ленте 80 мм обрезаются суммы справа."
+            onChange={compact80 => setReceiptExportSettings({ ...settings, compact80 })} />}
+          <PrinterToggle label="Автоотрез ленты" checked={settings.cutPaper} disabled={busy}
+            description="Только для принтеров с автоматическим ножом. Проверьте пробным чеком."
+            onChange={cutPaper => setReceiptExportSettings({ ...settings, cutPaper })} />
+        </>}
+      </div>
+    </details>
+    <details className="printer-connection-help">
+      <summary>Принтера нет в списке</summary>
       <ul className="printer-connection-note">
-        <li><strong>Системная печать.</strong> Принтер устанавливается в системе. Размер ленты в драйвере должен совпадать с форматом чека.</li>
-        <li><strong>ESC/POS.</strong> {nativeApp
-          ? "Поддерживаются USB и Bluetooth Classic (SPP). В приложении нет поддержки Bluetooth LE. Для Xprinter P83 выберите подключение по USB."
-          : "Для прямой печати нужен USB-интерфейс принтера или Bluetooth LE с профилем 18F0 / 2AF1. Для Xprinter P83 выберите его модель."}</li>
-        <li><strong>USB на Android.</strong> Включите принтер, используйте кабель передачи данных и OTG, если он нужен телефону.</li>
-        <li><strong>Повторный вход.</strong> Okvion восстанавливает ранее разрешённое подключение. После отзыва разрешения принтер нужно выбрать снова.</li>
+        <li>Для USB нужен кабель с передачей данных. На телефоне может понадобиться переходник OTG. Xprinter P83 иногда отображается как USB Composite Device.</li>
+        <li>{isNativeApp() ? "Выполните сопряжение в настройках Bluetooth Android. Для Xprinter P83 используйте USB."
+          : "Включите Bluetooth и закройте другие программы печати. Для Bluetooth Classic используйте приложение Okvion для Android."}</li>
+        <li>Если касса не узнала модель, в разделе «Другие способы» выберите режим по инструкции принтера, системную печать или станцию печати.</li>
+        <li>После выдачи разрешения Okvion восстанавливает подключение, если устройство позволяет. «Отключить» останавливает автоподключение до ручного выбора.</li>
       </ul>
     </details>
-
     {systemTest && createPortal(<>
       <Modal title={TEST_RECEIPT_TITLE} legacyLight={false} zIndex={76} onClose={() => setSystemTest(false)}
-        footer={<button type="button" className="workspace-primary" onClick={() => window.print()}><Printer size={16} />Открыть меню печати</button>}>
+        footer={<div className="printer-connection-actions">
+          <button type="button" className="workspace-primary" disabled={testing} onClick={() => window.print()}><Printer size={16} />{isAppleMobile() ? "Печать через AirPrint" : "Открыть меню печати"}</button>
+          {canShare && <button type="button" className="printer-connection-button" disabled={testing} onClick={() => exportTest(true)}><Share size={16} />Открыть в приложении</button>}
+          <button type="button" className="printer-connection-button" disabled={testing} onClick={() => exportTest(false)}><Download size={16} />Скачать PDF</button>
+        </div>}>
+        {feedback?.error && <p className="printer-connection-error" role="alert">{feedback.error}</p>}
         <ReceiptBody receipt={TEST_RECEIPT} testPaperLabel={paperLabel} />
-        <p className="printer-connection-note">Выберите принтер и размер бумаги в окне печати устройства.</p>
+        <p className="printer-connection-note">Выберите принтер и формат бумаги в системном окне. Если принтера нет в списке, откройте PDF в приложении производителя.</p>
       </Modal>
       <div className="purchase-receipt-print" style={receiptPrintStyle(settings.format)} aria-hidden="true">
         <ReceiptBody receipt={TEST_RECEIPT} testPaperLabel={paperLabel} />

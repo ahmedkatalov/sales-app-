@@ -7,6 +7,7 @@ import android.print.PrintAttributes;
 import android.print.PrintJob;
 import android.print.PrintManager;
 import android.util.Base64;
+import android.webkit.WebMessage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import androidx.webkit.JavaScriptReplyProxy;
@@ -38,7 +39,12 @@ final class NativeTools {
 
     NativeTools(Activity host, WebView view) {
         this.host = host;
-        device = new ReceiptDevice(host);
+        device = new ReceiptDevice(host, kind -> {
+            if (closed || host.isFinishing()) return;
+            // Only signal a change. Device names, addresses and permissions stay in Android.
+            try { view.postWebMessage(new WebMessage("okvion-printer-change:" + kind), Uri.parse(ORIGIN)); }
+            catch (IllegalStateException ignored) { /* Reloading. Startup also checks the printer. */ }
+        });
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
         WebViewCompat.addWebMessageListener(view, "OkvionNative", Collections.singleton(ORIGIN),
             (web, message, origin, mainFrame, proxy) -> {
@@ -167,6 +173,8 @@ final class NativeTools {
     }
 
     void onRequestPermissionsResult(int code) { device.onRequestPermissionsResult(code); }
+
+    void usbAttached() { device.usbAttached(); }
 
     void close() {
         closed = true;

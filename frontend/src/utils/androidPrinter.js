@@ -1,5 +1,9 @@
 import { isNativeApp, nativeRequest } from "./nativeTools.js";
 
+// Both transports share one Android picker. Resuming from a permission dialog
+// must not start a parallel restore of the old transport.
+let choosing = false;
+
 // Keep one native job even for an XLife USB receipt made of many packets.
 function encodeJob(data) {
   const frames = Array.isArray(data) ? data : [data];
@@ -25,56 +29,117 @@ export function createAndroidPrinter(transport, getSnapshot, update) {
     try { globalThis.localStorage?.setItem(key, value); } catch { /* Session only. */ }
   };
   let attempt = null;
+  let writing = null;
+  let closing = null;
+  let unpaired = false;
+  let recheck = null;
   let generation = 0;
-  const idle = { status: "disconnected", model: null, deviceName: "", printing: false, error: "" };
+  const idle = { status: "disconnected", model: null, deviceName: "", deviceId: "", printing: false, error: "" };
+
+  function getRestoreState(model) {
+    const reconnect = getSnapshot().reconnect;
+    return {
+      remembered: !unpaired && saved === model,
+      paused: saved === "paused",
+      needsPermission: reconnect?.model === model && reconnect.status === "permission-denied",
+    };
+  }
+
+  function onChange(selectedModel) {
+    const refresh = () => {
+      const model = selectedModel();
+      if (!model || globalThis.document?.hidden || closing) return;
+      if (writing) recheck = refresh;
+      else void connect(model, true, true);
+    };
+    // The local WebView posts a transport hint only, never receipt data or a device ID.
+    const listener = event => {
+      if (event.data === "okvion-printer-change:" + transport) refresh();
+    };
+    window.addEventListener("message", listener);
+    return () => window.removeEventListener("message", listener);
+  }
 
   function connect(model, chooseDevice = false, restore = false) {
-    if (restore && (saved === "paused" || (saved && saved !== model))) return Promise.resolve(false);
-    if (attempt) return attempt.model === model ? attempt.promise : Promise.resolve(false);
+    if (closing || (restore && (choosing || unpaired || (saved && saved !== model)))) return Promise.resolve(false);
+    if (attempt) {
+      // Automatic printing must never wait for the operator to choose a new destination.
+      if (restore && !attempt.restore) return Promise.resolve(false);
+      return attempt.model === model ? attempt.promise : Promise.resolve(false);
+    }
     const previous = getSnapshot();
-    if (previous.printing) return Promise.resolve(false);
+    if (previous.printing || choosing) return Promise.resolve(false);
     if (!chooseDevice && previous.status === "connected" && previous.model === model) return Promise.resolve(true);
     const token = ++generation;
+    if (!restore) choosing = true;
     update({ status: "connecting", model, error: "" });
-    const promise = nativeRequest({ action: restore ? "restore" : "connect", transport })
+    const promise = nativeRequest({ action: restore ? "restore" : "connect", transport, model })
       .then(result => {
         if (token !== generation) return false;
         if (!result.ok || !result.connected) {
-          const error = restore && !saved ? "" : result.error || "Принтер не подключён.";
-          // Cancelling the chooser can leave the old connection active.
-          const state = result.connected && previous.status === "connected" ? previous : idle;
-          update({ ...state, error });
+          if (result.cancelled) {
+            update(previous.status === "connected" && !result.connected ? { ...idle, reconnect: null } : { ...previous, error: "" });
+            return false;
+          }
+          const error = restore && !saved && result.reconnect === "unpaired" ? "" : result.error || "Принтер не подключён.";
+          if (result.reconnect === "unpaired") unpaired = true;
+          if (result.connected && previous.status === "connected") update({ ...previous, error });
+          else update({ ...idle, error, reconnect: { model, status: result.reconnect || "waiting" } });
           return false;
         }
-        remember(model);
-        update({ status: "connected", model, deviceName: result.name || "", error: "" });
+        const detected = result.model || model;
+        const compatible = transport === "usb" ? ["usb-escpos", "p83"].includes(detected) : detected === "system";
+        if (!compatible || (model !== "auto" && detected !== model) || !result.deviceId) {
+          update({ ...idle, reconnect: null, error: "Не удалось определить принтер. Выберите режим печати вручную." });
+          return false;
+        }
+        unpaired = false;
+        remember(detected);
+        update({
+          status: "connected", model: detected, deviceName: result.name || "", deviceId: result.deviceId,
+          error: "", reconnect: { model: detected, status: "ready" },
+        });
         return true;
       })
       .catch(error => {
         if (token === generation) update({ ...idle, error: error.message || "Принтер не ответил." });
         return false;
       })
-      .finally(() => { if (token === generation) attempt = null; });
-    attempt = { model, promise };
+      .finally(() => {
+        if (!restore) choosing = false;
+        if (token === generation) attempt = null;
+      });
+    attempt = { model, promise, restore };
     return promise;
   }
 
   async function disconnect(pauseReconnect) {
-    if (pauseReconnect) remember("paused");
+    if (closing) return closing;
     const active = getSnapshot();
+    const model = active.model || active.reconnect?.model || saved;
+    if (pauseReconnect) remember("paused");
     const token = ++generation;
+    const previous = attempt?.promise || writing;
     attempt = null;
-    update(idle);
-    if (active.status === "disconnected") return;
+    recheck = null;
+    update({ ...idle, reconnect: pauseReconnect ? { model, status: "paused" } : null });
+    if (!pauseReconnect && active.status === "disconnected") return;
+    // Android accepts a single operation. Wait until it can actually release the handle.
+    closing = Promise.resolve(previous).catch(() => {}).then(() =>
+      nativeRequest({ action: "disconnect", transport, forget: Boolean(pauseReconnect) })
+    );
     try {
-      const result = await nativeRequest({ action: "disconnect", transport });
+      const result = await closing;
       if (token === generation && !result.ok) update({ error: result.error || "Не удалось отключить принтер." });
     } catch (error) {
       if (token === generation) update({ error: error.message });
+    } finally {
+      closing = null;
     }
   }
 
   async function send(bytes, model) {
+    if (choosing) throw new Error("Сначала завершите выбор принтера.");
     const current = getSnapshot();
     if (current.status !== "connected" || current.model !== model) {
       throw new Error("Подключите выбранный принтер перед печатью.");
@@ -84,11 +149,12 @@ export function createAndroidPrinter(transport, getSnapshot, update) {
     const token = generation;
     update({ printing: true, error: "" });
     try {
-      const result = await nativeRequest({ action: "print", transport, data });
+      writing = nativeRequest({ action: "print", transport, model, data, deviceId: current.deviceId });
+      const result = await writing;
       if (token !== generation) throw new Error("Принтер отключён. Проверьте ленту перед повтором.");
       if (!result.ok) {
         const error = result.error || "Печать не подтверждена. Проверьте ленту перед повтором.";
-        update({ ...(result.connected ? current : idle), error });
+        update({ ...(result.connected ? current : idle), error, reconnect: { model, status: result.reconnect || "waiting" } });
         throw new Error(error);
       }
       update(result.connected ? { printing: false, deviceName: result.name || current.deviceName } : idle);
@@ -96,8 +162,13 @@ export function createAndroidPrinter(transport, getSnapshot, update) {
       // On timeout the printer may have received the job. Never resend it automatically.
       if (token === generation && getSnapshot().printing) update({ ...idle, error: error.message });
       throw error;
+    } finally {
+      writing = null;
+      const refresh = recheck;
+      recheck = null;
+      if (token === generation && getSnapshot().status === "connected") refresh?.();
     }
   }
 
-  return { connect, disconnect, send, restore: (model, refresh = false) => connect(model, refresh, true) };
+  return { connect, disconnect, send, onChange, getRestoreState, restore: (model, refresh = false) => connect(model, refresh, true) };
 }

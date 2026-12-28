@@ -1,50 +1,51 @@
-import { restoreBluetoothPrinter } from "./bluetoothPrinter.js";
-import { restoreP83UsbPrinter } from "./p83UsbPrinter.js";
 import { getReceiptExportSettings } from "./receiptExport.js";
+import { localTransport } from "./receiptPrintJob.js";
 
-const retryDelays = [800, 2300, 5000, 9000];
-
-function restoreSelectedPrinter() {
-  if (document.hidden) return;
-  const { printer, transport } = getReceiptExportSettings();
-  if (printer === "usb-escpos" || (printer === "p83" && transport === "usb")) {
-    void restoreP83UsbPrinter();
-  } else if (printer === "system" || printer === "p83") {
-    void restoreBluetoothPrinter();
-  }
-}
+// Start quickly after opening the till, then keep checking while it is visible.
+// A powered-off BLE peripheral may come back without a browser event.
+const retryDelays = [800, 1500, 2700, 4000, 8000, 15000];
 
 export function watchCashRegisterPrinter() {
-  let timers = [];
+  let timer;
+  let generation = 0;
   let lastStart = -Infinity;
 
-  function clearRetries() {
-    for (const timer of timers) window.clearTimeout(timer);
-    timers = [];
+  function stop() {
+    generation++;
+    window.clearTimeout(timer);
+    lastStart = -Infinity;
+  }
+
+  async function check(token, attempt) {
+    if (token !== generation || document.hidden) return;
+    window.clearTimeout(timer);
+    const driver = localTransport(getReceiptExportSettings());
+    if (!driver?.snapshot().supported) return;
+    // Drivers reuse an open connection. Never send or replay a job here.
+    const connected = await driver.restore();
+    if (token !== generation || document.hidden) return;
+    const delay = connected ? retryDelays.at(-1) : retryDelays[Math.min(attempt, retryDelays.length - 1)];
+    timer = window.setTimeout(() => check(token, connected ? 0 : attempt + 1), delay);
   }
 
   function start() {
-    if (document.hidden) {
-      clearRetries();
-      lastStart = -Infinity;
-      return;
-    }
+    if (document.hidden) return stop();
     const now = performance.now();
     if (now - lastStart < 250) return;
+    stop();
     lastStart = now;
-    clearRetries();
-    restoreSelectedPrinter();
-    // USB enumeration and Bluetooth adapters can become available after the register opens.
-    timers = retryDelays.map(delay => window.setTimeout(restoreSelectedPrinter, delay));
+    void check(generation, 0);
   }
 
+  window.addEventListener("pagehide", stop);
   window.addEventListener("pageshow", start);
   window.addEventListener("focus", start);
   document.addEventListener("visibilitychange", start);
   start();
 
   return () => {
-    clearRetries();
+    stop();
+    window.removeEventListener("pagehide", stop);
     window.removeEventListener("pageshow", start);
     window.removeEventListener("focus", start);
     document.removeEventListener("visibilitychange", start);

@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { PlugZap, Printer, ReceiptText } from 'lucide-react';
 import { post, put } from '../api';
-import useProfileResource from '../utils/useProfileResource';
 import { ProfilePanel as Panel, ProfileResource as Resource, ProfileSuccess } from './ProfileUI';
 import './ReceiptSettings.css';
 
@@ -9,7 +8,7 @@ const receiptModes = [
   {
     value: 'print',
     title: 'Подтверждение покупки',
-    description: 'После оплаты кассир может распечатать подтверждение на принтере, подключённом к его устройству.',
+    description: 'Печать вручную или автоматически после оплаты. Выберите принтер и включите автопечать на нужной кассе.',
     icon: Printer,
   },
   {
@@ -52,8 +51,7 @@ function receiptPayload(fields, test) {
   };
 }
 
-export default function ReceiptSettings({ dataAccountId }) {
-  const resource = useProfileResource('/settings/receipts', dataAccountId, true, false);
+export default function ReceiptSettings({ dataAccountId, resource }) {
   const controlId = useId();
   const saved = resource.data;
   const [fields, setFields] = useState(receiptDraft);

@@ -1,4 +1,41 @@
-.printer-connection { display: grid; gap: .85rem; }
+.printer-connection {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .85rem;
+  container-type: inline-size;
+}
+.printer-connection-quick, .printer-connection-manual { display: grid; gap: .65rem; }
+.printer-connection-quick > strong { font-size: .94rem; font-weight: 600; }
+.printer-connection-choices { display: flex; flex-wrap: wrap; gap: .65rem; }
+.printer-connection-choices button {
+  flex: 1 1 10rem;
+  min-width: 0;
+  min-height: 4.65rem;
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  padding: .8rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius);
+  background: var(--surface-opaque);
+  color: var(--text);
+  text-align: left;
+  font-size: .94rem;
+  font-weight: 610;
+  cursor: pointer;
+}
+.printer-connection-choices button:is(:hover:enabled, [aria-pressed="true"]) {
+  background: var(--brand-soft);
+  border-color: var(--ui-accent);
+}
+.printer-connection-choices button:disabled { opacity: .7; cursor: default; }
+.printer-connection-choices svg { color: var(--ui-accent); flex: none; }
+.printer-connection-choices svg:last-child { margin-left: auto; color: var(--text-muted); }
+.printer-connection-choices small { display: block; margin-top: .12rem; font-size: .78rem; font-weight: 450; color: var(--text-muted); }
+.printer-connection-link { margin-left: auto; min-height: 44px; color: var(--ui-accent); font-size: .83rem; font-weight: 560; }
+.printer-connection-manual { padding-block: .4rem; }
+.printer-connection-manual .printer-connection-paper:only-child { grid-column: 1 / -1; }
+.printer-connection-manual > button { justify-self: start; }
 .printer-connection-device {
   display: flex;
   align-items: center;
@@ -23,6 +60,7 @@
   border-color: color-mix(in srgb, var(--color-emerald-400) 30%, var(--ui-rule));
 }
 .printer-connection-device > div { min-width: 0; }
+.printer-system-test { margin-left: auto; flex: none; }
 .printer-connection-device strong { display: block; font-size: .92rem; overflow-wrap: anywhere; }
 .printer-connection-state {
   display: flex;
@@ -39,12 +77,16 @@
 .printer-connection-state[data-state="error"] { color: var(--color-rose-400); }
 .printer-connection-note { color: var(--text-muted); font-size: .82rem; line-height: 1.5; }
 .printer-connection-help { font-size: .82rem; color: var(--text); }
-.printer-connection-help summary { cursor: pointer; padding: .5rem 0; }
+.printer-connection-help summary { cursor: pointer; padding: .7rem 0; font-weight: 540; }
+.printer-connection-help + .printer-connection-help { margin-top: -.85rem; }
 .printer-connection-help ul { display: grid; gap: .45rem; padding-left: 1.1rem; list-style: disc; }
 .purchase-receipt + .printer-connection-note { margin-top: .85rem; }
-.printer-connection-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(8rem, .45fr); gap: .65rem; }
+.printer-connection-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(8.7rem, .5fr); gap: .65rem; }
 .printer-connection-paper { display: grid; gap: .35rem; min-width: 0; font-size: .82rem; }
+.printer-connection-paper input,
 .printer-connection-paper select {
+  appearance: none;
+  -webkit-appearance: none;
   width: 100%;
   min-width: 0;
   min-height: max(44px, 2.75rem);
@@ -54,7 +96,61 @@
   color: var(--text);
   background: var(--surface-opaque);
 }
+.printer-connection-paper:has(select) { position: relative; }
+.printer-connection-paper select { padding-right: 1.65rem; text-overflow: ellipsis; }
+.printer-connection-paper:has(select)::after {
+  content: "";
+  width: .43rem;
+  height: .43rem;
+  position: absolute;
+  right: .8rem;
+  bottom: max(20px, 1.25rem);
+  border: solid var(--text-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+@media (pointer: coarse) {
+  .printer-connection-paper input { font-size: max(16px, 1rem); }
+}
+.printer-connection-options { border-block: 1px solid var(--border); }
+.printer-connection-toggle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding-block: .85rem;
+  font-size: .88rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.printer-connection-toggle + .printer-connection-toggle { border-top: 1px solid var(--border); }
+.printer-connection-toggle small { display: block; color: var(--text-muted); margin-top: .2rem; font-size: .79rem; }
+.printer-connection-toggle input {
+  appearance: none;
+  border: 1px solid var(--border);
+  width: 2.85rem;
+  height: 1.65rem;
+  padding: .18rem;
+  flex: none;
+  background: var(--ui-field);
+  border-radius: 2rem;
+  cursor: pointer;
+}
+.printer-connection-toggle input::before {
+  content: "";
+  display: block;
+  height: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.printer-connection-toggle input:checked { background: var(--ui-accent); }
+.printer-connection-toggle input:checked::before { transform: translateX(1.2rem); background: var(--surface-opaque); }
+.printer-connection-toggle input:disabled { opacity: .5; cursor: default; }
+.printer-connection-toggle input:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 3px; }
 .printer-connection-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.printer-connection-actions:empty { display: none; }
 .printer-connection-button {
   display: inline-flex;
   align-items: center;
@@ -74,8 +170,12 @@
 .printer-connection-button svg { flex: none; }
 .printer-connection-result, .printer-connection-error { font-size: .82rem; line-height: 1.45; }
 .printer-connection-result { display: flex; align-items: center; gap: .48rem; color: var(--color-emerald-400); }
+.printer-connection-result svg { flex: none; }
 .printer-connection-error { color: var(--color-rose-400); }
-@media (max-width: 480px) {
+@container (max-width: 410px) {
+  .printer-connection-device:has(.printer-system-test) { flex-wrap: wrap; }
+  .printer-system-test { width: 100%; }
   .printer-connection-fields { grid-template-columns: 1fr; }
   .printer-connection-actions > * { width: 100%; }
+  .printer-connection-choices button { min-height: 4rem; padding: .62rem .8rem; }
 }

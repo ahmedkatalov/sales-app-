@@ -216,6 +216,8 @@ func superDeleteAccount(c *gin.Context) {
 		`DELETE FROM ai_account_settings WHERE owner_account_id = ?`,
 		`DELETE FROM ai_usage_daily WHERE owner_account_id = ?`,
 		`DELETE FROM ai_spending_limits WHERE owner_account_id = ?`,
+		`DELETE FROM receipt_print_jobs WHERE account_id = ?`,
+		`DELETE FROM receipt_stations WHERE account_id = ?`,
 		`DELETE FROM receipt_deliveries WHERE account_id = ?`,
 		`DELETE FROM receipt_settings WHERE account_id = ?`,
 		`DELETE FROM workspaces WHERE account_id = ?`,

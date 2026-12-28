@@ -2,7 +2,6 @@ import { formatMoney } from "./format.js";
 import { TEST_RECEIPT, TEST_RECEIPT_NOTE, TEST_RECEIPT_TITLE } from "./testReceipt.js";
 
 const PAPER_DOTS = { 58: 384, 80: 576 };
-const PAPER_WIDTH_KEY = "okvion_receipt_paper_width";
 const MAX_HEIGHT = 8192;
 const BAND_HEIGHT = 96;
 const MARGIN = 12;
@@ -21,30 +20,7 @@ const TEST_FONT = {
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 });
 const receiptDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
 const rubles = (value) => `${formatMoney(value)} руб.`;
-const tooLong = "Чек слишком длинный для Bluetooth-печати. Используйте «Печать / PDF».";
-let sessionPaperWidth;
-
-export function getReceiptPaperWidth() {
-  if (sessionPaperWidth) return sessionPaperWidth;
-  try {
-    const savedWidth = Number(globalThis.localStorage?.getItem(PAPER_WIDTH_KEY));
-    if (Object.hasOwn(PAPER_DOTS, savedWidth)) return savedWidth;
-  } catch {
-    // Keep the setting for this tab when storage is disabled.
-  }
-  return 58;
-}
-
-export function setReceiptPaperWidth(width) {
-  const selected = Number(width);
-  if (!Object.hasOwn(PAPER_DOTS, selected)) return;
-  sessionPaperWidth = selected;
-  try {
-    globalThis.localStorage?.setItem(PAPER_WIDTH_KEY, String(selected));
-  } catch {
-    // The local selection still applies until the browser tab reloads.
-  }
-}
+const tooLong = "Чек слишком длинный для прямой печати. Используйте системную печать или PDF.";
 
 function wrapText(context, value, width, lengthError) {
   const text = String(value ?? "").trim();
@@ -76,10 +52,21 @@ function wrapText(context, value, width, lengthError) {
   return lines;
 }
 
-function rasterCommands(context, width, height) {
+// ESC/POS and ePOS-Print both take the most significant pixel first, black = 1.
+export function monochromeBand(context, top, width, rows) {
+  const { data } = context.getImageData(0, top, width, rows);
+  const result = new Uint8Array(width * rows / 8);
+  for (let dot = 0; dot < width * rows; dot += 1) {
+    if (data[dot * 4] < 160) result[dot >> 3] |= 0x80 >> (dot & 7);
+  }
+  return result;
+}
+
+function rasterCommands(context, width, height, cut) {
   const rowBytes = width / 8;
   const bands = Math.ceil(height / BAND_HEIGHT);
-  const result = new Uint8Array(2 + bands * 8 + rowBytes * height + 2);
+  const trailer = cut ? [0x1d, 0x56, 0x42, 0] : [0x0a, 0x0a];
+  const result = new Uint8Array(2 + bands * 8 + rowBytes * height + trailer.length);
   result.set([0x1b, 0x40]); // ESC @
   let output = 2;
   for (let top = 0; top < height; top += BAND_HEIGHT) {
@@ -87,13 +74,10 @@ function rasterCommands(context, width, height) {
     // GS v 0 takes the width in bytes and the height in dots, both little-endian.
     result.set([0x1d, 0x76, 0x30, 0, rowBytes & 0xff, rowBytes >> 8, rows & 0xff, rows >> 8], output);
     output += 8;
-    const { data } = context.getImageData(0, top, width, rows);
-    for (let dot = 0; dot < width * rows; dot += 1) {
-      if (data[dot * 4] < 160) result[output + (dot >> 3)] |= 0x80 >> (dot & 7);
-    }
+    result.set(monochromeBand(context, top, width, rows), output);
     output += rowBytes * rows;
   }
-  result.set([0x0a, 0x0a], output);
+  result.set(trailer, output);
   return result;
 }
 
@@ -249,18 +233,18 @@ export function renderTestReceiptCanvases(paperLabel, options) {
   }, paperLabel);
 }
 
-function bluetoothOptions(paperWidth) {
-  const width = PAPER_DOTS[paperWidth];
+function bluetoothOptions(paperWidth, compact80) {
+  const width = compact80 && Number(paperWidth) === 80 ? 512 : PAPER_DOTS[paperWidth];
   if (!Number.isInteger(width)) throw new Error("Выберите ширину чековой ленты 58 или 80 мм.");
   return { width };
 }
 
-export function encodeBluetoothReceipt(receipt, paperWidth) {
-  const [canvas] = renderReceiptCanvases(receipt, bluetoothOptions(paperWidth));
-  return rasterCommands(canvas.getContext("2d"), canvas.width, canvas.height);
+export function encodeBluetoothReceipt(receipt, paperWidth, options = {}) {
+  const [canvas] = renderReceiptCanvases(receipt, bluetoothOptions(paperWidth, options.compact80));
+  return rasterCommands(canvas.getContext("2d"), canvas.width, canvas.height, options.cutPaper);
 }
 
-export function encodeBluetoothPrinterTest(paperWidth) {
-  const [canvas] = renderTestReceiptCanvases(`${paperWidth} мм`, bluetoothOptions(paperWidth));
-  return rasterCommands(canvas.getContext("2d"), canvas.width, canvas.height);
+export function encodeBluetoothPrinterTest(paperWidth, options = {}) {
+  const [canvas] = renderTestReceiptCanvases(`${paperWidth} мм`, bluetoothOptions(paperWidth, options.compact80));
+  return rasterCommands(canvas.getContext("2d"), canvas.width, canvas.height, options.cutPaper);
 }

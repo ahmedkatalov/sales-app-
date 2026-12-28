@@ -42,10 +42,7 @@ import {
   setSession,
 } from "./api";
 import { setDayStartHour } from "./utils/format";
-import { setBluetoothPrinterAutoReconnect } from "./utils/bluetoothPrinter";
-import { setP83UsbAutoReconnect } from "./utils/p83UsbPrinter";
-import { useReceiptPrinterSettings } from "./utils/receiptExport";
-import { watchCashRegisterPrinter } from "./utils/receiptPrinterStartup";
+import { usePrinterService } from "./utils/printerService";
 
 const adminLinks = ownerLinks;
 
@@ -91,14 +88,8 @@ export default function App() {
   // Касса работает в режиме киоска: своя шапка с выходом, вся навигация скрыта.
   const isImmersive = isAIWarehouseRoute || isPosRoute;
   const isLoggedIn = Boolean(session);
-  const { printer: receiptPrinterModel, transport: receiptPrinterTransport } = useReceiptPrinterSettings();
-  useEffect(() => {
-    setP83UsbAutoReconnect(isLoggedIn);
-    setBluetoothPrinterAutoReconnect(isLoggedIn);
-  }, [isLoggedIn]);
-  useEffect(() => {
-    if (isLoggedIn && isPosRoute && receiptPrinterModel !== "browser") return watchCashRegisterPrinter();
-  }, [isLoggedIn, isPosRoute, receiptPrinterModel, receiptPrinterTransport]);
+  const printerSettingsOpen = location.pathname === "/profile" && new URLSearchParams(location.search).get("section") === "printer";
+  usePrinterService(isLoggedIn, isPosRoute || printerSettingsOpen);
 
   const toggleDesktopNavMode = () => {
     setDesktopNavMode((current) => {

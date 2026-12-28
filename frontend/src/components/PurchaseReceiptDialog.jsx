@@ -1,12 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bluetooth, Download, Printer, Send, Usb } from "lucide-react";
+import { Bluetooth, Download, Network, Printer, Send, Share, Usb } from "lucide-react";
 import { get, post } from "../api";
-import { encodeBluetoothReceipt, getReceiptPaperWidth } from "../utils/receiptRaster";
-import { encodeP83Receipt, encodeP83UsbReceipt } from "../utils/p83Receipt";
+import { printPaidReceipt, printReceiptJob, shouldAutoPrint } from "../utils/receiptPrintJob";
 import { buildReceiptPdf } from "../utils/receiptPdf";
-import { downloadReceiptPdf } from "../utils/receiptExport";
-import { receiptPrintStyle, useReceiptPrinter } from "../utils/receiptPrinter";
+import { canShareReceiptPdf, downloadReceiptPdf, shareReceiptPdf } from "../utils/receiptExport";
+import { receiptPrintStyle, systemPrinterLabel, useReceiptPrinter } from "../utils/receiptPrinter";
 import Modal from "./Modal";
 import ReceiptBody from "./ReceiptBody";
 import "./PurchaseReceiptDialog.css";
@@ -22,15 +21,43 @@ export default function PurchaseReceiptDialog({ saleId, initialReceipt = null, o
   const [receipt, setReceipt] = useState(initialReceipt);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
-  const [printing, setPrinting] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [canShare] = useState(canShareReceiptPdf);
   const [printFeedback, setPrintFeedback] = useState("");
   const printer = useReceiptPrinter();
-  const { active, isP83, isUsb, method, settings, systemPrint } = printer;
-  const canPrintDirect = !systemPrint && active.supported;
-  const DirectPrintIcon = isUsb ? Usb : Bluetooth;
-  const directPrintLabel = `Печатать по ${method}`;
+  const { active, driver, isP83, isUsb, settings, systemPrint, station, epson } = printer;
+  const paper = !driver || isP83 ? settings.format : settings.paperWidth;
+  const DirectPrintIcon = station || epson ? Network : isUsb || settings.printer === "serial" ? Usb : Bluetooth;
+  const directPrintLabel = station ? "На станцию" : epson ? "На Epson" : `Печать · ${driver?.method}`;
+  const success = "Чек передан на принтер. Проверьте ленту.";
+  // Only fresh checkout responses contain initialReceipt. History is always manual.
+  const [checkout] = useState(() => shouldAutoPrint(settings, initialReceipt) ? { settings, initialReceipt } : null);
+  const [printing, setPrinting] = useState(!!checkout);
   const path = `/sales/${saleId}/receipt`;
+  const mounted = useRef(false);
+  const started = useRef(false);
+  const finishAutomatic = useEffectEvent(() => {
+    window.notify?.(`Чек №${saleId} передан на принтер`, "success");
+    onClose();
+  });
+
+  useEffect(() => {
+    if (!checkout) return;
+    mounted.current = true;
+    if (!started.current) {
+      started.current = true;
+      printPaidReceipt(checkout.settings, checkout.initialReceipt).then(() => {
+        if (mounted.current) finishAutomatic();
+      }).catch(failure => {
+        const message = `Оплата прошла. Чек №${saleId}. ${failure.message || "Проверьте принтер."}`;
+        if (mounted.current) {
+          setError(message);
+          setPrinting(false);
+        } else window.notify?.(message, "warning");
+      });
+    }
+    return () => { mounted.current = false; };
+  }, [checkout, saleId]);
 
   useEffect(() => {
     if (initialReceipt) return;
@@ -59,29 +86,23 @@ export default function PurchaseReceiptDialog({ saleId, initialReceipt = null, o
     setError("");
     setPrintFeedback("");
     try {
-      if (!await printer.connect()) {
-        setError(printer.getSnapshot().error);
-        return;
-      }
-      const { deviceName } = printer.getSnapshot();
-      const bytes = isP83
-        ? (isUsb ? encodeP83UsbReceipt : encodeP83Receipt)(receipt, settings.format, deviceName)
-        : encodeBluetoothReceipt(receipt, getReceiptPaperWidth());
-      await printer.send(bytes);
-      setPrintFeedback("Чек отправлен на принтер. Проверьте ленту.");
+      await printReceiptJob(settings, { receipt });
+      setPrintFeedback(success);
     } catch (failure) {
       setError(failure.message || "Не удалось отправить чек на принтер.");
     } finally {
       setPrinting(false);
     }
   };
-  const exportPdf = async () => {
+  const exportPdf = async (share = false) => {
     setExporting(true);
     setError("");
     setPrintFeedback("");
     try {
-      const file = await buildReceiptPdf(receipt, systemPrint || isP83 ? settings.format : getReceiptPaperWidth());
-      downloadReceiptPdf(file, `okvion-receipt-${receipt.saleId}.pdf`);
+      const file = await buildReceiptPdf(receipt, paper);
+      const name = `okvion-receipt-${receipt.saleId}.pdf`;
+      if (share) await shareReceiptPdf(file, name);
+      else downloadReceiptPdf(file, name);
     } catch (failure) {
       setError(failure.message || "Не удалось подготовить PDF.");
     } finally {
@@ -95,25 +116,29 @@ export default function PurchaseReceiptDialog({ saleId, initialReceipt = null, o
         {canSend && <button type="button" className="purchase-receipt-send" disabled={sending} onClick={send}>
           <Send size={16} />{sending ? "Отправляем…" : "Отправить в программу"}
         </button>}
-        {canPrintDirect && <button type="button" className="workspace-primary" disabled={printer.busy || printing || exporting} onClick={printDirect}>
-          <DirectPrintIcon size={16} />{printing ? "Отправляем…" : directPrintLabel}
+        {!systemPrint && <button type="button" className="workspace-primary" disabled={printer.busy || printing || exporting || (epson && !settings.epsonHost)} onClick={printDirect}>
+          <DirectPrintIcon size={16} />{printing ? "Отправляем…" : printFeedback ? "Печатать ещё раз" : directPrintLabel}
         </button>}
-        <button type="button" className={canPrintDirect ? "purchase-receipt-send" : "workspace-primary"} disabled={printing || exporting} onClick={() => window.print()}><Printer size={16} />Системная печать</button>
-        <button type="button" className="purchase-receipt-send" disabled={exporting || printing} onClick={exportPdf}>
+        <button type="button" className={systemPrint ? "workspace-primary" : "purchase-receipt-send"} disabled={printing || exporting} onClick={() => window.print()}><Printer size={16} />{systemPrinterLabel}</button>
+        {canShare && <button type="button" className="purchase-receipt-send" disabled={exporting || printing} onClick={() => exportPdf(true)}>
+          <Share size={16} />Открыть в приложении
+        </button>}
+        <button type="button" className="purchase-receipt-send" disabled={exporting || printing} onClick={() => exportPdf()}>
           <Download size={16} />{exporting ? "Готовим PDF…" : "Скачать PDF"}
         </button>
       </div>}>
       {error && <p className="purchase-receipt-status is-error" role="alert">{error}</p>}
       {printFeedback && <p className="purchase-receipt-status" role="status">{printFeedback}</p>}
-      {!systemPrint && !active.supported && <p className="purchase-receipt-status">{printer.stateLabel}. Откройте системную печать или сохраните PDF.</p>}
-      {canPrintDirect && !error && !printFeedback && <p className="purchase-receipt-status" role="status">{printer.stateLabel}{printer.connected && active.deviceName ? ` · ${active.deviceName}` : ""}</p>}
+      {!systemPrint && !error && !printFeedback && <p className="purchase-receipt-status" role="status">
+        {printing ? "Отправляем чек…" : printer.error || printer.stateLabel}{!printing && printer.connected && active.deviceName ? ` · ${active.deviceName}` : ""}
+      </p>}
       {!receipt && !error && <p className="purchase-receipt-status" role="status">Загружаем покупку…</p>}
       {receipt && <>
         {deliveryText[receipt.delivery] && <p className="purchase-receipt-status" role="status">{deliveryText[receipt.delivery]}</p>}
         <ReceiptBody receipt={receipt} />
       </>}
     </Modal>
-    {receipt && <div className="purchase-receipt-print" style={receiptPrintStyle(systemPrint || isP83 ? settings.format : getReceiptPaperWidth())}
+    {receipt && <div className="purchase-receipt-print" style={receiptPrintStyle(paper)}
       aria-hidden="true"><ReceiptBody receipt={receipt} printable /></div>}
   </>, document.body);
 }

@@ -128,6 +128,7 @@ func buildRouter() *gin.Engine {
 	auth.PUT("/settings/receipts", setReceiptSettings)
 	auth.POST("/settings/receipts/test", testReceiptSettings)
 	auth.GET("/receipts/status", getReceiptStatus)
+	registerReceiptStation(auth)
 
 	// BI-аналитика по продавцам (управленческий отчёт)
 	auth.GET("/analytics/employees", getEmployeeAnalytics)
