@@ -1,3 +1,5 @@
+import { receiptAppearance } from './utils/receiptAppearance';
+
 export const profilePreviewPoints = [
   { id: 1, accountId: 900100, dataAccountId: 900101, name: 'Noor Coffee · Центр', isMain: true },
   { id: 2, accountId: 900100, dataAccountId: 900102, name: 'Noor Coffee · Парк', isMain: false },
@@ -39,7 +41,9 @@ export function setProfilePreviewScenario(value) {
 }
 setProfilePreviewScenario('normal');
 export function getProfilePreviewReceiptSettings(dataAccountId = profilePreviewPoints[0].dataAccountId) {
-  return { ...(receiptSettings.get(Number(dataAccountId)) || defaultReceipts) };
+  const saved = receiptSettings.get(Number(dataAccountId)) || defaultReceipts;
+  const point = profilePreviewPoints.find(point => point.dataAccountId === Number(dataAccountId));
+  return { ...saved, ...receiptAppearance(saved, point?.name), shopNameAuto: !saved.shopName };
 }
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
 export function profilePreviewResponse(url, options = {}) {
@@ -115,7 +119,7 @@ export function profilePreviewResponse(url, options = {}) {
     const next = {
       enabled: body.enabled === true,
       mode: body.mode === 'webhook' ? 'webhook' : 'print',
-      shopName: String(body.shopName || ''),
+      ...receiptAppearance(body),
       endpoint,
       hasToken: !body.removeToken && (!!body.token || (endpoint === saved.endpoint && saved.hasToken)),
     };

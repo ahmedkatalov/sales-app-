@@ -65,6 +65,7 @@ func (f stationFixture) expect(path, body, want string) {
 
 func TestReceiptStationPaidOnce(t *testing.T) {
 	f := setupStation(t)
+	wsExec(t, db, `UPDATE receipt_settings SET shop_font='mono', shop_size='large', show_brand=0 WHERE account_id=?`, receiptTestA)
 	f.expect("", "", `{"online":false}`)
 	f.request("/jobs", autoSale, 409)
 	f.expect("/poll", pollA, `{"job":null,"online":true}`)
@@ -85,6 +86,7 @@ func TestReceiptStationPaidOnce(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(response), &got); err != nil || got.Job.ID != 1 || got.Job.Test || got.Job.SaleID != 100 ||
 		got.Job.Receipt.Total != 350 || got.Job.Receipt.EmployeeName != "Кассир" || len(got.Job.Receipt.Items) != 1 ||
+		got.Job.Receipt.ShopFont != "mono" || got.Job.Receipt.ShopSize != "large" || got.Job.Receipt.ShowBrand ||
 		got.Job.Receipt.Items[0].Name != "Кофе" || got.Job.Receipt.ShopName != "Кофейня" {
 		t.Fatalf("wrong receipt: %s", response)
 	}
@@ -184,7 +186,8 @@ func TestReceiptStationScopeAndDisable(t *testing.T) {
 	if w := receiptTestRequest(f.Engine, "POST", stationPath+"/poll", pollA, 7, receiptTestB); w.Code != 200 || w.Body.String() != `{"job":null,"online":true}` {
 		t.Fatalf("another point intercepted a receipt: %d %s", w.Code, w.Body)
 	}
-	f.expect("/poll", pollA, `{"job":{"id":1,"saleId":0,"test":true},"online":true}`)
+	wsExec(t, db, `UPDATE receipt_settings SET shop_font='serif', shop_size='small', show_brand=0 WHERE account_id=?`, receiptTestA)
+	f.expect("/poll", pollA, `{"job":{"appearance":{"shopName":"Кофейня","shopFont":"serif","shopSize":"small","showBrand":false},"id":1,"saleId":0,"test":true},"online":true}`)
 	f.expect("/jobs/1/finish", `{`+stationA+`,"status":"failed"}`, `{"id":1,"status":"failed"}`)
 	f.expect("/jobs", autoSale, `{"id":2,"status":"queued"}`)
 	if w := receiptTestRequest(f.Engine, "PUT", "/settings/receipts", `{"enabled":false}`, 7, receiptTestA); w.Code != 200 {

@@ -184,6 +184,7 @@ func buildRouter() *gin.Engine {
 
 	auth.POST("/sales", createSale)
 	auth.GET("/sales", getSales)
+	auth.DELETE("/sales/:id", voidSale)
 	auth.GET("/sales/stats", getSalesStats)
 	auth.GET("/sales/daily", getSalesDaily)
 	auth.GET("/sales/:id/receipt", getSaleReceipt)

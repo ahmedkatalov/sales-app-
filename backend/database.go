@@ -171,12 +171,17 @@ func createTables() {
 		cash_given REAL DEFAULT 0,
 		change_amount REAL DEFAULT 0,
 		client_ref TEXT DEFAULT '',
+		ledger_month TEXT NOT NULL DEFAULT '',
+		voided_at TEXT NOT NULL DEFAULT '',
+		voided_by INTEGER NOT NULL DEFAULT 0,
 		created_at TEXT
 	);
 
 	CREATE TABLE IF NOT EXISTS sale_items (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		sale_id INTEGER,
+		ledger_item_id INTEGER,
+		net_total REAL,
 		product_id INTEGER,
 		name TEXT,
 		type TEXT,
@@ -186,11 +191,16 @@ func createTables() {
 		total REAL DEFAULT 0
 	);
 
+	` + saleStockSchema + `
+
 	CREATE TABLE IF NOT EXISTS receipt_settings (
 		account_id INTEGER PRIMARY KEY,
 		enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
 		mode TEXT NOT NULL DEFAULT 'print' CHECK (mode IN ('print', 'webhook')),
 		shop_name TEXT NOT NULL DEFAULT '',
+		shop_font TEXT NOT NULL DEFAULT 'sans' CHECK (shop_font IN ('sans', 'serif', 'italic', 'mono')),
+		shop_size TEXT NOT NULL DEFAULT 'medium' CHECK (shop_size IN ('small', 'medium', 'large')),
+		show_brand INTEGER NOT NULL DEFAULT 1 CHECK (show_brand IN (0, 1)),
 		endpoint TEXT NOT NULL DEFAULT '',
 		token TEXT NOT NULL DEFAULT ''
 	);
@@ -388,6 +398,9 @@ func createTables() {
 	}
 
 	migrations := []string{
+		`ALTER TABLE receipt_settings ADD COLUMN shop_font TEXT NOT NULL DEFAULT 'sans' CHECK (shop_font IN ('sans', 'serif', 'italic', 'mono'))`,
+		`ALTER TABLE receipt_settings ADD COLUMN shop_size TEXT NOT NULL DEFAULT 'medium' CHECK (shop_size IN ('small', 'medium', 'large'))`,
+		`ALTER TABLE receipt_settings ADD COLUMN show_brand INTEGER NOT NULL DEFAULT 1 CHECK (show_brand IN (0, 1))`,
 		`ALTER TABLE receipt_stations ADD COLUMN printer_name TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE users ADD COLUMN email TEXT DEFAULT ''`,
 		`CREATE TABLE IF NOT EXISTS user_sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL)`,
@@ -520,6 +533,13 @@ func createTables() {
 		// Идемпотентность продажи: client_ref от фронта дедуплицирует повторную отправку
 		// (ретрай после таймаута / повторный тап), чтобы не создать дубль чека.
 		`ALTER TABLE sales ADD COLUMN client_ref TEXT DEFAULT ''`,
+		`ALTER TABLE sales ADD COLUMN ledger_month TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE sales ADD COLUMN voided_at TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE sales ADD COLUMN voided_by INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE sale_items ADD COLUMN ledger_item_id INTEGER`,
+		`ALTER TABLE sale_items ADD COLUMN net_total REAL`,
+		`CREATE VIEW IF NOT EXISTS active_sales AS SELECT * FROM sales WHERE voided_at = ''`,
+		`CREATE INDEX IF NOT EXISTS idx_debts_sale ON debts(account_id, sale_id)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_client_ref ON sales(account_id, client_ref) WHERE client_ref != ''`,
 		// Индексы под горячие пути (устраняют full-scan в N+1 списков и джойнах):
 		`CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(sale_id)`,

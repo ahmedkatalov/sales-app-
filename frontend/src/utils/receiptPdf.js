@@ -1,4 +1,6 @@
 import { renderReceiptCanvases, renderTestReceiptCanvases } from "./receiptRaster.js";
+import { prepareTitleFont } from "./receiptAppearance.js";
+import { pointTestReceipt } from "./testReceipt.js";
 
 const PIXELS_PER_MM = 8;
 const POINTS_PER_MM = 72 / 25.4;
@@ -87,10 +89,12 @@ async function writeReceiptPdf(canvases, paper) {
 
 export async function buildReceiptPdf(receipt, format = "a4") {
   const paper = getPaper(format);
+  await prepareTitleFont(receipt);
   return writeReceiptPdf(renderReceiptCanvases(receipt, rendererOptions(paper)), paper);
 }
 
-export async function buildTestReceiptPdf(format, label) {
+export async function buildTestReceiptPdf(format, label, receipt = pointTestReceipt()) {
   const paper = getPaper(format);
-  return writeReceiptPdf(renderTestReceiptCanvases(label, rendererOptions(paper)), paper);
+  await prepareTitleFont(receipt);
+  return writeReceiptPdf(renderTestReceiptCanvases(label, rendererOptions(paper), receipt), paper);
 }

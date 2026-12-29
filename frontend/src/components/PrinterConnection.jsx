@@ -6,7 +6,7 @@ import { get } from "../api";
 import { canShareReceiptPdf, downloadReceiptPdf, getReceiptExportSettings, isAppleMobile, printerBoundElsewhere, printerConflictMessage, SERIAL_RATES, setReceiptExportSettings, shareReceiptPdf } from "../utils/receiptExport";
 import { buildTestReceiptPdf } from "../utils/receiptPdf";
 import { p83BluetoothDpi } from "../utils/p83Receipt";
-import { RECEIPT_PRINTER_MODES, receiptPrintStyle, useReceiptPrinter } from "../utils/receiptPrinter";
+import { RECEIPT_PRINTER_MODES, receiptPrintStyle, systemPrintReceipt, useReceiptPrinter } from "../utils/receiptPrinter";
 import { connectLocalPrinter, isPrinterBusy, localTransport, printReceiptJob, unbindPointPrinter } from "../utils/receiptPrintJob";
 import { checkPrinterNetwork } from "../utils/printerService";
 import { epsonHost } from "../utils/epsonPrint";
@@ -66,16 +66,16 @@ function PointPrinterConnection({ printer, issuance }) {
   const showOptions = !systemPrint && (!driver || connected || settings.deviceId || serial);
   const [cashierStatus, setCashierStatus] = useState(null);
   useEffect(() => {
-    // The settings page shares its saved configuration. At the till only ask
-    // for the public on/off flag, which is also available to cashiers.
-    if (issuance !== undefined || !showOptions) return;
+    // At the till, get only the public status and appearance, including for AirPrint.
+    if (issuance !== undefined) return;
     let active = true;
-    get("/receipts/status").then(status => {
+    get("/receipts/status", { cache: "no-store", timeoutMs: 4000 }).then(status => {
       if (active) setCashierStatus(status);
-    }).catch(() => {});
+    }).catch(() => { if (active) setCashierStatus({ unavailable: true }); });
     return () => { active = false; };
-  }, [issuance, showOptions]);
+  }, [issuance]);
   const delivery = issuance === undefined ? cashierStatus : issuance;
+  const sample = pointTestReceipt(delivery, pointName);
   const printNote = delivery?.enabled === false
     ? "Выдача чеков в точке выключена. Для автопечати включите выдачу и выберите «Подтверждение покупки»."
     : delivery?.mode === "webhook" ? "В точке выбрана программа для ККТ. Этот принтер не получит чек автоматически."
@@ -161,7 +161,7 @@ function PointPrinterConnection({ printer, issuance }) {
     if (!ready) return;
     setTesting(true);
     try {
-      const report = await printReceiptJob(settings, { test: true });
+      const report = await printReceiptJob(settings, { test: true, appearance: sample });
       if (isP83 && !isUsb && report) {
         const seconds = (report.elapsedMs / 1000).toLocaleString("ru-RU", { maximumFractionDigits: 1 });
         const note = report.idleConfirmed ? "Проверьте ленту." : "P83 не подтвердил завершение печати. Проверьте ленту перед повтором.";
@@ -176,7 +176,7 @@ function PointPrinterConnection({ printer, issuance }) {
     setFeedback(null);
     setTesting(true);
     try {
-      const file = await buildTestReceiptPdf(paperFormat, paperLabel);
+      const file = await buildTestReceiptPdf(paperFormat, paperLabel, sample);
       if (share) await shareReceiptPdf(file, "okvion-test.pdf");
       else downloadReceiptPdf(file, "okvion-test.pdf");
     } catch (error) {
@@ -265,7 +265,7 @@ function PointPrinterConnection({ printer, issuance }) {
           {systemPrint ? "Выбор принтера при печати" : stateLabel}
         </span>
       </div>
-      {systemPrint && <button type="button" className="printer-connection-button printer-system-test" disabled={busy} onClick={testPrinter}>
+      {systemPrint && <button type="button" className="printer-connection-button printer-system-test" disabled={busy || !delivery} onClick={testPrinter}>
         Пробный чек
       </button>}
       {!systemPrint && (!showPicker || choosing) && <button type="button" className="printer-connection-link"
@@ -291,7 +291,7 @@ function PointPrinterConnection({ printer, issuance }) {
     </p>}
 
     <div className="printer-connection-actions">
-      {(systemPrint && !canDetect || ready) && <button type="button" className="workspace-primary" disabled={busy} onClick={testPrinter}>
+      {(systemPrint && !canDetect || ready) && <button type="button" className="workspace-primary" disabled={busy || !delivery} onClick={testPrinter}>
         <Printer size={16} />{testing ? "Отправляем…" : "Пробный чек"}
       </button>}
       {(station || epson) && <button type="button" className={connected && !edited ? "printer-connection-button" : "workspace-primary"}
@@ -388,19 +388,20 @@ function PointPrinterConnection({ printer, issuance }) {
         <li>После выдачи разрешения Okvion восстанавливает подключение, если устройство позволяет. «Отключить» останавливает автоподключение до ручного выбора.</li>
       </ul>
     </details>
+    {delivery?.unavailable && <p className="printer-connection-note">Не удалось загрузить оформление. В локальном пробном чеке будет название точки.</p>}
     {systemTest && createPortal(<>
       <Modal title={TEST_RECEIPT_TITLE} legacyLight={false} zIndex={76} onClose={() => setSystemTest(false)}
         footer={<div className="printer-connection-actions">
-          <button type="button" className="workspace-primary" disabled={testing} onClick={() => window.print()}><Printer size={16} />{isAppleMobile() ? "Печать через AirPrint" : "Открыть меню печати"}</button>
+          <button type="button" className="workspace-primary" disabled={testing} onClick={event => systemPrintReceipt(sample, settings, event.currentTarget)}><Printer size={16} />{isAppleMobile() ? "Печать через AirPrint" : "Открыть меню печати"}</button>
           {canShare && <button type="button" className="printer-connection-button" disabled={testing} onClick={() => exportTest(true)}><Share size={16} />Открыть в приложении</button>}
           <button type="button" className="printer-connection-button" disabled={testing} onClick={() => exportTest(false)}><Download size={16} />Скачать PDF</button>
         </div>}>
         {feedback?.error && <p className="printer-connection-error" role="alert">{feedback.error}</p>}
-        <ReceiptBody receipt={pointTestReceipt()} testPaperLabel={paperLabel} />
+        <ReceiptBody receipt={sample} testPaperLabel={paperLabel} />
         <p className="printer-connection-note">Выберите принтер и формат бумаги в системном окне. Если принтера нет в списке, откройте PDF в приложении производителя.</p>
       </Modal>
       <div className="purchase-receipt-print" style={receiptPrintStyle(settings.format)} aria-hidden="true">
-        <ReceiptBody receipt={pointTestReceipt()} testPaperLabel={paperLabel} />
+        <ReceiptBody receipt={sample} testPaperLabel={paperLabel} />
       </div>
     </>, document.body)}
   </div>;

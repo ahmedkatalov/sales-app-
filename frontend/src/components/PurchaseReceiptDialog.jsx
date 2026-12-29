@@ -5,7 +5,7 @@ import { get, post, workspaceAccountId } from "../api";
 import { printPaidReceipt, printReceiptJob, shouldAutoPrint } from "../utils/receiptPrintJob";
 import { buildReceiptPdf } from "../utils/receiptPdf";
 import { canShareReceiptPdf, downloadReceiptPdf, shareReceiptPdf } from "../utils/receiptExport";
-import { receiptPrintStyle, systemPrinterLabel, useReceiptPrinter } from "../utils/receiptPrinter";
+import { receiptPrintStyle, systemPrintReceipt, systemPrinterLabel, useReceiptPrinter } from "../utils/receiptPrinter";
 import Modal from "./Modal";
 import ReceiptBody from "./ReceiptBody";
 import "./PurchaseReceiptDialog.css";
@@ -128,7 +128,7 @@ export default function PurchaseReceiptDialog({ saleId, initialReceipt = null, o
         {!systemPrint && <button type="button" className="workspace-primary" disabled={printer.busy || printer.changedDevice || unassigned || printing || exporting || (epson && !settings.epsonHost)} onClick={printDirect}>
           <DirectPrintIcon size={16} />{printing ? "Отправляем…" : printFeedback ? "Печатать ещё раз" : directPrintLabel}
         </button>}
-        <button type="button" className={systemPrint ? "workspace-primary" : "purchase-receipt-send"} disabled={printing || exporting} onClick={() => window.print()}><Printer size={16} />{systemPrinterLabel}</button>
+        <button type="button" className={systemPrint ? "workspace-primary" : "purchase-receipt-send"} disabled={printing || exporting} onClick={event => systemPrintReceipt(receipt, settings, event.currentTarget)}><Printer size={16} />{systemPrinterLabel}</button>
         {canShare && <button type="button" className="purchase-receipt-send" disabled={exporting || printing} onClick={() => exportPdf(true)}>
           <Share size={16} />Открыть в приложении
         </button>}

@@ -71,7 +71,7 @@ func getEmployeeAnalytics(c *gin.Context) {
 			IFNULL((SELECT SUM(si.qty) FROM sale_items si WHERE si.sale_id=s.id),0),
 			s.created_at, strftime('%s',s.created_at), date(s.created_at,'localtime'`+off+`),
 			strftime('%H',s.created_at,'localtime'), strftime('%w',s.created_at,'localtime'`+off+`)
-		FROM sales s
+		FROM active_sales s
 		LEFT JOIN employees e ON e.id=s.employee_id AND e.account_id=s.account_id
 		WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY s.id DESC`, args...)
@@ -189,7 +189,7 @@ func employeeSalesHistory(c *gin.Context, id int, where []string, args []any) {
 		where = append(where, "s.id < ?")
 		args = append(args, before)
 	}
-	page := "s.id IN (SELECT s.id FROM sales s WHERE " + strings.Join(where, " AND ") + " ORDER BY s.id DESC LIMIT ?)"
+	page := "s.id IN (SELECT s.id FROM active_sales s WHERE " + strings.Join(where, " AND ") + " ORDER BY s.id DESC LIMIT ?)"
 	sales, err := querySalesWhere([]string{page}, append(args, pageSize+1))
 	if err != nil {
 		financeReadFailed(c)

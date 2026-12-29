@@ -238,9 +238,9 @@ func getDebts(c *gin.Context) {
 		IFNULL(si.id,0), IFNULL(si.product_id,0), IFNULL(si.name,''), IFNULL(si.type,''), IFNULL(si.qty,0),
 		IFNULL(si.price,0), IFNULL(si.cost,0), IFNULL(si.total,0), IFNULL(si.is_extra,0)
 		FROM debts d LEFT JOIN debt_customers dc ON dc.id=d.customer_id AND dc.account_id=d.account_id
-		LEFT JOIN sales s ON s.id=d.sale_id AND s.account_id=d.account_id
+		LEFT JOIN active_sales s ON s.id=d.sale_id AND s.account_id=d.account_id
 		LEFT JOIN sale_items si ON si.sale_id=s.id
-		WHERE d.account_id=? AND IFNULL(dc.archived,0)=0 ORDER BY d.id DESC, si.id`, accountID)
+		WHERE d.account_id=? AND IFNULL(d.status,'')!='voided' AND IFNULL(dc.archived,0)=0 ORDER BY d.id DESC, si.id`, accountID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

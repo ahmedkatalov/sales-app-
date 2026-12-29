@@ -70,7 +70,7 @@ func readOpenShift(reader interface{ QueryRow(string, ...any) *sql.Row }, accID 
 	var s cashShiftView
 	err := reader.QueryRow(`
 		SELECT sh.id, sh.status, sh.opening_cash, IFNULL(sh.opened_by,''), sh.opened_at, IFNULL(sh.note,''), sh.sale_start_id,
-			(SELECT IFNULL(SUM(ROUND(total*100)),0)/100.0 FROM sales
+			(SELECT IFNULL(SUM(ROUND(total*100)),0)/100.0 FROM active_sales
 			 WHERE account_id=sh.account_id AND payment_type='cash' AND id>sh.sale_start_id
 			 AND datetime(created_at) BETWEEN datetime(sh.opened_at) AND datetime(?2)),
 			(SELECT IFNULL(SUM(ROUND(ROUND(amount,2)*100)),0)/100.0 FROM cash_movements

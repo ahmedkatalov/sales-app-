@@ -130,9 +130,9 @@ export function encodeP83Receipt(receipt, format, deviceName, dpi = 0) {
   return encodeCanvas(canvas, paper, deviceName, false, dpi);
 }
 
-export function encodeP83PrinterTest(format, deviceName, dpi = 0) {
+export function encodeP83PrinterTest(format, deviceName, dpi = 0, receipt) {
   const paper = getPaper(format);
-  const [canvas] = renderTestReceiptCanvases(paper.label, rasterOptions(paper));
+  const [canvas] = renderTestReceiptCanvases(paper.label, rasterOptions(paper), receipt);
   return encodeCanvas(canvas, paper, deviceName, false, dpi);
 }
 
@@ -142,8 +142,8 @@ export function encodeP83UsbReceipt(receipt, format, deviceName) {
   return encodeCanvas(canvas, paper, deviceName, true);
 }
 
-export function encodeP83UsbPrinterTest(format, deviceName) {
+export function encodeP83UsbPrinterTest(format, deviceName, receipt) {
   const paper = getPaper(format);
-  const [canvas] = renderTestReceiptCanvases(paper.label, rasterOptions(paper));
+  const [canvas] = renderTestReceiptCanvases(paper.label, rasterOptions(paper), receipt);
   return encodeCanvas(canvas, paper, deviceName, true);
 }

@@ -218,7 +218,13 @@ func (s *stationRequest) poll() (any, error) {
 	}
 	job := gin.H{"id": id, "saleId": saleID, "test": saleID == 0}
 	status := "claimed"
-	if saleID != 0 {
+	if saleID == 0 {
+		cfg, err := readReceiptSettings(s.ctx, s.tx, s.point)
+		if err != nil {
+			return nil, err
+		}
+		job["appearance"] = cfg.receiptAppearance
+	} else {
 		// Re-read the paid sale under this transaction. Never accept arbitrary
 		// print data and never call the external receipt gateway here.
 		_, receipt, err := loadPurchaseReceipt(s.ctx, s.tx, s.point, saleID)
@@ -294,7 +300,7 @@ func (s *stationRequest) enqueue() (any, error) {
 	}
 	if !in.Test {
 		var paid bool
-		err = s.tx.QueryRowContext(s.ctx, `SELECT EXISTS(SELECT 1 FROM sales WHERE account_id=? AND id=?
+		err = s.tx.QueryRowContext(s.ctx, `SELECT EXISTS(SELECT 1 FROM active_sales WHERE account_id=? AND id=?
 			AND payment_type IN ('cash','transfer'))`, s.point, in.SaleID).Scan(&paid)
 		if err != nil {
 			return nil, err

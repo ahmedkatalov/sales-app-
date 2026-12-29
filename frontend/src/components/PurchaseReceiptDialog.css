@@ -8,7 +8,8 @@
   font-variant-numeric: tabular-nums;
 }
 .purchase-receipt header { display: grid; gap: .25rem; overflow-wrap: anywhere; }
-.purchase-receipt header strong { font-size: 1.05rem; }
+.purchase-receipt-name { font-size: var(--title-size); line-height: 1.24; min-width: 0; overflow-wrap: anywhere; }
+.purchase-receipt-brand { display: block; margin-top: .9rem; text-align: center; color: var(--text-muted); font: 400 .69rem/1.35 Arial, sans-serif; }
 .purchase-receipt header p, .purchase-receipt-items small { color: var(--text-muted); font-size: .78rem; }
 .purchase-receipt-items, .purchase-receipt-totals { border-top: 1px solid var(--ui-rule, var(--border)); padding-top: .65rem; margin-top: .8rem; }
 .purchase-receipt-items li, .purchase-receipt-totals > div { display: flex; justify-content: space-between; gap: .8rem; }
@@ -80,14 +81,16 @@
   .purchase-receipt-print .purchase-receipt-totals > div,
   .purchase-receipt-print .purchase-receipt-items li { gap: 1.5mm; flex-wrap: wrap; }
   .purchase-receipt-print :is(.purchase-receipt-items span, .purchase-receipt-totals dd) { margin-left: auto; }
-  .purchase-receipt-print .purchase-receipt header strong, .purchase-receipt-print .purchase-receipt-paid { font-size: 11pt; }
+  .purchase-receipt-print .purchase-receipt-name { font-size: var(--print-title-size); }
+  .purchase-receipt-print .purchase-receipt-brand { color: #000; font-size: 6pt; margin-top: 2mm; break-before: avoid; }
+  .purchase-receipt-print .purchase-receipt-paid { font-size: 11pt; }
   .purchase-receipt-print .purchase-receipt header p, .purchase-receipt-print .purchase-receipt-items small { font-size: 8pt; }
   .purchase-receipt-print .purchase-receipt-test {
     font-size: 10.5pt;
     padding-block: 5mm 12mm;
   }
-  .purchase-receipt-print .purchase-receipt-test header strong, .purchase-receipt-print .purchase-receipt-test .purchase-receipt-paid { font-size: 12pt; }
+  .purchase-receipt-print .purchase-receipt-test .purchase-receipt-paid { font-size: 12pt; }
   .purchase-receipt-print .purchase-receipt-test header p, .purchase-receipt-print .purchase-receipt-test .purchase-receipt-items small { font-size: 9.5pt; }
-  .purchase-receipt-print .purchase-receipt-test header .purchase-receipt-test-title { font-size: 13pt; }
-  .purchase-receipt-print .purchase-receipt-items li, .purchase-receipt-print .purchase-receipt-totals { break-inside: avoid; }
+  .purchase-receipt-print .purchase-receipt-test header .purchase-receipt-test-title { font-size: 9pt; }
+  .purchase-receipt-print .purchase-receipt header, .purchase-receipt-print .purchase-receipt-items li, .purchase-receipt-print .purchase-receipt-totals { break-inside: avoid; }
 }

@@ -151,7 +151,7 @@ func readMoneyFlow(tx *sql.Tx, accID int, off, from, to string, ownerOnly bool) 
 		COALESCE(SUM(ROUND(total*100)) FILTER (WHERE payment_type='cash'),0)/100.0,
 		COALESCE(SUM(ROUND(total*100)) FILTER (WHERE payment_type='transfer'),0)/100.0,
 		COALESCE(SUM(ROUND(total*100)) FILTER (WHERE payment_type='debt'),0)/100.0
-		FROM sales`, &f.salesCash, &f.salesCard, &f.salesDebt)
+		FROM active_sales`, &f.salesCash, &f.salesCard, &f.salesDebt)
 	query(`SELECT
 		COALESCE(SUM(ROUND(ROUND(amount,2)*100)) FILTER (WHERE IFNULL(method,'cash')='cash'),0)/100.0,
 		COALESCE(SUM(ROUND(ROUND(amount,2)*100)) FILTER (WHERE method='transfer'),0)/100.0
@@ -274,7 +274,7 @@ func getFinanceReport(c *gin.Context) {
 	// не должны переписывать прибыль прошлых периодов.
 	var cogs float64
 	err = tx.QueryRow(`SELECT IFNULL(SUM(IFNULL(si.cost,0)*si.qty),0)
-		FROM sale_items si JOIN sales s ON s.id=si.sale_id
+		FROM sale_items si JOIN active_sales s ON s.id=si.sale_id
 		WHERE s.account_id=? AND (?='' OR date(s.created_at,'localtime'`+off+`)>=?)
 		AND (?='' OR date(s.created_at,'localtime'`+off+`)<=?)`, accID, from, from, to, to).Scan(&cogs)
 	if err != nil {

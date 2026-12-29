@@ -1,7 +1,8 @@
 import { getBluetoothPrinterRestoreState, useBluetoothPrinter } from "./bluetoothPrinter.js";
 import { useP83UsbPrinter } from "./p83UsbPrinter.js";
 import { useSerialPrinter } from "./serialPrinter.js";
-import { isAppleMobile, printerConflictMessage, printerPointName, useReceiptPrinterSettings } from "./receiptExport.js";
+import { getReceiptExportSettings, isAppleMobile, printerConflictMessage, printerPointName, useReceiptPrinterSettings } from "./receiptExport.js";
+import { prepareTitleFont } from "./receiptAppearance.js";
 import { localTransport, samePrinter } from "./receiptPrintJob.js";
 import { usePrinterNetwork } from "./printerService.js";
 import { isNativeApp } from "./nativeTools.js";
@@ -78,4 +79,9 @@ export function useReceiptPrinter() {
 const printWidths = { a4: "74mm", 53: "45mm", 58: "50mm", 80: "72mm" };
 export function receiptPrintStyle(format) {
   return { "--receipt-print-width": printWidths[format] || printWidths.a4 };
+}
+
+export async function systemPrintReceipt(receipt, settings, button) {
+  await prepareTitleFont(receipt);
+  if (button.isConnected && settings === getReceiptExportSettings()) window.print();
 }

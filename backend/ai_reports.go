@@ -120,7 +120,7 @@ func reportPeriod(q string, today time.Time) (aiReportPeriod, string, bool) {
 func aiReportProducts(tx *sql.Tx, account int, off string, p aiReportPeriod, byRevenue bool, limit int, term string) ([]productSales, error) {
 	rows, err := tx.Query(`SELECT s.id, s.total, IFNULL(si.name,''), si.qty,
 		COALESCE(si.total,si.qty*si.price,0), IFNULL(si.is_extra,0)
-		FROM sales s JOIN sale_items si ON si.sale_id=s.id
+		FROM active_sales s JOIN sale_items si ON si.sale_id=s.id
 		WHERE s.account_id=? AND (?='' OR date(s.created_at,'localtime'`+off+`) BETWEEN ? AND ?)
 		ORDER BY s.id, si.id`, account, p.from, p.from, p.to)
 	if err != nil {
@@ -271,7 +271,7 @@ func aiReadReport(tx *sql.Tx, accID int, off string, p aiReportPeriod, subject s
 	var count int
 	var qty, cost float64
 	err = tx.QueryRow(`SELECT COUNT(DISTINCT s.id), COALESCE(SUM(si.qty),0), COALESCE(SUM(si.qty*si.cost),0)
-		FROM sales s LEFT JOIN sale_items si ON si.sale_id=s.id
+		FROM active_sales s LEFT JOIN sale_items si ON si.sale_id=s.id
 		WHERE s.account_id=? AND (?='' OR date(s.created_at,'localtime'`+off+`) BETWEEN ? AND ?)`,
 		accID, p.from, p.from, p.to).Scan(&count, &qty, &cost)
 	if err != nil {

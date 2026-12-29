@@ -41,25 +41,40 @@ var (
 	receiptPlatformAddress    = netip.MustParseAddr("168.63.129.16")
 )
 
+type receiptStyle struct {
+	ShopFont  string `json:"shopFont"`
+	ShopSize  string `json:"shopSize"`
+	ShowBrand bool   `json:"showBrand"`
+}
+
+// Only these public fields go to the printer for a test job.
+type receiptAppearance struct {
+	ShopName string `json:"shopName"`
+	receiptStyle
+}
+
 type receiptSettings struct {
-	Enabled  bool
-	Mode     string
-	ShopName string
-	Endpoint string
-	token    string
+	receiptAppearance
+	shopNameAuto bool
+	Enabled      bool
+	Mode         string
+	Endpoint     string
+	token        string
 }
 
 type receiptSettingsView struct {
-	Enabled  bool   `json:"enabled"`
-	Mode     string `json:"mode"`
-	ShopName string `json:"shopName"`
-	Endpoint string `json:"endpoint"`
-	HasToken bool   `json:"hasToken"`
+	receiptAppearance
+	ShopNameAuto bool   `json:"shopNameAuto"`
+	Enabled      bool   `json:"enabled"`
+	Mode         string `json:"mode"`
+	Endpoint     string `json:"endpoint"`
+	HasToken     bool   `json:"hasToken"`
 }
 
 func (s receiptSettings) view() receiptSettingsView {
 	return receiptSettingsView{
-		Enabled: s.Enabled, Mode: s.Mode, ShopName: s.ShopName,
+		receiptAppearance: s.receiptAppearance, ShopNameAuto: s.shopNameAuto,
+		Enabled: s.Enabled, Mode: s.Mode,
 		Endpoint: s.Endpoint, HasToken: s.token != "",
 	}
 }
@@ -68,6 +83,9 @@ type receiptSettingsInput struct {
 	Enabled     *bool   `json:"enabled"`
 	Mode        *string `json:"mode"`
 	ShopName    *string `json:"shopName"`
+	ShopFont    *string `json:"shopFont"`
+	ShopSize    *string `json:"shopSize"`
+	ShowBrand   *bool   `json:"showBrand"`
 	Endpoint    *string `json:"endpoint"`
 	Token       string  `json:"token"`
 	RemoveToken bool    `json:"removeToken"`
@@ -79,19 +97,24 @@ type receiptSettingsReader interface {
 
 func readReceiptSettings(ctx context.Context, reader receiptSettingsReader, accountID int) (receiptSettings, error) {
 	cfg := receiptSettings{Mode: receiptPrintMode}
+	cfg.receiptStyle = receiptStyle{ShopFont: "sans", ShopSize: "medium", ShowBrand: true}
 	err := reader.QueryRowContext(ctx, `
-		SELECT enabled, mode, shop_name, endpoint, token FROM receipt_settings WHERE account_id = ?
-	`, accountID).Scan(&cfg.Enabled, &cfg.Mode, &cfg.ShopName, &cfg.Endpoint, &cfg.token)
+		SELECT enabled, mode, shop_name, shop_font, shop_size, show_brand, endpoint, token
+		FROM receipt_settings WHERE account_id = ?
+	`, accountID).Scan(&cfg.Enabled, &cfg.Mode, &cfg.ShopName, &cfg.ShopFont, &cfg.ShopSize, &cfg.ShowBrand, &cfg.Endpoint, &cfg.token)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return receiptSettings{}, err
 	}
-	if cfg.ShopName == "" {
+	if strings.TrimSpace(cfg.ShopName) == "" {
+		cfg.shopNameAuto = true
+		// Legacy accounts may still use the owner ID for the main point.
 		err = reader.QueryRowContext(ctx, `
 			SELECT COALESCE(
 				(SELECT NULLIF(TRIM(name), '') FROM workspaces WHERE account_id * 100000 + id = ?),
+				(SELECT NULLIF(TRIM(name), '') FROM workspaces WHERE account_id = ? AND is_main = 1 ORDER BY id LIMIT 1),
 				(SELECT NULLIF(TRIM(name), '') FROM accounts WHERE id = ?),
-				'Okvion Sales')
-		`, accountID, accountID).Scan(&cfg.ShopName)
+				'Торговая точка')
+		`, accountID, accountID, accountID).Scan(&cfg.ShopName)
 		if err != nil {
 			return receiptSettings{}, err
 		}
@@ -154,9 +177,29 @@ func resolveReceiptSettings(cfg receiptSettings, input receiptSettingsInput) (re
 	}
 	if input.ShopName != nil {
 		cfg.ShopName = strings.TrimSpace(*input.ShopName)
+		cfg.shopNameAuto = cfg.ShopName == ""
 		if utf8.RuneCountInString(cfg.ShopName) > 100 || strings.IndexFunc(cfg.ShopName, unicode.IsControl) >= 0 {
 			return cfg, errors.New("Название точки должно содержать до 100 символов в одной строке.")
 		}
+	}
+	if input.ShopFont != nil {
+		switch *input.ShopFont {
+		case "sans", "serif", "italic", "mono":
+			cfg.ShopFont = *input.ShopFont
+		default:
+			return cfg, errors.New("Выберите шрифт названия на чеке.")
+		}
+	}
+	if input.ShopSize != nil {
+		switch *input.ShopSize {
+		case "small", "medium", "large":
+			cfg.ShopSize = *input.ShopSize
+		default:
+			return cfg, errors.New("Выберите размер названия на чеке.")
+		}
+	}
+	if input.ShowBrand != nil {
+		cfg.ShowBrand = *input.ShowBrand
 	}
 	if input.Endpoint != nil {
 		endpoint := strings.TrimSpace(*input.Endpoint)
@@ -205,15 +248,16 @@ func getReceiptSettings(c *gin.Context) {
 }
 
 func getReceiptStatus(c *gin.Context) {
-	var enabled bool
-	err := db.QueryRowContext(c.Request.Context(), `
-		SELECT enabled FROM receipt_settings WHERE account_id = ?
-	`, accountID(c)).Scan(&enabled)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	cfg, err := readReceiptSettings(c.Request.Context(), db, accountID(c))
+	if err != nil {
 		receiptSettingsError(c)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"enabled": enabled})
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, struct {
+		Enabled bool `json:"enabled"`
+		receiptAppearance
+	}{cfg.Enabled, cfg.receiptAppearance})
 }
 
 func bindReceiptSettings(c *gin.Context, allowEmpty bool) (receiptSettingsInput, bool) {
@@ -253,12 +297,22 @@ func setReceiptSettings(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	// Never freeze an automatic workspace name on an unrelated settings change.
+	storedName := cfg.ShopName
+	if cfg.shopNameAuto {
+		storedName = ""
+	}
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO receipt_settings (account_id, enabled, mode, shop_name, endpoint, token)
-		VALUES (?, ?, ?, ?, ?, ?)
+		INSERT INTO receipt_settings (account_id, enabled, mode, shop_name, shop_font, shop_size, show_brand, endpoint, token)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (account_id) DO UPDATE SET enabled = excluded.enabled, mode = excluded.mode,
-			shop_name = excluded.shop_name, endpoint = excluded.endpoint, token = excluded.token
-	`, accID, cfg.Enabled, cfg.Mode, cfg.ShopName, cfg.Endpoint, cfg.token)
+			shop_name = excluded.shop_name, shop_font = excluded.shop_font, shop_size = excluded.shop_size,
+			show_brand = excluded.show_brand, endpoint = excluded.endpoint, token = excluded.token
+	`, accID, cfg.Enabled, cfg.Mode, storedName, cfg.ShopFont, cfg.ShopSize, cfg.ShowBrand, cfg.Endpoint, cfg.token)
+	if err == nil && cfg.ShopName == "" {
+		// The manager cleared the override. Return the resolved name immediately.
+		cfg, err = readReceiptSettings(ctx, tx, accID)
+	}
 	if err == nil && !cfg.Enabled {
 		err = releaseReceiptStation(ctx, tx, accID)
 	}
@@ -326,6 +380,7 @@ type purchaseReceiptData struct {
 type purchaseReceipt struct {
 	purchaseReceiptData
 	// Shown on the register and its printouts, excluded from receiptBridgePayload.
+	receiptStyle
 	PointID      int     `json:"pointId"`
 	EmployeeName string  `json:"employeeName,omitempty"`
 	ManualOnly   bool    `json:"manualOnly,omitempty"`
@@ -388,7 +443,7 @@ func loadPurchaseReceipt(ctx context.Context, reader receiptSource, accountID, s
 			COALESCE(s.discount_amount, 0), COALESCE(s.total, 0), COALESCE(s.cash_given, 0),
 			COALESCE(NULLIF(s.employee_name, ''), e.name, ''),
 			i.id, COALESCE(i.name, ''), COALESCE(i.qty, 0), COALESCE(i.price, 0), COALESCE(i.total, 0)
-		FROM sales AS s
+		FROM active_sales AS s
 		LEFT JOIN employees e ON e.id = s.employee_id AND e.account_id = s.account_id
 		LEFT JOIN sale_items AS i ON i.sale_id = s.id
 		WHERE s.account_id = ? AND s.id = ? AND s.payment_type IN ('cash', 'transfer')
@@ -398,7 +453,7 @@ func loadPurchaseReceipt(ctx context.Context, reader receiptSource, accountID, s
 		return cfg, nil, err
 	}
 	defer rows.Close()
-	r := &purchaseReceipt{PointID: accountID}
+	r := &purchaseReceipt{PointID: accountID, receiptStyle: cfg.receiptStyle}
 	r.Items = make([]purchaseReceiptItem, 0)
 	for rows.Next() {
 		var itemID sql.NullInt64
@@ -462,7 +517,7 @@ func dispatchPurchaseReceipt(ctx context.Context, accountID int, cfg receiptSett
 		SELECT ?, ?, 'sending', ?, ?, ?, ?
 		WHERE EXISTS (SELECT 1 FROM receipt_settings WHERE account_id = ? AND enabled = 1
 			AND mode = 'webhook' AND endpoint = ? AND token = ?)
-		  AND EXISTS (SELECT 1 FROM sales WHERE account_id = ? AND id = ? AND payment_type IN ('cash', 'transfer'))
+		  AND EXISTS (SELECT 1 FROM active_sales WHERE account_id = ? AND id = ? AND payment_type IN ('cash', 'transfer'))
 		  AND (NOT ? OR EXISTS (SELECT 1 FROM receipt_deliveries WHERE account_id = ? AND sale_id = ?))
 		ON CONFLICT (account_id, sale_id) DO UPDATE SET status = 'sending', attempt_id = excluded.attempt_id,
 			endpoint = excluded.endpoint, updated_at = excluded.updated_at,

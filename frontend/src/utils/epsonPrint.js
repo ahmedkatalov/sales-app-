@@ -32,7 +32,7 @@ export function epsonImage(canvas) {
 
 export function epsonCommands(receipt, format, test) {
   const options = { width: format === "58" ? 384 : 576 };
-  const [canvas] = test ? renderTestReceiptCanvases(`${format} мм`, options) : renderReceiptCanvases(receipt, options);
+  const [canvas] = test ? renderTestReceiptCanvases(`${format} мм`, options, receipt) : renderReceiptCanvases(receipt, options);
   return epsonImage(canvas);
 }
 

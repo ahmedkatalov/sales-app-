@@ -1,4 +1,5 @@
 import { checkoutTotals, lineTotal } from "./utils/checkout";
+import { receiptAppearance } from './utils/receiptAppearance';
 import { getProfilePreviewReceiptSettings } from './profile-preview-data';
 
 // Cash-register transactions in the preview exist only in this module's memory.
@@ -31,7 +32,7 @@ function json(data, status = 200) {
 function purchaseReceipt(sale, settings, delivery = 'print') {
   if (!settings.enabled || !['cash', 'transfer'].includes(sale.paymentType)) return undefined;
   return {
-    saleId: sale.id, shopName: settings.shopName || 'Noor Coffee · Центр', createdAt: sale.createdAt,
+    saleId: sale.id, ...receiptAppearance(settings), createdAt: sale.createdAt,
     employeeName: sale.employeeName,
     paymentType: sale.paymentType, subtotal: sale.subtotal ?? sale.total, discountAmount: sale.discountAmount ?? 0,
     total: sale.total, cashGiven: sale.cashGiven ?? 0,
@@ -57,7 +58,7 @@ export function posPreviewResponse(url, options = {}) {
     return json({ error: 'Отправка этой покупки недоступна.' }, 400);
   }
   if (method === 'GET') {
-    if (path === '/receipts/status') return json({ enabled: settings.enabled });
+    if (path === '/receipts/status') return json({ enabled: settings.enabled, ...receiptAppearance(settings) });
     if (path === '/cards' && pendingScenario === 'cards-error') return json({ error: 'Демонстрационный сбой загрузки счетов' }, 503);
     if (path === '/cards') return json([{ id: 1, name: 'Основной счёт', owner: 'Демонстрационная точка' }]);
     if (path === '/debt-customers') return json([{ id: 1, name: 'Александр', debtTotal: 1200 }, { id: 2, name: 'Мария', debtTotal: 450 }]);

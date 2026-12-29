@@ -1,9 +1,10 @@
 import ReportPeriod from "../components/ReportPeriod";
 import "../components/ReportUI.css";
 import WorkspaceHeading from "../components/WorkspaceHeading";
+import DeleteSaleDialog, { DeleteSaleButton } from "../components/DeleteSaleDialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, CalendarDays, ChevronDown, Loader2, MapPin, Package, ReceiptText, RefreshCw, Search, SlidersHorizontal, TrendingUp, Wallet, X } from "lucide-react";
-import { get, getCurrentWorkspace } from "../api";
+import { get, getCurrentWorkspace, getSession } from "../api";
 import { SalesHours, SalesPayments, SalesProducts, SalesTrend } from "../components/SalesCharts";
 import { formatMoney } from "../utils/format";
 import { filterSales, fullSalesDate, normalizeSale, salePaymentLabel, salesHighlights, salesHours, salesMetrics, salesNumber, salesPercent, salesPeriodError, salesPeriodKey, salesPeriodLabel, salesPresets, salesQuantity, salesSeries, shortSalesDate } from "../utils/sales";
@@ -16,7 +17,7 @@ function SalesEmpty({ title, children, loading = false }) {
   return <div className="sls-empty" role={loading ? "status" : undefined}>{loading ? <Loader2 size={30} className="animate-spin" /> : <ReceiptText size={30} />}<h2>{title}</h2><p>{children}</p></div>;
 }
 
-function SaleReceipt({ sale }) {
+function SaleReceipt({ sale, onDelete }) {
   return (
     <div className="sls-receipt-detail" id={`sales-receipt-${sale.id}`}>
       {sale.items.length ? <div className="sls-receipt-items">{sale.items.map((item, index) => <div key={`${item.productId}-${index}`}><span><strong>{item.name || "Товар"}</strong><small>{salesQuantity(item.qty)} × {money(item.price)} ₽{item.isExtra ? " · дополнительный товар" : ""}</small></span><strong>{money(item.total)} ₽</strong></div>)}</div> : <p className="sls-note">В этом чеке нет сведений о составе.</p>}
@@ -29,12 +30,16 @@ function SaleReceipt({ sale }) {
           <div><dt>Сдача</dt><dd>{money(sale.changeAmount)} ₽</dd></div>
         </>}
       </dl>
-      <footer><span>{salePaymentLabel(sale)}</span><span>Продавец: {sale.employeeName || "Не указан"}</span><span>Рабочая дата: {sale.day ? fullSalesDate(sale.day) : "Не указана"}</span></footer>
+      <footer>
+        <span>{salePaymentLabel(sale)}</span><span>Продавец: {sale.employeeName || "Не указан"}</span>
+        <span>Рабочая дата: {sale.day ? fullSalesDate(sale.day) : "Не указана"}</span>
+        {onDelete && <DeleteSaleButton sale={sale} onDelete={onDelete} />}
+      </footer>
     </div>
   );
 }
 
-function SalesHistory({ sales }) {
+function SalesHistory({ sales, onDelete }) {
   const [query, setQuery] = useState("");
   const [payment, setPayment] = useState("all");
   const [limit, setLimit] = useState(20);
@@ -50,13 +55,15 @@ function SalesHistory({ sales }) {
       {filtered.length ? <><div className="sls-receipt-columns" aria-hidden="true"><span>Чек / дата</span><span>Товары</span><span>Оплата</span><span>Сумма</span></div><div className="sls-receipts">{filtered.slice(0, limit).map((sale) => {
         const expanded = openId === sale.id;
         const summary = sale.items.map((item) => `${item.name} × ${salesQuantity(item.qty)}`).join(", ");
-        return <article key={sale.id} className={expanded ? "is-open" : ""}><button type="button" className="sls-receipt-row" aria-label={`Чек №${sale.id}, ${money(sale.total)} ₽`} aria-expanded={expanded} aria-controls={`sales-receipt-${sale.id}`} onClick={() => setOpenId(expanded ? null : sale.id)}><span className="sls-receipt-number"><span><ReceiptText size={15} /><strong>#{sale.id}</strong></span><small>{sale.dateLabel} · {sale.timeLabel}</small></span><span className="sls-receipt-summary"><strong title={summary}>{summary || "Состав не указан"}</strong><small>{sale.employeeName || "Продавец не указан"}</small></span><span className={`sls-pay-badge is-${sale.paymentType === "cash" ? "cash" : sale.paymentType === "transfer" ? "transfer" : "other"}`}><i />{salePaymentLabel(sale)}</span><span className="sls-receipt-amount"><strong>{money(sale.total)} ₽</strong>{salesNumber(sale.discountAmount) > 0 && <small>Скидка {money(sale.discountAmount)} ₽</small>}</span><ChevronDown size={15} className="sls-receipt-chevron" /></button>{expanded && <SaleReceipt sale={sale} />}</article>;
+        return <article key={sale.id} className={expanded ? "is-open" : ""}><button type="button" className="sls-receipt-row" aria-label={`Чек №${sale.id}, ${money(sale.total)} ₽`} aria-expanded={expanded} aria-controls={`sales-receipt-${sale.id}`} onClick={() => setOpenId(expanded ? null : sale.id)}><span className="sls-receipt-number"><span><ReceiptText size={15} /><strong>#{sale.id}</strong></span><small>{sale.dateLabel} · {sale.timeLabel}</small></span><span className="sls-receipt-summary"><strong title={summary}>{summary || "Состав не указан"}</strong><small>{sale.employeeName || "Продавец не указан"}</small></span><span className={`sls-pay-badge is-${sale.paymentType === "cash" ? "cash" : sale.paymentType === "transfer" ? "transfer" : "other"}`}><i />{salePaymentLabel(sale)}</span><span className="sls-receipt-amount"><strong>{money(sale.total)} ₽</strong>{salesNumber(sale.discountAmount) > 0 && <small>Скидка {money(sale.discountAmount)} ₽</small>}</span><ChevronDown size={15} className="sls-receipt-chevron" /></button>{expanded && <SaleReceipt sale={sale} onDelete={onDelete} />}</article>;
       })}</div>{filtered.length > limit && <button type="button" className="sls-button sls-load-more" onClick={() => setLimit((old) => old + 20)}>Показать ещё · {Math.min(20, filtered.length - limit)}<ChevronDown size={15} /></button>}<footer className="sls-history-footer">Показано {Math.min(limit, filtered.length)} из {filtered.length} чеков<span>Новые продажи сверху</span></footer></> : <SalesEmpty title="Чеки не найдены">Измените запрос или способ оплаты.</SalesEmpty>}
     </section>
   );
 }
 
 export default function SalesAnalyticsPage({ workspaceName }) {
+  const [saleToDelete, setSaleToDelete] = useState(null);
+  const canDelete = getSession()?.role === "owner";
   const [presets] = useState(() => salesPresets());
   const [period, setPeriod] = useState(() => ({ from: presets[3].from, to: presets[3].to }));
   const [snapshot, setSnapshot] = useState(null);
@@ -74,7 +81,7 @@ export default function SalesAnalyticsPage({ workspaceName }) {
   const hours = useMemo(() => salesHours(sales), [sales]);
   const highlights = useMemo(() => salesHighlights(sales), [sales]);
   const pointName = workspaceName || getCurrentWorkspace()?.name || "Текущая точка";
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ afterDelete = false } = {}) => {
     const requestKey = salesPeriodKey(period), seq = ++seqRef.current;
     setLoading(true); setFailure(null);
     try {
@@ -84,7 +91,10 @@ export default function SalesAnalyticsPage({ workspaceName }) {
       if (!stats || Array.isArray(stats) || typeof stats !== "object" || !Array.isArray(sales) || !Number.isFinite(Number(stats.totalRevenue)) || !Number.isFinite(Number(stats.salesCount))) throw new Error("Сервер вернул неполный отчёт. Попробуйте обновить данные.");
       setSnapshot({ key: requestKey, stats, sales });
     } catch (failure) {
-      if (seq === seqRef.current) setFailure({ key: requestKey, message: failure.message || "Не удалось загрузить продажи" });
+      if (seq === seqRef.current) {
+        if (afterDelete) setSnapshot(null);
+        setFailure({ key: requestKey, message: failure.message || "Не удалось загрузить продажи" });
+      }
     } finally { if (seq === seqRef.current) setLoading(false); }
   }, [period]);
   useEffect(() => {
@@ -122,8 +132,10 @@ export default function SalesAnalyticsPage({ workspaceName }) {
         <div className="sls-highlights"><div><span className="sls-highlight-icon"><TrendingUp size={17} /></span><span>Лучший день<strong>{highlights.best ? shortSalesDate(highlights.best.day) : "—"}<small>{highlights.best ? `${money(highlights.best.revenue)} ₽ выручки` : "Нет дат в чеках"}</small></strong></span></div><div><span className="sls-highlight-icon"><CalendarDays size={17} /></span><span>В среднем за день с продажами<strong>{money(highlights.average)} ₽<small>Дней с чеками: {highlights.activeDays}</small></strong></span></div><div><span className="sls-highlight-icon"><Package size={17} /></span><span>Себестоимость продаж<strong>{m.cost == null ? "—" : `${money(m.cost)} ₽`}</strong></span></div></div>
         <div className="sls-secondary-grid"><SalesProducts products={products} extras={extras} /><SalesHours rows={hours} /></div>
         <div className="sls-method-note"><SlidersHorizontal size={15} /><p>Валовая прибыль = выручка − себестоимость проданных товаров. Расходы точки учитываются в финансовом отчёте. Для точной себестоимости проверьте состав товаров.</p></div>
-        <SalesHistory key={key} sales={sales} />
+        <SalesHistory key={key} sales={sales} onDelete={canDelete && !loading ? setSaleToDelete : undefined} />
       </>}
+      {saleToDelete && <DeleteSaleDialog sale={saleToDelete} pointName={pointName}
+        onDeleted={() => load({ afterDelete: true })} onClose={() => setSaleToDelete(null)} />}
     </div>
   );
 }

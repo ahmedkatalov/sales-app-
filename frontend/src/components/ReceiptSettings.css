@@ -97,3 +97,124 @@
 .receipt-settings-gateway h3 {
   margin: 0 0 .65rem;
 }
+
+.pr-receipts-panel {
+  container: receipt-settings / inline-size;
+}
+
+.receipt-design {
+  scroll-margin-top: 6rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(18rem, .78fr);
+  align-items: start;
+  gap: clamp(1.25rem, 3cqi, 2.5rem);
+  border-top: 1px solid var(--ui-rule);
+  padding-top: 1.3rem;
+}
+
+.receipt-design-form, .receipt-design fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+}
+
+.receipt-design-form h3 {
+  margin-bottom: .85rem;
+  font-size: 1rem;
+  font-weight: 620;
+  letter-spacing: -.015em;
+}
+
+.receipt-design-form .pr-label { margin: 0; }
+.receipt-design-help {
+  font-size: .73rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+  margin-top: .4rem;
+}
+
+.receipt-design fieldset { margin-top: 1rem; }
+.receipt-design legend, .receipt-design-sample figcaption {
+  font-size: .8rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.receipt-design-fonts, .receipt-design-sizes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .55rem;
+  margin-top: .5rem;
+}
+
+.receipt-design-sizes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.receipt-design-fonts label, .receipt-design-sizes label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .65rem;
+  padding: .55rem .35rem;
+  min-height: 2.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius, var(--radius-lg));
+  background: var(--surface-2);
+  font-size: .8rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.receipt-design-fonts label { justify-content: flex-start; padding-inline: .8rem; }
+.receipt-design-fonts span { font-size: 1.45rem; line-height: 1.45; }
+.receipt-design-fonts svg { margin-left: auto; color: var(--pr-accent); flex: none; }
+.receipt-design label:has(input[type="radio"]:hover) { border-color: var(--pr-accent); }
+.receipt-design input[type="radio"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.receipt-design label:has(input[type="radio"]:checked) {
+  border-color: var(--pr-accent);
+  background: color-mix(in srgb, var(--pr-accent) 9%, var(--surface));
+}
+.receipt-design label:has(input[type="radio"]:focus-visible) { outline: 2px solid var(--pr-accent); outline-offset: 2px; }
+.receipt-design-signature {
+  display: flex;
+  align-items: center;
+  margin-top: .6rem;
+  min-height: 2.75rem;
+  gap: .65rem;
+  font-size: .81rem;
+  cursor: pointer;
+}
+.receipt-design-signature input { width: 1.1rem; height: 1.1rem; accent-color: var(--ui-primary-bg); flex: none; }
+
+.receipt-design-sample {
+  display: grid;
+  justify-items: center;
+  gap: .65rem;
+  background: var(--surface-2);
+  border-radius: var(--ui-radius, var(--radius-lg));
+  padding: .7rem 1rem .35rem;
+  min-width: 0;
+}
+.receipt-design-sample figcaption, .receipt-design-width, .receipt-design-download { display: flex; align-items: center; gap: .4rem; }
+.receipt-design-sample figcaption { width: 100%; justify-content: space-between; flex-wrap: wrap; }
+.receipt-design-width { gap: .2rem; }
+.receipt-design-width button {
+  min-height: 2.3rem;
+  padding: .2rem .55rem;
+  font-size: .73rem;
+  border-radius: var(--ui-radius);
+  border: 1px solid transparent;
+}
+.receipt-design-width button[aria-pressed=true] { border-color: var(--border); background: var(--surface); color: var(--text); }
+.receipt-design-paper { width: min(100%, 18rem); }
+.receipt-design-paper[data-roll="58"] { width: min(100%, 12rem); }
+.receipt-design-paper canvas { display: block; width: 100%; height: auto; }
+.receipt-design-download { min-height: 2.75rem; color: var(--pr-accent); font-size: .78rem; font-weight: 550; }
+.receipt-design-sample button { cursor: pointer; }
+.receipt-design-sample button:hover { color: var(--text); }
+
+@container receipt-settings (max-width: 46rem) {
+  .receipt-design { grid-template-columns: minmax(0, 1fr); gap: .7rem; }
+}
+@container receipt-settings (max-width: 53rem) {
+  .receipt-design-fonts label { flex-direction: column; justify-content: center; gap: .15rem; padding-inline: .25rem; }
+  .receipt-design-fonts svg { position: absolute; right: .5rem; top: .5rem; }
+}

@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { PlugZap, Printer, ReceiptText } from 'lucide-react';
 import { post, put } from '../api';
+import { receiptAppearance } from '../utils/receiptAppearance';
+import ReceiptDesign from './ReceiptDesign';
 import { ProfilePanel as Panel, ProfileResource as Resource, ProfileSuccess } from './ProfileUI';
 import './ReceiptSettings.css';
 
@@ -23,7 +25,8 @@ function receiptDraft(settings = {}) {
   return {
     enabled: settings.enabled === true,
     mode: settings.mode === 'webhook' ? 'webhook' : 'print',
-    shopName: settings.shopName || '',
+    ...receiptAppearance(settings),
+    shopName: settings.shopNameAuto ? '' : settings.shopName || '',
     endpoint: settings.endpoint || '',
     token: '',
     removeToken: false,
@@ -40,18 +43,17 @@ function checkEndpoint(endpoint) {
 
 function receiptPayload(fields, test) {
   const { enabled, mode, removeToken } = fields;
-  const shopName = fields.shopName.trim();
   const endpoint = fields.endpoint.trim();
   const token = fields.token.trim();
   if (mode === 'webhook' && (test || enabled || endpoint)) checkEndpoint(endpoint);
   return {
-    enabled, mode, shopName, endpoint,
+    enabled, mode, ...receiptAppearance(fields), endpoint,
     ...(token ? { token } : {}),
     ...(removeToken ? { removeToken: true } : {}),
   };
 }
 
-export default function ReceiptSettings({ dataAccountId, resource }) {
+export default function ReceiptSettings({ dataAccountId, resource, pointName }) {
   const controlId = useId();
   const saved = resource.data;
   const [fields, setFields] = useState(receiptDraft);
@@ -66,6 +68,7 @@ export default function ReceiptSettings({ dataAccountId, resource }) {
   const sameEndpoint = fields.endpoint.trim() === baseline.endpoint;
   const reuseToken = saved?.hasToken && sameEndpoint && !fields.removeToken;
   const dirty = fields.enabled !== baseline.enabled || fields.mode !== baseline.mode ||
+    fields.shopFont !== baseline.shopFont || fields.shopSize !== baseline.shopSize || fields.showBrand !== baseline.showBrand ||
     fields.shopName.trim() !== baseline.shopName || !sameEndpoint || !!fields.token.trim() || fields.removeToken;
   const enableChanged = fields.enabled !== baseline.enabled;
   const enabledText = enableChanged
@@ -137,10 +140,7 @@ export default function ReceiptSettings({ dataAccountId, resource }) {
                 ))}
               </div>
             </fieldset>
-            <label className="pr-label">
-              Название на чеке
-              <input value={fields.shopName} onChange={event => update({ shopName: event.target.value })} placeholder="Название точки" />
-            </label>
+            <ReceiptDesign fields={fields} update={update} pointName={pointName} />
 
             {fields.mode === 'webhook' && (
               <section className="receipt-settings-gateway" aria-label="Подключение программы для ККТ">

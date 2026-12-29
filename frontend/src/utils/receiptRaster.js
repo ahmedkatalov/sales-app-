@@ -1,4 +1,5 @@
 import { formatMoney } from "./format.js";
+import { receiptBrand, titleFont } from "./receiptAppearance.js";
 import { pointTestReceipt, TEST_RECEIPT_NOTE, TEST_RECEIPT_TITLE } from "./testReceipt.js";
 
 const PAPER_DOTS = { 58: 384, 80: 576 };
@@ -6,18 +7,19 @@ const MAX_HEIGHT = 8192;
 const BAND_HEIGHT = 96;
 const MARGIN = 12;
 const FONT = {
-  title: { css: "700 24px Arial, sans-serif", height: 31 },
+  title: { css: "400 20px Arial, sans-serif", height: 26 },
   regular: { css: "400 21px Arial, sans-serif", height: 28 },
   bold: { css: "700 22px Arial, sans-serif", height: 29 },
   total: { css: "700 27px Arial, sans-serif", height: 36 },
 };
 const TEST_FONT = {
-  title: { css: "700 29px Arial, sans-serif", height: 37 },
+  title: { css: "700 24px Arial, sans-serif", height: 32 },
   regular: { css: "400 24px Arial, sans-serif", height: 32 },
   bold: { css: "700 25px Arial, sans-serif", height: 33 },
   total: { css: "700 30px Arial, sans-serif", height: 39 },
 };
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 });
+const signature = { css: "400 16px Arial, sans-serif", height: 22 };
 const receiptDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
 const rubles = (value) => `${formatMoney(value)} руб.`;
 const tooLong = "Чек слишком длинный для прямой печати. Используйте системную печать или PDF.";
@@ -181,9 +183,12 @@ function renderPurchaseCanvases(receipt, options, testPaperLabel) {
   if (!Array.isArray(receipt?.items)) throw new Error("Не удалось прочитать позиции покупки.");
   const font = testPaperLabel ? TEST_FONT : FONT;
   return renderCanvases(({ text, pair, rule, space, keepTogether }) => {
+    if (receipt.shopName) {
+      text(receipt.shopName, titleFont(receipt), "center");
+      space(5);
+    }
     text(testPaperLabel ? TEST_RECEIPT_TITLE : "Подтверждение покупки", font.title, "center");
-    space(5);
-    text(receipt.shopName || "Okvion Sales", font.bold, "center");
+    if (testPaperLabel && receipt.testPointName) text(`Точка · ${receipt.testPointName}`, font.regular, "center");
     const date = new Date(receipt.createdAt);
     const time = Number.isFinite(date.getTime()) ? ` · ${receiptDate.format(date)}` : "";
     text(`№${receipt.saleId}${time}`, font.regular, "center");
@@ -212,11 +217,15 @@ function renderPurchaseCanvases(receipt, options, testPaperLabel) {
         pair("Получено", rubles(receipt.cashGiven), font.regular);
         pair("Сдача", rubles(Math.max(0, receipt.cashGiven - receipt.total)), font.regular);
       }
+      if (testPaperLabel) {
+        rule();
+        text(TEST_RECEIPT_NOTE, font.regular, "center");
+      }
+      if (receipt.showBrand !== false) {
+        space(12);
+        text(receiptBrand, signature, "center");
+      }
     });
-    if (testPaperLabel) {
-      rule();
-      text(TEST_RECEIPT_NOTE, font.regular, "center");
-    }
   }, options);
 }
 
@@ -224,8 +233,8 @@ export function renderReceiptCanvases(receipt, options) {
   return renderPurchaseCanvases(receipt, options);
 }
 
-export function renderTestReceiptCanvases(paperLabel, options) {
-  return renderPurchaseCanvases(pointTestReceipt(), {
+export function renderTestReceiptCanvases(paperLabel, options, receipt = pointTestReceipt()) {
+  return renderPurchaseCanvases(receipt, {
     ...options,
     compact: false,
     // At 8 dots/mm this leaves 5 mm above the title and 12 mm below the footer.
@@ -244,7 +253,7 @@ export function encodeBluetoothReceipt(receipt, paperWidth, options = {}) {
   return rasterCommands(canvas.getContext("2d"), canvas.width, canvas.height, options.cutPaper);
 }
 
-export function encodeBluetoothPrinterTest(paperWidth, options = {}) {
-  const [canvas] = renderTestReceiptCanvases(`${paperWidth} мм`, bluetoothOptions(paperWidth, options.compact80));
+export function encodeBluetoothPrinterTest(paperWidth, options = {}, receipt) {
+  const [canvas] = renderTestReceiptCanvases(`${paperWidth} мм`, bluetoothOptions(paperWidth, options.compact80), receipt);
   return rasterCommands(canvas.getContext("2d"), canvas.width, canvas.height, options.cutPaper);
 }

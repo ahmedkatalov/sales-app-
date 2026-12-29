@@ -1,7 +1,7 @@
 import WorkspaceHeading from "../components/WorkspaceHeading";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Settings, ArrowRight, BarChart3, Bot, Briefcase, Building2, Check, ChevronRight, Clock, CreditCard, FileText, KeyRound, LayoutDashboard, LockKeyhole, LogOut, Package, Palette, Plus, Printer, RefreshCw, Settings2, Share2, ShieldCheck, ShoppingCart, Store, Trash2, TrendingUp, UserRound, Users, Wallet } from 'lucide-react';
+import { Settings, ArrowRight, BarChart3, Bot, Briefcase, Building2, Check, ChevronRight, Clock, CreditCard, FileText, KeyRound, LayoutDashboard, LockKeyhole, LogOut, Package, Palette, Plus, Printer, ReceiptText, RefreshCw, Settings2, Share2, ShieldCheck, ShoppingCart, Store, Trash2, TrendingUp, UserRound, Users, Wallet } from 'lucide-react';
 import { del, getSession, post, put, setCurrentProfile, setCurrentWorkspace, setSession } from '../api';
 import InstallAppCard from '../components/InstallAppCard';
 import ProfileSettings from '../components/ProfileSettings';
@@ -239,8 +239,11 @@ function ProfileWorkspace({ session, workspace, profile, setProfile, setWorkspac
         </>}
         {active === 'settings' && isManager && <ProfileSettings dataAccountId={dataAccountId} preview={preview} onRotate={run => open({ kind: 'rotate', run })} />}
         {active === 'printer' && isManager && <div className="pr-printer-panels">
-          <Panel title="Принтер на этом устройстве" icon={Printer}><PrinterConnection issuance={receipts.ready ? receipts.data : null} /></Panel>
-          <ReceiptSettings resource={receipts} dataAccountId={dataAccountId} />
+          <Panel title="Принтер на этом устройстве" icon={Printer} action={receipts.data &&
+            <a className="pr-button" href="#receipt-design"><ReceiptText size={16} aria-hidden="true" />Оформление чека</a>}>
+            <PrinterConnection issuance={receipts.error ? undefined : receipts.ready ? receipts.data : null} />
+          </Panel>
+          <ReceiptSettings resource={receipts} dataAccountId={dataAccountId} pointName={pointName} />
         </div>}
         {active === 'ai' && isManager && <AISettings key={dataAccountId} dataAccountId={dataAccountId} />}
         {active === 'branches' && isOwner && <Panel title="Точки и филиалы" desc="У каждой точки свои товары, склад, продавцы и продажи. Выберите точку для работы." action={actions('Новая точка', 'workspace', points.ready)}><Resource resource={points}><Search value={query} onChange={setQuery} label="Найти точку" /><div className="pr-record-list">{filteredPoints.map(w => <button type="button" key={w.id} className={`pr-point-card ${idEqual(w.id, workspace?.id) ? 'is-active' : ''}`} aria-pressed={idEqual(w.id, workspace?.id)} onClick={() => switchPoint(w)}><span className="pr-avatar"><Building2 size={19} aria-hidden="true" /></span><span className="pr-record-info"><strong>{w.name}</strong><small>{w.isMain ? 'Основная точка' : 'Филиал'} · {users.error ? 'Логины недоступны' : users.data ? `Логинов: ${userCount(w.id)}` : 'Загрузка логинов…'}</small></span>{idEqual(w.id, workspace?.id) ? <span className="pr-badge"><Check size={14} />Выбрана</span> : <ArrowRight size={16} aria-hidden="true" />}</button>)}</div>{!filteredPoints.length && noResults}</Resource></Panel>}

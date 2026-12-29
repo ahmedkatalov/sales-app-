@@ -219,7 +219,13 @@ export default function App() {
     loadPendingCount(); loadDebtCount();
     const interval = setInterval(() => { if (!document.hidden) { loadPendingCount(); loadDebtCount(); } }, 30000);
     window.addEventListener("sales-pending-change", loadPendingCount);
-    return () => { alive = false; clearInterval(interval); window.removeEventListener("sales-pending-change", loadPendingCount); };
+    window.addEventListener("sales-debt-change", loadDebtCount);
+    return () => {
+      alive = false;
+      clearInterval(interval);
+      window.removeEventListener("sales-pending-change", loadPendingCount);
+      window.removeEventListener("sales-debt-change", loadDebtCount);
+    };
   }, [session, workspace]);
 
   useEffect(() => {

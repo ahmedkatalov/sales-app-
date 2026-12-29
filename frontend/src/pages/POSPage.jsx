@@ -8,7 +8,9 @@ import Modal from "../components/Modal";
 import PendingPaymentsModal from "../components/PendingPaymentsModal";
 import PrinterConnection from "../components/PrinterConnection";
 import PurchaseReceiptDialog from "../components/PurchaseReceiptDialog";
+import DeleteSaleDialog, { DeleteSaleButton } from "../components/DeleteSaleDialog";
 import { asArray, formatMoney, num, businessISO, prettyName } from "../utils/format";
+import { normalizeSale, salePaymentLabel } from "../utils/sales";
 import { canReplaceCart, cashPayment, checkoutCashier, checkoutTotals, lineTotal, newClientRef, onlineCartItems, parseCash, saveCheckout } from "../utils/checkout";
 import { UNIT_LABELS, getWarehouseUnitCost } from "../utils/menu";
 import { matchSuggestedIngredient, useIngredientSuggest, useMenuSuggestion } from "../hooks/useIngredientSuggest";
@@ -403,6 +405,9 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [receiptsLoading, setReceiptsLoading] = useState(false);
   const [receiptsDay, setReceiptsDay] = useState("today"); // 'today' | 'yesterday'
   const [receiptsSales, setReceiptsSales] = useState([]);
+  const [saleToDelete, setSaleToDelete] = useState(null);
+  const [receiptsError, setReceiptsError] = useState("");
+  const receiptsSeq = useRef(0);
   const [printerModal, setPrinterModal] = useState(false);
   const printer = useReceiptPrinter();
   const canConnectPrinter = Boolean(printer.driver && !printer.connected && !printer.connecting);
@@ -415,16 +420,26 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [receiptIssuing, setReceiptIssuing] = useState(false);
   const [purchaseReceipt, setPurchaseReceipt] = useState(null);
   const loadReceipts = async (day) => {
+    const seq = ++receiptsSeq.current;
     setReceiptsLoading(true);
+    setReceiptsError("");
     try {
       const iso = businessDayISO(day === "yesterday" ? 1 : 0);
       const r = await get(`/sales?from=${iso}&to=${iso}`);
-      setReceiptsSales(Array.isArray(r) ? r : []);
-    } catch {
-      setReceiptsSales([]);
+      if (!Array.isArray(r)) throw new Error("Не удалось прочитать список чеков.");
+      if (seq === receiptsSeq.current) setReceiptsSales(r.map(sale => normalizeSale({
+        ...sale, createdAt: sale.createdAt || sale.created_at, paymentType: sale.paymentType || sale.payment_type,
+      })));
+    } catch (failure) {
+      if (seq === receiptsSeq.current) setReceiptsError(failure.message || "Не удалось обновить чеки.");
     } finally {
-      setReceiptsLoading(false);
+      if (seq === receiptsSeq.current) setReceiptsLoading(false);
     }
+  };
+  const afterSaleDeleted = (id) => {
+    setReceiptsSales(current => current.filter(sale => sale.id !== id));
+    loadReceipts(receiptsDay);
+    loadCashShift();
   };
   const openReceipts = () => {
     setReceiptsModal(true);
@@ -1902,6 +1917,11 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             </div>
             {receiptsLoading ? (
               <div className="py-10 text-center text-sm font-medium pos-dialog-muted">Загружаю чеки…</div>
+            ) : receiptsError ? (
+              <div role="alert" className="space-y-3">
+                <p className="pos-dialog-loss">{receiptsError}</p>
+                <button type="button" className="pos-dialog-button w-full" onClick={() => loadReceipts(receiptsDay)}>Обновить чеки</button>
+              </div>
             ) : (() => {
               const sales = receiptsSales;
               const sum = sales.reduce((a, s) => a + num(s.total), 0);
@@ -1927,20 +1947,13 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                 ) : (
                   <div className="space-y-2">
                     {sales.map((s) => {
-                      const pt = s.paymentType || s.payment_type;
-                      const paymentLabel = pt === "transfer"
-                        ? (s.cardName ? `Перевод · ${s.cardName}` : "Перевод")
-                        : pt === "debt"
-                        ? "Долг"
-                        : "Наличные";
-                      const time = String(s.createdAt || s.created_at || "").slice(11, 16);
-                      const items = Array.isArray(s.items) ? s.items : [];
+                      const { items, paymentType, timeLabel } = s;
                       return (
                         <div key={s.id} className="pos-dialog-surface px-3.5 py-3">
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex min-w-0 items-center gap-1.5">
-                              <span className="shrink-0 px-2 py-1 text-xs font-semibold pos-dialog-muted">{time || "—"}</span>
-                              <span className="pos-dialog-muted min-w-0 truncate text-xs font-semibold">{paymentLabel}</span>
+                              <span className="shrink-0 px-2 py-1 text-xs font-semibold pos-dialog-muted">{timeLabel || "—"}</span>
+                              <span className="pos-dialog-muted min-w-0 truncate text-xs font-semibold">{salePaymentLabel(s)}</span>
                             </div>
                             <span className="shrink-0 text-base font-semibold">{formatMoney(s.total)} ₽</span>
                           </div>
@@ -1961,12 +1974,15 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                           {num(s.changeAmount) > 0 && (
                             <p className="mt-1.5 text-[11px] font-medium pos-dialog-muted">Сдача: {formatMoney(s.changeAmount)}</p>
                           )}
-                          {receiptIssuing && ["cash", "transfer"].includes(pt) && (
-                            <button type="button" className="pos-dialog-button mt-2 inline-flex items-center gap-1.5 px-3 py-2 text-xs"
-                              onClick={() => setPurchaseReceipt({ saleId: s.id })}>
-                              <Printer size={15} />Подтверждение покупки
-                            </button>
-                          )}
+                          <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden">
+                            {receiptIssuing && ["cash", "transfer"].includes(paymentType) && (
+                              <button type="button" className="pos-dialog-button inline-flex items-center gap-1.5 px-3 py-2 text-xs"
+                                onClick={() => setPurchaseReceipt({ saleId: s.id })}>
+                                <Printer size={15} />Подтверждение покупки
+                              </button>
+                            )}
+                            {session?.role === "owner" && <DeleteSaleButton sale={s} onDelete={setSaleToDelete} />}
+                          </div>
                         </div>
                       );
                     })}
@@ -1980,6 +1996,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
         </Modal>
       )}
       {purchaseReceipt && <PurchaseReceiptDialog {...purchaseReceipt} onClose={() => setPurchaseReceipt(null)} />}
+      {saleToDelete && <DeleteSaleDialog sale={saleToDelete} pointName={printer.pointName}
+        onDeleted={afterSaleDeleted} onClose={() => setSaleToDelete(null)} />}
       {printerModal && (
         <Modal title="Принтер" legacyLight={false} onClose={() => setPrinterModal(false)}>
           <PrinterConnection />

@@ -101,8 +101,69 @@ func TestReceiptSettingsScopeAndToken(t *testing.T) {
 			t.Fatalf("worker gained control of %s %s: %d", route[0], route[1], w.Code)
 		}
 	}
-	if w := receiptTestRequest(r, "GET", "/receipts/status", "", 8, receiptTestB); w.Code != 200 || w.Body.String() != `{"enabled":true}` {
+	var status map[string]any
+	w := receiptTestRequest(r, "GET", "/receipts/status", "", 8, receiptTestB)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &status) != nil || len(status) != 5 ||
+		status["enabled"] != true || status["shopName"] != "Новый заголовок" ||
+		status["shopFont"] != "sans" || status["shopSize"] != "medium" || status["showBrand"] != true {
 		t.Fatalf("worker status is not limited to their own point or leaked fields: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestReceiptAppearance(t *testing.T) {
+	r := setupReceiptTest(t)
+	assertSettings := func(point int, body, name, font, size string, brand, auto bool) {
+		t.Helper()
+		method := "PUT"
+		if body == "" {
+			method = "GET"
+		}
+		w := receiptTestRequest(r, method, "/settings/receipts", body, 7, point)
+		var got receiptSettingsView
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.ShopName != name || got.ShopNameAuto != auto ||
+			got.ShopFont != font || got.ShopSize != size || got.ShowBrand != brand {
+			t.Fatalf("unexpected appearance in point %d: %s", point, w.Body)
+		}
+	}
+	assertSettings(receiptTestA, "", "Демонстрационная точка", "sans", "medium", true, true)
+	assertSettings(41, "", "Демонстрационная точка", "sans", "medium", true, true)
+	assertSettings(receiptTestA, `{"shopFont":"italic","shopSize":"large","showBrand":false,"shopName":" Avelór "}`,
+		"Avelór", "italic", "large", false, false)
+	// Older registers only send the original fields.
+	assertSettings(receiptTestA, `{"enabled":true,"mode":"print","shopName":"Avelór"}`, "Avelór", "italic", "large", false, false)
+	assertSettings(receiptTestB, "", "Вторая точка", "sans", "medium", true, true)
+	for _, invalid := range []string{
+		`{"shopFont":"unknown"}`, `{"shopSize":"huge"}`, `{"showBrand":"false"}`,
+		`{"shopName":"two\nlines"}`, `{"shopName":"` + strings.Repeat("Б", 101) + `"}`,
+	} {
+		if w := receiptTestRequest(r, "PUT", "/settings/receipts", invalid, 7, receiptTestA); w.Code != 400 {
+			t.Fatalf("accepted invalid appearance: %s", invalid)
+		}
+	}
+	assertSettings(receiptTestA, "", "Avelór", "italic", "large", false, false)
+	assertSettings(receiptTestA, `{"shopName":"   "}`, "Демонстрационная точка", "italic", "large", false, true)
+	assertSettings(receiptTestA, `{"shopSize":"small"}`, "Демонстрационная точка", "italic", "small", false, true)
+	wsExec(t, db, `UPDATE workspaces SET name='Новое имя' WHERE id=9`)
+	assertSettings(receiptTestA, "", "Новое имя", "italic", "small", false, true)
+}
+
+func TestReceiptAppearanceMigration(t *testing.T) {
+	r := setupReceiptTest(t)
+	wsExec(t, db, `INSERT INTO receipt_settings(account_id,enabled,shop_name) VALUES(?,1,'Старая кофейня')`, receiptTestA)
+	wsExec(t, db, `ALTER TABLE receipt_settings DROP COLUMN shop_font`)
+	wsExec(t, db, `ALTER TABLE receipt_settings DROP COLUMN shop_size`)
+	wsExec(t, db, `ALTER TABLE receipt_settings DROP COLUMN show_brand`)
+	createTables()
+	cfg, err := readReceiptSettings(context.Background(), db, receiptTestA)
+	if err != nil || !cfg.Enabled || cfg.ShopName != "Старая кофейня" || cfg.shopNameAuto ||
+		cfg.ShopFont != "sans" || cfg.ShopSize != "medium" || !cfg.ShowBrand {
+		t.Fatalf("incorrect defaults after migration: %v", err)
+	}
+	w := receiptTestRequest(r, "PUT", "/settings/receipts", `{"shopFont":"mono","showBrand":false}`, 7, receiptTestA)
+	createTables()
+	cfg, err = readReceiptSettings(context.Background(), db, receiptTestA)
+	if w.Code != 200 || err != nil || cfg.ShopFont != "mono" || cfg.ShowBrand {
+		t.Fatalf("appearance lost on restart: %v", err)
 	}
 }
 
@@ -163,7 +224,7 @@ func TestPurchaseReceiptAppearsAfterPayment(t *testing.T) {
 	if w := post("/sales", cashSale); strings.Contains(w.Body.String(), `"receipt":`) {
 		t.Fatal("receipt issuance must start disabled")
 	}
-	if w := receiptTestRequest(r, "PUT", "/settings/receipts", `{"enabled":true,"mode":"print"}`,
+	if w := receiptTestRequest(r, "PUT", "/settings/receipts", `{"enabled":true,"mode":"print","shopName":"Кофе","shopFont":"serif","shopSize":"large","showBrand":false}`,
 		7, receiptTestA); w.Code != http.StatusOK {
 		t.Fatalf("enable print: %d %s", w.Code, w.Body)
 	}
@@ -184,12 +245,15 @@ func TestPurchaseReceiptAppearsAfterPayment(t *testing.T) {
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &paid); err != nil || paid.Receipt == nil ||
 			paid.Receipt.SaleID != paid.ID || paid.Receipt.Total != 220 || paid.Receipt.CashGiven != 300 ||
+			paid.Receipt.ShopName != "Кофе" || paid.Receipt.ShopFont != "serif" || paid.Receipt.ShopSize != "large" || paid.Receipt.ShowBrand ||
 			paid.Receipt.ManualOnly || paid.Receipt.Delivery != "print" || len(paid.Receipt.Items) != 1 || paid.Receipt.Items[0].Name != "Чай" {
 			t.Fatalf("paid sale should contain its saved customer receipt: %s", w.Body)
 		}
 		history := receiptTestRequest(r, "GET", "/sales/"+strconv.Itoa(paid.ID)+"/receipt", "", 8, receiptTestA)
-		if !strings.Contains(history.Body.String(), `"manualOnly":true`) {
-			t.Fatalf("history must not initiate automatic printing: %s", history.Body)
+		var copy purchaseReceipt
+		if json.Unmarshal(history.Body.Bytes(), &copy) != nil || !copy.ManualOnly ||
+			copy.ShopName != paid.Receipt.ShopName || copy.receiptStyle != paid.Receipt.receiptStyle {
+			t.Fatalf("history should return a styled manual copy: %s", history.Body)
 		}
 	}
 	if retry := post("/sales", identifiedSale); !strings.Contains(retry.Body.String(), `"manualOnly":true`) {
@@ -247,6 +311,7 @@ func TestReceiptDeliveryLifecycle(t *testing.T) {
 			receipt.ShopName != "Точка на чеке" || receipt.CreatedAt != "2026-12-01T12:15:00Z" ||
 			receipt.Subtotal != 10 || receipt.DiscountAmount != 1 || receipt.Total != 9 || len(receipt.Items) != 1 ||
 			receipt.Items[0].Qty != 2 || receipt.Items[0].Price != 5 || receipt.Items[0].Total != 10 ||
+			strings.Contains(string(body), "shopFont") || strings.Contains(string(body), "shopSize") || strings.Contains(string(body), "showBrand") ||
 			strings.Contains(string(body), "pointId") || strings.Contains(string(body), "cashGiven") || strings.Contains(string(body), "employee") || strings.Contains(string(body), "Ахмед") || strings.Contains(string(body), "customer") {
 			t.Fatalf("bad or overly detailed bridge request: %s", body)
 		}

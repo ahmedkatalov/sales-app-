@@ -149,16 +149,16 @@ func bindSaleCashier(tx *sql.Tx, c *gin.Context, req *Sale) bool {
 }
 
 func saveSaleInTx(tx *sql.Tx, req *Sale, now string, reservedLineCosts map[int]float64) error {
-	res, err := tx.Exec(`INSERT INTO sales(account_id, employee_id, employee_name, payment_type, card_id, subtotal, discount_percent, discount_amount, total, cash_given, change_amount, client_ref, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, req.AccountID, req.EmployeeID, req.EmployeeName, req.PaymentType, req.CardID, req.Subtotal, req.DiscountPercent, req.DiscountAmount, req.Total, req.CashGiven, req.ChangeAmount, req.ClientRef, now)
+	month, err := saleLedgerMonth(tx, req.AccountID, now)
+	if err != nil {
+		return err
+	}
+	res, err := tx.Exec(`INSERT INTO sales(account_id, employee_id, employee_name, payment_type, card_id, subtotal, discount_percent, discount_amount, total, cash_given, change_amount, client_ref, created_at, ledger_month)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, req.AccountID, req.EmployeeID, req.EmployeeName, req.PaymentType, req.CardID, req.Subtotal, req.DiscountPercent, req.DiscountAmount, req.Total, req.CashGiven, req.ChangeAmount, req.ClientRef, now, month)
 	if err != nil {
 		return err
 	}
 	saleID, err := res.LastInsertId()
-	if err != nil {
-		return err
-	}
-	month, err := saleLedgerMonth(tx, req.AccountID, now)
 	if err != nil {
 		return err
 	}
@@ -175,7 +175,7 @@ func saveSaleInTx(tx *sql.Tx, req *Sale, now string, reservedLineCosts map[int]f
 			} else {
 				// Прямая продажа ИЛИ товар не был зарезервирован (рецепт привязан/добавлен
 				// уже ПОСЛЕ создания чека) — списываем склад сейчас, иначе остаток не уменьшится.
-				fifoCost, consumed, err := consumeRecipeFIFOForSaleItemTx(tx, req.AccountID, item.ProductID, item.Qty, "Продажа", "Продажа #"+strconv.FormatInt(saleID, 10)+" · "+item.Name, "sale", now)
+				fifoCost, consumed, err := consumeRecipeFIFOForSaleItemTx(tx, req.AccountID, int(saleID), item.ProductID, item.Qty, "Продажа", "Продажа #"+strconv.FormatInt(saleID, 10)+" · "+item.Name, "sale", now)
 				if err != nil {
 					return err
 				}
@@ -187,11 +187,13 @@ func saveSaleInTx(tx *sql.Tx, req *Sale, now string, reservedLineCosts map[int]f
 		item.Cost = actualUnitCost
 		req.Items[i] = item
 
-		_, err := tx.Exec(`INSERT INTO sale_items(sale_id, product_id, name, type, qty, price, cost, total, is_extra) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`, saleID, item.ProductID, item.Name, item.Type, item.Qty, item.Price, item.Cost, item.Total, boolToInt(item.IsExtra))
+		ledgerID, err := increaseMonthItemIDTx(tx, req.AccountID, item, month, now)
 		if err != nil {
 			return err
 		}
-		if err := increaseMonthItemTx(tx, req.AccountID, item, month, now); err != nil {
+		_, err = tx.Exec(`INSERT INTO sale_items(sale_id, product_id, name, type, qty, price, cost, total, is_extra, ledger_item_id, net_total)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, saleID, item.ProductID, item.Name, item.Type, item.Qty, item.Price, item.Cost, item.Total, boolToInt(item.IsExtra), ledgerID, item.NetTotal)
+		if err != nil {
 			return err
 		}
 	}
@@ -209,7 +211,7 @@ func saveSaleInTx(tx *sql.Tx, req *Sale, now string, reservedLineCosts map[int]f
 	return nil
 }
 
-func consumeRecipeFIFOForSaleItemTx(tx *sql.Tx, accID int, productID int, saleQty float64, reason string, note string, movementType string, createdAt string) (float64, bool, error) {
+func consumeRecipeFIFOForSaleItemTx(tx *sql.Tx, accID, saleID, productID int, saleQty float64, reason string, note string, movementType string, createdAt string) (float64, bool, error) {
 	type recipeNeed struct {
 		WarehouseItemID int
 		Quantity        float64
@@ -246,7 +248,7 @@ func consumeRecipeFIFOForSaleItemTx(tx *sql.Tx, accID int, productID int, saleQt
 
 	totalCost := 0.0
 	for _, need := range needs {
-		cost, err := consumeWarehouseFIFOTx(tx, accID, need.WarehouseItemID, need.Quantity, reason, note, movementType, createdAt)
+		cost, err := consumeSaleStockTx(tx, accID, saleID, need.WarehouseItemID, need.Quantity, reason, note, movementType, createdAt)
 		if err != nil {
 			return 0, false, err
 		}
@@ -283,6 +285,10 @@ func createSale(c *gin.Context) {
 			// без списания товара и без повторной отправки на ККТ.
 			tx.Rollback()
 			list, err := querySalesWhere([]string{"s.account_id=?", "s.id=?"}, []any{req.AccountID, id})
+			if err == nil && len(list) == 0 {
+				c.JSON(http.StatusConflict, gin.H{"error": "Этот чек уже удалён владельцем. Повторная продажа не создана."})
+				return
+			}
 			if err != nil || len(list) != 1 {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось загрузить сохранённую продажу"})
 				return
@@ -742,6 +748,10 @@ func confirmPendingSale(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if err := savePendingSaleStockTx(tx, accID, req.ID, id); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось сохранить списания по чеку."})
+		return
+	}
 	if _, err := tx.Exec(`DELETE FROM pending_sale_reservations WHERE pending_sale_id = ? AND account_id = ?`, id, accID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -802,7 +812,7 @@ func querySalesWhere(where []string, args []any) ([]Sale, error) {
 			s.cash_given,
 			s.change_amount,
 			s.created_at
-		FROM sales s
+		FROM active_sales s
 		LEFT JOIN employees e ON e.id = s.employee_id AND e.account_id = s.account_id
 		LEFT JOIN cards c ON c.id = s.card_id AND c.account_id = s.account_id
 		WHERE `+strings.Join(where, " AND ")+`
@@ -840,7 +850,7 @@ func querySalesWhere(where []string, args []any) ([]Sale, error) {
 			SELECT si.sale_id, IFNULL(si.product_id,0), IFNULL(si.name,''), IFNULL(si.type,''), si.qty, si.price,
 			       IFNULL(si.cost,0), IFNULL(si.total,si.qty*si.price), IFNULL(si.is_extra,0)
 			FROM sale_items si
-			WHERE si.sale_id IN (SELECT s.id FROM sales s WHERE `+strings.Join(where, " AND ")+`)
+			WHERE si.sale_id IN (SELECT s.id FROM active_sales s WHERE `+strings.Join(where, " AND ")+`)
 			ORDER BY si.id
 		`, args...)
 		if err != nil {
@@ -940,7 +950,7 @@ func getSalesStats(c *gin.Context) {
 		SELECT s.id, s.payment_type, s.subtotal, s.discount_amount, s.total,
 		       IFNULL(si.id,0), IFNULL(si.name,''), IFNULL(si.qty,0), IFNULL(si.cost,0),
 		       COALESCE(si.total,si.price*si.qty,0), IFNULL(si.is_extra,0)
-		FROM sales s LEFT JOIN sale_items si ON si.sale_id=s.id
+		FROM active_sales s LEFT JOIN sale_items si ON si.sale_id=s.id
 		WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY s.id, si.id`, args...)
 	if err != nil {
@@ -1039,7 +1049,7 @@ func getSalesDaily(c *gin.Context) {
 	rows, err := db.Query(`
 		SELECT date(s.created_at,'localtime'`+off+`) d, SUM(ROUND(s.total*100))/100.0,
 		       COUNT(*), SUM(IFNULL((SELECT SUM(si.cost*si.qty) FROM sale_items si WHERE si.sale_id=s.id),0))
-		FROM sales s
+		FROM active_sales s
 		WHERE s.account_id=? AND date(s.created_at,'localtime'`+off+`) >= date('now','localtime'`+off+back+`)
 		GROUP BY d ORDER BY d`, accID)
 	if err != nil {

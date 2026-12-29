@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"errors"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -37,13 +38,15 @@ func getSaleItems(saleID int) []SaleItem {
 	return items
 }
 
-func increaseMonthItem(accountID int, item SaleItem) {
-	folderName := "Еда"
-	if normalizeType(item.Type) == "drink" {
-		folderName = "Напитки"
+func saleFolderName(itemType string) string {
+	if normalizeType(itemType) == "drink" {
+		return "Напитки"
 	}
+	return "Еда"
+}
 
-	folderID := ensureFolder(accountID, folderName)
+func increaseMonthItem(accountID int, item SaleItem) {
+	folderID := ensureFolder(accountID, saleFolderName(item.Type))
 	month := time.Now().Format("2006-01")
 	monthID := ensureMonth(folderID, month)
 
@@ -91,25 +94,25 @@ func saleLedgerMonth(tx *sql.Tx, accountID int, now string) (string, error) {
 	return at.Local().Add(-time.Duration(hour) * time.Hour).Format("2006-01"), nil
 }
 
-// Средневзвешенная цена учитывает фактическую выручку строки после скидки.
 func increaseMonthItemTx(tx *sql.Tx, accountID int, item SaleItem, month, now string) error {
-	folderName := "Еда"
-	if normalizeType(item.Type) == "drink" {
-		folderName = "Напитки"
-	}
+	_, err := increaseMonthItemIDTx(tx, accountID, item, month, now)
+	return err
+}
 
-	folderID, err := ensureFolderTx(tx, accountID, folderName, now)
+// Сохраняем в продаже точную строку месяца: название в справочнике не уникально.
+func increaseMonthItemIDTx(tx *sql.Tx, accountID int, item SaleItem, month, now string) (int64, error) {
+	folderID, err := ensureFolderTx(tx, accountID, saleFolderName(item.Type), now)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	monthID, err := ensureMonthTx(tx, folderID, month, now)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	netPrice := item.NetTotal / item.Qty
 
-	var itemID int
+	var itemID int64
 	var oldQty, oldPrice, oldCost float64
 	err = tx.QueryRow(`
 		SELECT id, qty, price, cost
@@ -118,22 +121,25 @@ func increaseMonthItemTx(tx *sql.Tx, accountID int, item SaleItem, month, now st
 	`, folderID, monthID, item.Name).Scan(&itemID, &oldQty, &oldPrice, &oldCost)
 
 	if err == sql.ErrNoRows {
-		_, err = tx.Exec(`
+		result, err := tx.Exec(`
 			INSERT INTO items(folder_id, month_id, name, cost, price, qty)
 			VALUES(?, ?, ?, ?, ?, ?)
 		`, folderID, monthID, item.Name, item.Cost, netPrice, item.Qty)
-		return err
+		if err != nil {
+			return 0, err
+		}
+		return result.LastInsertId()
 	}
 
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	newQty := oldQty + item.Qty
 	if newQty <= 0 {
 		// защита от деления на ноль
 		_, err = tx.Exec(`UPDATE items SET qty = ?, price = ?, cost = ? WHERE id = ?`, item.Qty, netPrice, item.Cost, itemID)
-		return err
+		return itemID, err
 	}
 	// средневзвешенные чистая цена и себестоимость: price*qty даёт точную сумму денег
 	newPrice := (oldQty*oldPrice + item.Qty*netPrice) / newQty
@@ -143,7 +149,122 @@ func increaseMonthItemTx(tx *sql.Tx, accountID int, item SaleItem, month, now st
 		SET qty = ?, price = ?, cost = ?
 		WHERE id = ?
 	`, newQty, newPrice, newCost, itemID)
-	return err
+	return itemID, err
+}
+
+// reverseSaleLedgerTx убирает из средневзвешенных значений ровно тот вклад,
+// который был внесён при продаже. Для неоднозначных или изменённых строк
+// оставляем исходные значения и сообщаем владельцу о необходимости сверки.
+func reverseSaleLedgerTx(tx *sql.Tx, accountID, saleID int, now, ledgerMonth string) (bool, error) {
+	if ledgerMonth == "" {
+		month, err := saleLedgerMonth(tx, accountID, now)
+		var badDate *time.ParseError
+		if errors.As(err, &badDate) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		ledgerMonth = month
+	}
+
+	rows, err := tx.Query(`
+		SELECT IFNULL(s.total,0), IFNULL(si.name,''), IFNULL(si.type,''), IFNULL(si.qty,0),
+		       IFNULL(si.cost,0), IFNULL(si.total,0), si.net_total, si.ledger_item_id
+		FROM sales s JOIN sale_items si ON si.sale_id=s.id
+		WHERE s.account_id=? AND s.id=? ORDER BY si.id`, accountID, saleID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	type reference struct {
+		net sql.NullFloat64
+		id  sql.NullInt64
+	}
+	var refs []reference
+	var sale Sale
+	legacyNet := false
+	for rows.Next() {
+		var line SaleItem
+		var ref reference
+		if err := rows.Scan(&sale.Total, &line.Name, &line.Type, &line.Qty, &line.Cost, &line.Total, &ref.net, &ref.id); err != nil {
+			return false, err
+		}
+		sale.Items = append(sale.Items, line)
+		refs = append(refs, ref)
+		legacyNet = legacyNet || !ref.net.Valid
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	// У старых чеков нет net_total. Для них повторяем распределение скидки
+	// в исходном порядке строк, включая позиции с нулевой ценой и дополнения.
+	if legacyNet {
+		allocateSaleRevenue(&sale)
+	}
+	type contribution struct{ qty, revenue, cost float64 }
+	parts := make(map[int64]contribution)
+	review := len(refs) == 0
+	for n, ref := range refs {
+		line := sale.Items[n]
+		if ref.net.Valid {
+			line.NetTotal = ref.net.Float64
+		}
+		// Только старые строки без ссылки разрешено искать по названию.
+		query := `SELECT CASE WHEN COUNT(*)=1 THEN MAX(i.id) ELSE 0 END
+			FROM items i JOIN folders f ON f.id=i.folder_id
+			JOIN months m ON m.id=i.month_id AND m.folder_id=f.id
+			WHERE f.account_id=? AND lower(f.name)=lower(?) AND m.month=? AND lower(i.name)=lower(?)`
+		args := []any{accountID, saleFolderName(line.Type), ledgerMonth, line.Name}
+		if ref.id.Valid {
+			query += " AND i.id=?"
+			args = append(args, ref.id.Int64)
+		}
+		var id int64
+		if err := tx.QueryRow(query, args...).Scan(&id); err != nil {
+			return false, err
+		}
+		if id == 0 || line.Name == "" || line.Qty <= 0 || line.Cost < 0 || line.NetTotal < 0 {
+			review = true
+			continue
+		}
+		part := parts[id]
+		part.qty += line.Qty
+		part.revenue += line.NetTotal
+		part.cost += line.Cost * line.Qty
+		parts[id] = part
+	}
+	for id, part := range parts {
+		var qty, price, cost float64
+		if err := tx.QueryRow("SELECT qty, price, cost FROM items WHERE id=?", id).Scan(&qty, &price, &cost); err != nil {
+			return false, err
+		}
+		left := ledgerDifference(qty, part.qty)
+		revenue := ledgerDifference(qty*price, part.revenue)
+		value := ledgerDifference(qty*cost, part.cost)
+		if left < 0 || revenue < 0 || value < 0 || (left == 0 && (revenue != 0 || value != 0)) {
+			review = true
+			continue
+		}
+		// Справочник месяца может содержать вручную добавленные позиции без продаж.
+		if left > 0 {
+			price, cost = revenue/left, value/left
+		}
+		if _, err := tx.Exec("UPDATE items SET qty=?, price=?, cost=? WHERE id=?", left, price, cost, id); err != nil {
+			return false, err
+		}
+	}
+	return review, nil
+}
+
+// Доли единицы и себестоимость не округляем до копеек. Убираем лишь шум
+// вычислений с плавающей точкой при отмене последней продажи.
+func ledgerDifference(total, part float64) float64 {
+	diff := total - part
+	if math.Abs(diff) <= math.Min(1e-7, 1e-12*math.Abs(total)) {
+		return 0
+	}
+	return diff
 }
 
 func ensureFolderTx(tx *sql.Tx, accountID int, name string, now string) (int, error) {

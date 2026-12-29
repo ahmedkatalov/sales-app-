@@ -10,6 +10,8 @@ import { connectSerialPrinter, disconnectSerialPrinter, getSerialPrinterSnapshot
 import { epsonCommands, requestEpson } from "./epsonPrint.js";
 import { printAtStation } from "./receiptStation.js";
 import { paperDefaults } from "./printerModel.js";
+import { prepareTitleFont } from "./receiptAppearance.js";
+import { pointTestReceipt } from "./testReceipt.js";
 
 export function localTransport({ printer, transport, p83Compatible }) {
   if (printer === "serial") return {
@@ -36,12 +38,12 @@ export function samePrinter(settings, active) {
 
 function encodeLocal(settings, name, receipt, test) {
   if (settings.printer !== "p83") {
-    return test ? encodeBluetoothPrinterTest(settings.paperWidth, settings) : encodeBluetoothReceipt(receipt, settings.paperWidth, settings);
+    return test ? encodeBluetoothPrinterTest(settings.paperWidth, settings, receipt) : encodeBluetoothReceipt(receipt, settings.paperWidth, settings);
   }
   if (settings.transport === "usb") {
-    return test ? encodeP83UsbPrinterTest(settings.format, name) : encodeP83UsbReceipt(receipt, settings.format, name);
+    return test ? encodeP83UsbPrinterTest(settings.format, name, receipt) : encodeP83UsbReceipt(receipt, settings.format, name);
   }
-  return test ? encodeP83PrinterTest(settings.format, name, settings.p83Dpi)
+  return test ? encodeP83PrinterTest(settings.format, name, settings.p83Dpi, receipt)
     : encodeP83Receipt(receipt, settings.format, name, settings.p83Dpi);
 }
 
@@ -119,7 +121,7 @@ export async function connectLocalPrinter(settings, { detect, chooseDevice = fal
   }
 }
 
-export async function printReceiptJob(settings, { receipt, test = false, automatic = false, incoming = false }) {
+export async function printReceiptJob(settings, { receipt, test = false, appearance, automatic = false, incoming = false }) {
   if (busy) throw new Error("Принтер занят. Дождитесь окончания передачи.");
   if (settings !== getReceiptExportSettings()) throw new Error("Настройки принтера изменились. Проверьте подключение.");
   if (!test && !receipt?.saleId) throw new Error("Покупка не найдена.");
@@ -130,8 +132,12 @@ export async function printReceiptJob(settings, { receipt, test = false, automat
   busy = true;
   try {
     if (settings.printer === "station") {
-      await printAtStation({ saleId: receipt?.saleId, test, automatic });
-    } else if (settings.printer === "epson") {
+      return await printAtStation({ saleId: receipt?.saleId, test, automatic });
+    }
+    if (test) receipt = pointTestReceipt(appearance);
+    await prepareTitleFont(receipt);
+    if (settings !== getReceiptExportSettings()) throw new Error("Точка или принтер изменились. Проверьте подключение.");
+    if (settings.printer === "epson") {
       const commands = epsonCommands(receipt, settings.format, test);
       try {
         await requestEpson(settings.epsonHost, commands);

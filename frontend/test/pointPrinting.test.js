@@ -84,8 +84,12 @@ test("касса привязывает два одноимённых P83 к р�
   await assert.rejects(printReceiptJob(north, { test: true }), /изменились/);
   await assert.rejects(printReceiptJob(read(), { receipt: { saleId: 7, pointId: 10 } }), /другой точке/);
   assert.equal(first.writes + second.writes, 0);
-  await printReceiptJob(read(), { test: true });
-  assert.ok(printed.includes("Юг"));
+  await printReceiptJob(read(), { test: true, incoming: true, appearance: {
+    shopName: "Avelór", shopFont: "serif", shopSize: "large", showBrand: false,
+  } });
+  assert.equal(printed[0], "Avelór");
+  assert.ok(printed.includes("Точка · Юг"));
+  assert.ok(!printed.includes("Okvion Sales"));
   assert.equal(second.feeds, 1);
   const numberOfPrompts = prompts;
 
@@ -105,6 +109,7 @@ test("касса привязывает два одноимённых P83 к р�
   assert.equal(first.feeds, 1);
   assert.equal(second.feeds, 1);
   assert.ok(printed.includes("Север"));
+  assert.equal(printed.at(-1), "Okvion Sales");
   assert.equal(read().printerAlias, "Зал");
   assert.equal(await restore(), true);
   assert.equal(status().deviceId, second.id);

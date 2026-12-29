@@ -1,0 +1,38 @@
+.sale-delete-trigger, .sale-delete-actions button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: .45rem;
+  padding: .55rem .8rem;
+  min-height: 44px;
+  font-size: .83rem;
+  font-weight: 580;
+  line-height: 1.4;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.sale-delete-trigger, .sale-delete-actions .sale-delete-confirm {
+  color: color-mix(in srgb, var(--color-rose-400) 82%, var(--text));
+}
+.sale-delete-trigger { margin-left: auto; }
+.sale-delete-actions { display: flex; gap: .6rem; flex-wrap: wrap; }
+.sale-delete-actions button { flex: 1 1 8rem; }
+.sale-delete-actions .sale-delete-confirm {
+  background: color-mix(in srgb, var(--color-rose-400) 9%, var(--surface));
+  border-color: color-mix(in srgb, var(--color-rose-400) 45%, var(--border));
+}
+.sale-delete-trigger:hover, .sale-delete-actions button:enabled:hover { background: var(--surface-hover); }
+.sale-delete-actions button:disabled { opacity: .6; cursor: not-allowed; }
+.sale-delete-point { overflow-wrap: anywhere; }
+.sale-delete-check { display: flex; align-items: center; gap: .65rem; min-height: 44px; cursor: pointer; }
+.sale-delete-check input { flex: none; width: 1.15rem; height: 1.15rem; accent-color: var(--ui-accent); }
+.sale-delete-details { display: grid; gap: 1rem; font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
+.sale-delete-summary { display: grid; gap: .2rem; padding-bottom: 1rem; border-bottom: 1px solid var(--ui-rule); color: var(--text-muted); font-size: .82rem; }
+.sale-delete-summary strong { font-size: 1.6rem; font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
+.sale-delete-note { display: flex; gap: .6rem; align-items: flex-start; }
+.sale-delete-note svg { flex: none; color: var(--color-amber-400); margin-top: .15rem; }
+.sale-delete-error { color: var(--color-rose-400); }

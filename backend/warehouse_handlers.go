@@ -750,23 +750,26 @@ func recalcWarehouseItemTx(tx *sql.Tx, itemID int, accID int) error {
 	return nil
 }
 
-type stockReservation struct {
-	pendingID       int64
-	productID, line int
-}
+type stockAllocation func(batchID int64, take, unitCost float64) error
 
 func consumeWarehouseFIFOTx(tx *sql.Tx, accID int, itemID int, qty float64, reason string, note string, movementType string, createdAt string) (float64, error) {
 	return deductStockTx(tx, accID, itemID, qty, reason, note, movementType, createdAt, nil)
 }
 
 func reserveWarehouseFIFOTx(tx *sql.Tx, pendingSaleID int64, accID, productID, saleItemIndex, itemID int, qty float64, createdAt string) (float64, error) {
-	reservation := &stockReservation{pendingID: pendingSaleID, productID: productID, line: saleItemIndex}
-	return deductStockTx(tx, accID, itemID, qty, "Резерв ожидания оплаты", "Ожидание оплаты #"+strconv.FormatInt(pendingSaleID, 10), "reserve", createdAt, reservation)
+	reserve := func(batchID int64, take, unitCost float64) error {
+		_, err := tx.Exec(`
+			INSERT INTO pending_sale_reservations(pending_sale_id, account_id, product_id, sale_item_index, warehouse_item_id, batch_id, quantity, unit_cost, total_cost, created_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, pendingSaleID, accID, productID, saleItemIndex, itemID, batchID, take, unitCost, take*unitCost, createdAt)
+		return err
+	}
+	return deductStockTx(tx, accID, itemID, qty, "Резерв ожидания оплаты", "Ожидание оплаты #"+strconv.FormatInt(pendingSaleID, 10), "reserve", createdAt, reserve)
 }
 
 // Прямая продажа и ожидание используют одинаковые партии и себестоимость.
 // Ручное списание и инвентаризация никогда не должны создавать дефицит.
-func deductStockTx(tx *sql.Tx, accID, itemID int, qty float64, reason, note, movementType, createdAt string, reservation *stockReservation) (float64, error) {
+func deductStockTx(tx *sql.Tx, accID, itemID int, qty float64, reason, note, movementType, createdAt string, allocate stockAllocation) (float64, error) {
 	if qty <= 0 || math.IsInf(qty, 0) || math.IsNaN(qty) {
 		return 0, sql.ErrNoRows
 	}
@@ -780,14 +783,10 @@ func deductStockTx(tx *sql.Tx, accID, itemID int, qty float64, reason, note, mov
 		if math.IsInf(totalCost, 0) || math.IsNaN(totalCost) {
 			return sql.ErrNoRows
 		}
-		if reservation == nil {
+		if allocate == nil {
 			return nil
 		}
-		_, err := tx.Exec(`
-			INSERT INTO pending_sale_reservations(pending_sale_id, account_id, product_id, sale_item_index, warehouse_item_id, batch_id, quantity, unit_cost, total_cost, created_at)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, reservation.pendingID, accID, reservation.productID, reservation.line, itemID, batchID, take, unitCost, take*unitCost, createdAt)
-		return err
+		return allocate(batchID, take, unitCost)
 	}
 	remaining := qty
 	for _, lot := range lots {
@@ -815,7 +814,7 @@ func deductStockTx(tx *sql.Tx, accID, itemID int, qty float64, reason, note, mov
 	}
 	if remaining > stockTolerance || remaining == qty {
 		deficit := "Продажа без остатка (в минус)"
-		if reservation != nil {
+		if movementType == "reserve" {
 			deficit = "Резерв без остатка (в минус)"
 		} else if movementType != "sale" {
 			return 0, sql.ErrNoRows

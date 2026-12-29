@@ -1,4 +1,5 @@
 import { formatMoney } from "../utils/format";
+import { receiptBrand, titleFont } from "../utils/receiptAppearance";
 import { TEST_RECEIPT_NOTE, TEST_RECEIPT_TITLE } from "../utils/testReceipt";
 
 const rubles = (value) => `${formatMoney(value)} ₽`;
@@ -11,10 +12,11 @@ export default function ReceiptBody({ receipt, printable = false, testPaperLabel
   const hasCashGiven = cash && receipt.cashGiven > 0;
   return <article className={`purchase-receipt${testPaperLabel ? " purchase-receipt-test" : ""}`}>
     <header>
+      {receipt.shopName && <strong className="purchase-receipt-name" style={titleFont(receipt).html}>{receipt.shopName}</strong>}
       {testPaperLabel
         ? <p className="purchase-receipt-test-title">{TEST_RECEIPT_TITLE}</p>
         : printable && <p>Подтверждение покупки</p>}
-      <strong>{receipt.shopName || "Okvion Sales"}</strong>
+      {testPaperLabel && receipt.testPointName && <p>Точка · {receipt.testPointName}</p>}
       <p>№{receipt.saleId}{Number.isFinite(date.getTime()) ? ` · ${receiptDate.format(date)}` : ""}</p>
       {receipt.employeeName && <p>Кассир · {receipt.employeeName}</p>}
       {testPaperLabel && <p>Формат бумаги · {testPaperLabel}</p>}
@@ -38,5 +40,6 @@ export default function ReceiptBody({ receipt, printable = false, testPaperLabel
       </>}
     </dl>
     {testPaperLabel && <p className="purchase-receipt-test-note">{TEST_RECEIPT_NOTE}</p>}
+    {receipt.showBrand !== false && <small className="purchase-receipt-brand">{receiptBrand}</small>}
   </article>;
 }

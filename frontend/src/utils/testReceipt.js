@@ -1,4 +1,5 @@
 import { getCurrentWorkspace, getSession } from "../api.js";
+import { receiptAppearance } from "./receiptAppearance.js";
 
 export const TEST_RECEIPT_TITLE = "Пробный чек";
 export const TEST_RECEIPT_NOTE = "Тестовый заказ. Оплата не проводилась.";
@@ -13,7 +14,7 @@ const discountAmount = 20;
 
 export const TEST_RECEIPT = {
   saleId: "ТЕСТ-001",
-  shopName: "Okvion Sales",
+  shopName: "Основная точка",
   paymentType: "cash",
   items,
   subtotal,
@@ -22,7 +23,10 @@ export const TEST_RECEIPT = {
   cashGiven: 1000,
 };
 
-export function pointTestReceipt() {
-  const shopName = getCurrentWorkspace()?.name || getSession()?.workspaceName || TEST_RECEIPT.shopName;
-  return { ...TEST_RECEIPT, shopName };
+export function pointTestReceipt(settings, pointName = getCurrentWorkspace()?.name || getSession()?.workspaceName) {
+  const appearance = receiptAppearance(settings, pointName || TEST_RECEIPT.shopName);
+  return {
+    ...TEST_RECEIPT, ...appearance,
+    testPointName: pointName && appearance.shopName !== pointName ? pointName : "",
+  };
 }

@@ -643,7 +643,7 @@ func queryProductCategories(accID int) []map[string]any {
 }
 
 func queryRecentSales(accID, limit int) []map[string]any {
-	rows, err := db.Query(`SELECT s.id, COALESCE(NULLIF(s.employee_name,''),e.name,''), IFNULL(s.payment_type,''), IFNULL(s.total,0), IFNULL(s.created_at,'') FROM sales s LEFT JOIN employees e ON e.id=s.employee_id AND e.account_id=s.account_id WHERE s.account_id=? ORDER BY s.id DESC LIMIT ?`, accID, limit)
+	rows, err := db.Query(`SELECT s.id, COALESCE(NULLIF(s.employee_name,''),e.name,''), IFNULL(s.payment_type,''), IFNULL(s.total,0), IFNULL(s.created_at,'') FROM active_sales s LEFT JOIN employees e ON e.id=s.employee_id AND e.account_id=s.account_id WHERE s.account_id=? ORDER BY s.id DESC LIMIT ?`, accID, limit)
 	if err != nil {
 		return nil
 	}

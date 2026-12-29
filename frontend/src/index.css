@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./components/WorkspaceUI.css";
+@import "./components/ReceiptFonts.css";
 @source "!../Dockerfile";
 @source "!../ngix.conf";
 
