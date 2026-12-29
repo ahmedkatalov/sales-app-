@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { epsonHost, epsonImage, epsonStatus } from "../src/utils/epsonPrint.js";
 import { getReceiptExportSettings, isAppleMobile, setReceiptExportSettings } from "../src/utils/receiptExport.js";
 import { isPrinterBusy, printPaidReceipt, samePrinter, shouldAutoPrint } from "../src/utils/receiptPrintJob.js";
-import { pollStation, printAtStation, stationHeartbeat } from "../src/utils/receiptStation.js";
+import { pollStation, printAtStation, releaseStation, stationHeartbeat, stationOnline } from "../src/utils/receiptStation.js";
 
 function environment(t, respond) {
   const values = new Map();
@@ -104,6 +104,19 @@ test("во время долгой печати станция лишь прод
   environment(t, (_, body) => { heartbeat = body; return { online: true }; })(25);
   await stationHeartbeat("desk");
   assert.deepEqual(heartbeat, { stationId: "desk", ready: true, heartbeatOnly: true, accountId: 25 });
+});
+
+test("касса видит имя принтера станции выбранной точки", async t => {
+  let poll;
+  environment(t, (path, body) => {
+    if (path.endsWith("/poll")) poll = body;
+    return { online: true, printerName: "Бар · P83" };
+  })(26);
+  await pollStation("id", () => true, () => {}, "Бар · P83");
+  assert.deepEqual(poll, { stationId: "id", ready: true, printerName: "Бар · P83", accountId: 26 });
+  assert.equal(await stationOnline(), "Бар · P83");
+  await releaseStation("old", 25);
+  assert.deepEqual(poll, { stationId: "old", ready: false, accountId: 25 });
 });
 
 test("ePOS отправляет чёрные пиксели старшим битом вперёд и расшифровывает ошибки принтера", () => {

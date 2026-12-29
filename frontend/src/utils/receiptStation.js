@@ -12,6 +12,7 @@ export function printerId() {
 export async function stationOnline() {
   const result = await get(path, requestOptions);
   if (!result?.online) throw new Error("Станция не в сети. Откройте Okvion на устройстве с принтером.");
+  return typeof result.printerName === "string" ? result.printerName : "";
 }
 
 export async function printAtStation({ saleId = 0, test = false, automatic = false }) {
@@ -43,9 +44,9 @@ export async function printAtStation({ saleId = 0, test = false, automatic = fal
   throw new Error(uncertain);
 }
 
-export async function pollStation(stationId, canPrint, send) {
+export async function pollStation(stationId, canPrint, send, printerName) {
   const point = workspaceAccountId();
-  const response = await post(path + "/poll", { stationId, ready: true }, requestOptions);
+  const response = await post(path + "/poll", { stationId, ready: true, printerName }, requestOptions);
   if (!response?.online) throw new Error("Станция печати недоступна.");
   const job = response.job;
   if (!job || point !== workspaceAccountId()) return;
@@ -72,9 +73,10 @@ export async function pollStation(stationId, canPrint, send) {
   if (failure) throw failure;
 }
 
-export function releaseStation(stationId) {
-  // A missed release is covered by the server's short station lease.
-  return post(path + "/poll", { stationId, ready: false }, { ...requestOptions, keepalive: true }).catch(() => {});
+export function releaseStation(stationId, dataAccountId) {
+  // On a point switch the selected account has already changed. Release
+  // only the previous station. Its lease also expires if this request is lost.
+  return post(path + "/poll", { stationId, ready: false }, { ...requestOptions, dataAccountId, keepalive: true }).catch(() => {});
 }
 
 export function stationHeartbeat(stationId) {

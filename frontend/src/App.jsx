@@ -119,6 +119,11 @@ export default function App() {
   useEffect(() => {
     const syncProfile = () => setProfile(getCurrentProfile());
     const syncWorkspace = () => { setWorkspaceState(getCurrentWorkspace()); setProfile(getCurrentProfile()); };
+    // The active point is shared across tabs. Keep the register and its
+    // printer on the same point when the operator switches in another tab.
+    const syncStoredWorkspace = event => {
+      if (event.key === "sales_app_workspace" && event.newValue) syncWorkspace();
+    };
     // Сессия истекла (401 на любом запросе, в т.ч. фоновом): мягко возвращаемся на вход,
     // без перезагрузки страницы. api.js уже очистил localStorage.
     const onSessionExpired = () => {
@@ -127,10 +132,12 @@ export default function App() {
     };
     window.addEventListener("sales-profile-change", syncProfile);
     window.addEventListener("sales-workspace-change", syncWorkspace);
+    window.addEventListener("storage", syncStoredWorkspace);
     window.addEventListener("sales-session-expired", onSessionExpired);
     return () => {
       window.removeEventListener("sales-profile-change", syncProfile);
       window.removeEventListener("sales-workspace-change", syncWorkspace);
+      window.removeEventListener("storage", syncStoredWorkspace);
       window.removeEventListener("sales-session-expired", onSessionExpired);
     };
   }, []);

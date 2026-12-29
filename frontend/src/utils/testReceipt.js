@@ -1,3 +1,5 @@
+import { getCurrentWorkspace, getSession } from "../api.js";
+
 export const TEST_RECEIPT_TITLE = "Пробный чек";
 export const TEST_RECEIPT_NOTE = "Тестовый заказ. Оплата не проводилась.";
 
@@ -19,3 +21,8 @@ export const TEST_RECEIPT = {
   total: subtotal - discountAmount,
   cashGiven: 1000,
 };
+
+export function pointTestReceipt() {
+  const shopName = getCurrentWorkspace()?.name || getSession()?.workspaceName || TEST_RECEIPT.shopName;
+  return { ...TEST_RECEIPT, shopName };
+}

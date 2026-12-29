@@ -247,7 +247,7 @@ func TestReceiptDeliveryLifecycle(t *testing.T) {
 			receipt.ShopName != "Точка на чеке" || receipt.CreatedAt != "2026-12-01T12:15:00Z" ||
 			receipt.Subtotal != 10 || receipt.DiscountAmount != 1 || receipt.Total != 9 || len(receipt.Items) != 1 ||
 			receipt.Items[0].Qty != 2 || receipt.Items[0].Price != 5 || receipt.Items[0].Total != 10 ||
-			strings.Contains(string(body), "cashGiven") || strings.Contains(string(body), "employee") || strings.Contains(string(body), "Ахмед") || strings.Contains(string(body), "customer") {
+			strings.Contains(string(body), "pointId") || strings.Contains(string(body), "cashGiven") || strings.Contains(string(body), "employee") || strings.Contains(string(body), "Ахмед") || strings.Contains(string(body), "customer") {
 			t.Fatalf("bad or overly detailed bridge request: %s", body)
 		}
 		if receipt.SaleID == 11 && receipt.Items[0].Name != "Кофе из исторического заказа" {
@@ -270,7 +270,7 @@ func TestReceiptDeliveryLifecycle(t *testing.T) {
 		t.Helper()
 		w := receiptTestRequest(r, method, path, "", 8, receiptTestA)
 		var receipt purchaseReceipt
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &receipt) != nil || receipt.Delivery != delivery || receipt.SaleID == 0 {
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &receipt) != nil || receipt.Delivery != delivery || receipt.SaleID == 0 || receipt.PointID != receiptTestA {
 			t.Fatalf("%s %s expected %s: %d %s", method, path, delivery, w.Code, w.Body)
 		}
 	}

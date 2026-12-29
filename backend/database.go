@@ -210,6 +210,7 @@ func createTables() {
 	CREATE TABLE IF NOT EXISTS receipt_stations (
 		account_id INTEGER PRIMARY KEY,
 		station_key TEXT NOT NULL,
+		printer_name TEXT NOT NULL DEFAULT '',
 		last_seen INTEGER NOT NULL
 	);
 
@@ -387,6 +388,7 @@ func createTables() {
 	}
 
 	migrations := []string{
+		`ALTER TABLE receipt_stations ADD COLUMN printer_name TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE users ADD COLUMN email TEXT DEFAULT ''`,
 		`CREATE TABLE IF NOT EXISTS user_sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL)`,
 		`ALTER TABLE users ADD COLUMN account_id INTEGER DEFAULT 1`,

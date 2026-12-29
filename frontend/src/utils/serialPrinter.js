@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { isNativeApp } from "./nativeTools.js";
 import { printerIO } from "./printerTimeout.js";
-import { getReceiptExportSettings } from "./receiptExport.js";
+import { getReceiptExportSettings, printerBoundElsewhere, printerConflictMessage } from "./receiptExport.js";
+import { localPrinterIdentity } from "./localPrinterIdentity.js";
 
 const serial = !isNativeApp() && globalThis.navigator?.serial;
-const selectionKey = "okvion.serialPrinter";
+const memory = localPrinterIdentity("okvion.serialPrinter", "serial");
 const interrupted = "Передача через COM-порт прервалась. Проверьте ленту перед повтором.";
 const listeners = new Set();
 const detached = new WeakSet();
@@ -13,10 +14,6 @@ let snapshot = {
   supported: typeof serial?.requestPort === "function" && typeof serial.getPorts === "function",
   status: "disconnected", model: "serial", printing: false, error: "", deviceId: "", deviceName: "",
 };
-let saved;
-try { saved = JSON.parse(globalThis.localStorage?.getItem(selectionKey)); }
-catch { /* The saved selection is optional. */ }
-
 let enabled = false;
 let generation = 0;
 let connection;
@@ -37,12 +34,6 @@ export const getSerialPrinterSnapshot = () => snapshot;
 
 export function useSerialPrinter() {
   return useSyncExternalStore(subscribe, getSerialPrinterSnapshot, getSerialPrinterSnapshot);
-}
-
-function remember(selection) {
-  saved = selection;
-  try { globalThis.localStorage?.setItem(selectionKey, JSON.stringify(saved)); }
-  catch { /* Reconnection still works until the tab closes. */ }
 }
 
 // Web Serial exposes interface/class identifiers, not hardware serial numbers.
@@ -80,7 +71,8 @@ function release(error = "") {
 export function disconnectSerialPrinter({ pauseReconnect = false } = {}) {
   generation++;
   attempt = null;
-  if (pauseReconnect && saved) remember({ ...saved, paused: true });
+  const saved = pauseReconnect && memory.read();
+  if (saved) memory.save({ ...saved, paused: true });
   return release();
 }
 
@@ -88,13 +80,14 @@ function selected() {
   return getReceiptExportSettings().printer === "serial";
 }
 
-function canRestore() {
-  return enabled && !globalThis.document?.hidden && saved?.identity && saved.deviceId && !saved.paused;
+function canRestore(saved) {
+  return enabled && !globalThis.document?.hidden && saved?.identity && saved.deviceId && !saved.paused && memory.matchesPoint(saved.deviceId);
 }
 
-async function openPort(manual, token) {
-  const { baudRate } = getReceiptExportSettings();
-  const current = () => generation === token && selected() && getReceiptExportSettings().baudRate === baudRate && (manual || canRestore());
+async function openPort(manual, token, saved) {
+  const { baudRate, pointId } = getReceiptExportSettings();
+  const current = () => generation === token && selected() && getReceiptExportSettings().pointId === pointId &&
+    getReceiptExportSettings().baudRate === baudRate && (manual || canRestore(saved));
   let port;
   let opened = false;
   try {
@@ -106,15 +99,30 @@ async function openPort(manual, token) {
       const ports = await printerIO(serial.getPorts());
       if (!current()) return false;
       const matches = ports.filter(candidate => identity(candidate) === saved.identity);
-      if (matches.length > 1) {
-        remember({ ...saved, paused: true });
-        update({ error: "Несколько одинаковых COM-портов. Выберите принтер вручную." });
-        return false;
+      if (!matches.length) return false;
+      const duplicate = memory.claimedElsewhere(record => record.identity === saved.identity);
+      if (matches.length > 1 || duplicate) {
+        // An explicitly chosen handle can distinguish two points' identical
+        // adapters while this tab lives. A class ID cannot do so after reload.
+        port = memory.handle();
+        if (!duplicate || !matches.includes(port) || memory.knownId(port) !== saved.deviceId) {
+          // Keep waiting for the known port when only the other point's port
+          // is plugged in. Ambiguous new handles require a manual selection.
+          if (!duplicate || !port) memory.save({ ...saved, paused: true });
+          update({ error: "Несколько одинаковых COM-портов. Выберите принтер вручную." });
+          return false;
+        }
+      } else {
+        port = matches[0];
       }
-      port = matches[0];
       if (!port || !present(port)) return false;
     }
     if (!current()) return false;
+    const deviceId = memory.idFor(port, !manual && saved.deviceId);
+    if (printerBoundElsewhere("serial", deviceId) || (!manual && !memory.matchesPoint(deviceId))) {
+      update({ status: connection ? "connected" : "disconnected", error: printerConflictMessage });
+      return false;
+    }
     if (connection?.port === port && connection.baudRate === baudRate && port.writable && present(port)) {
       update({ status: "connected", error: "" });
       return true;
@@ -129,18 +137,15 @@ async function openPort(manual, token) {
     opened = true;
     if (!current() || !present(port) || !port.writable) return false;
     const id = identity(port);
-    if (manual) {
-      const deviceId = crypto.randomUUID?.() || crypto.getRandomValues(new Uint32Array(4)).join("-");
-      remember({ identity: id, deviceId });
-    }
-    connection = { port, baudRate };
+    memory.save({ identity: id, deviceId }, port);
+    connection = { port, baudRate, pointId };
     const deviceName = id.startsWith("bt:") ? "ESC/POS · Bluetooth Classic" : `ESC/POS · COM · ${baudRate}`;
-    update({ status: "connected", deviceName, deviceId: saved.deviceId, error: "" });
+    update({ status: "connected", deviceName, deviceId, error: "" });
     return true;
   } catch (error) {
-    if (generation !== token) return false;
+    if (!current()) return false;
     const denied = ["NotAllowedError", "SecurityError"].includes(error?.name);
-    if (denied && !manual) remember({ ...saved, paused: true });
+    if (denied && !manual) memory.save({ ...saved, paused: true });
     const message = denied ? "Разрешите доступ к COM-порту принтера."
       : error?.name === "NotFoundError" ? "" : "Не удалось открыть COM-порт. Проверьте подключение и закройте другие программы печати.";
     update({ status: connection ? "connected" : "disconnected", error: message });
@@ -152,25 +157,32 @@ async function openPort(manual, token) {
 }
 
 function connect(manual, chooseDevice = false) {
-  if (!snapshot.supported || !selected() || snapshot.printing) return Promise.resolve(false);
+  if (snapshot.printing) return Promise.resolve(false);
+  const { pointId } = getReceiptExportSettings();
+  if ((connection && connection.pointId !== pointId) || (attempt && attempt.pointId !== pointId)) {
+    disconnectSerialPrinter();
+  }
+  if (!snapshot.supported || !selected()) return Promise.resolve(false);
   // A slow background enumeration must not swallow a click or consume the
   // user activation required by requestPort(). Supersede it before opening.
   if (attempt && (!manual || attempt.manual || snapshot.status === "connecting")) {
     return !manual && attempt.manual ? Promise.resolve(false) : attempt.promise;
   }
   if (connection && !chooseDevice) {
-    if (connection.port.writable && present(connection.port) && connection.baudRate === getReceiptExportSettings().baudRate) {
+    if (connection.port.writable && present(connection.port) && memory.matchesPoint(snapshot.deviceId) &&
+        connection.baudRate === getReceiptExportSettings().baudRate) {
       return Promise.resolve(true);
     }
     release("COM-порт отключён.");
   }
-  if (!manual && !canRestore()) return Promise.resolve(false);
+  const saved = memory.read();
+  if (!manual && !canRestore(saved)) return Promise.resolve(false);
   const token = ++generation;
   if (manual) update({ status: "connecting", error: "" });
-  const promise = openPort(manual, token).finally(() => {
+  const promise = openPort(manual, token, saved).finally(() => {
     if (generation === token) attempt = null;
   });
-  attempt = { manual, promise };
+  attempt = { pointId, manual, promise };
   return promise;
 }
 
@@ -188,8 +200,12 @@ export function setSerialAutoReconnect(value) {
 
 export async function sendSerialPrinterData(data) {
   const active = connection;
-  if (!selected() || snapshot.status !== "connected" || !active?.port.writable || !present(active.port) ||
-      active.baudRate !== getReceiptExportSettings().baudRate) {
+  const bound = () => {
+    const settings = getReceiptExportSettings();
+    return settings.printer === "serial" && active.pointId === settings.pointId &&
+      active.baudRate === settings.baudRate && memory.matchesPoint(snapshot.deviceId, settings);
+  };
+  if (snapshot.status !== "connected" || !active?.port.writable || !present(active.port) || !bound()) {
     throw new Error("Сначала подключите принтер через COM-порт.");
   }
   if (snapshot.printing) throw new Error("Предыдущий чек ещё передаётся.");
@@ -199,7 +215,7 @@ export async function sendSerialPrinterData(data) {
     active.writer = active.port.writable.getWriter();
     // Bound a single write rather than timing out a long receipt at 9600 baud.
     for (let i = 0; i < data.length; i += 4096) {
-      if (connection !== active || !present(active.port) || !selected()) throw new Error(interrupted);
+      if (connection !== active || !present(active.port)) throw new Error(interrupted);
       await printerIO(active.writer.write(data.subarray(i, i + 4096)));
     }
     if (connection !== active || !present(active.port)) throw new Error(interrupted);

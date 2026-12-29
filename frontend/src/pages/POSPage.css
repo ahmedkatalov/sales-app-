@@ -37,25 +37,31 @@
 .pos-shell option { background: var(--pos-field); color: var(--text); }
 .pos-header { display: flex; align-items: center; justify-content: space-between; gap: var(--pos-gap); flex-shrink: 0; padding-bottom: calc(var(--spacing) * 3); }
 .pos-brand, .pos-header-tools { display: flex; align-items: center; gap: calc(var(--spacing) * 3); min-width: 0; }
+.pos-title { min-width: 0; }
+.pos-point { display: block; max-width: 11rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .75rem; color: var(--text-muted); line-height: 1.25; }
 .pos-header h1 { font-size: 1.6rem; font-weight: 650; line-height: 1.2; letter-spacing: -.045em; }
 .pos-eyebrow { color: var(--text-muted); font-size: .75rem; font-weight: 550; }
 .pos-icon-button { display: inline-flex; align-items: center; justify-content: center; min-width: var(--pos-control); height: var(--pos-control); border: 1px solid var(--pos-rule); border-radius: var(--pos-radius); color: var(--text-muted); background: var(--pos-panel); }
 .pos-icon-button:hover { color: var(--text); background: var(--pos-hover); }
-.pos-printer-tools { display: flex; flex: none; align-items: center; gap: .25rem; }
-.pos-printer-button { position: relative; flex: none; gap: .45rem; padding-inline: .65rem; }
+.pos-printer-tools { display: flex; align-items: center; min-width: 0; }
+.pos-printer-button { gap: .55rem; padding-inline: .65rem; max-width: 13rem; text-align: left; }
 .pos-printer-button[data-printer-connect="true"] { border-color: var(--pos-accent); color: var(--text); }
 .pos-shell .pos-printer-button { font-size: .75rem; }
-.pos-printer-button > span { white-space: nowrap; }
-.pos-printer-button > i { flex: none; width: .43rem; height: .43rem; border-radius: 50%; background: var(--text-muted); }
-.pos-printer-button:is([data-printer-state="connected"], [data-printer-state="printing"]) > i { background: var(--color-emerald-400); }
-.pos-printer-button[data-printer-state="connecting"] > i { background: var(--pos-accent); }
-.pos-printer-button[data-printer-state="error"] > i { background: var(--color-rose-400); }
+.pos-printer-button > span { min-width: 0; white-space: nowrap; }
+.pos-printer-name, .pos-printer-status { display: block; line-height: 1.38; overflow: hidden; text-overflow: ellipsis; }
+.pos-printer-name { font-weight: 580; font-size: .79rem; color: var(--text); }
+.pos-printer-name svg { display: none; }
+.pos-printer-status { font-size: .71rem; }
+.pos-printer-status i { display: inline-block; vertical-align: .1em; margin-right: .34rem; width: .43rem; height: .43rem; border-radius: 50%; background: var(--text-muted); }
+.pos-printer-button:is([data-printer-state="connected"], [data-printer-state="printing"]) i { background: var(--color-emerald-400); }
+.pos-printer-button[data-printer-state="connecting"] i { background: var(--pos-accent); }
+.pos-printer-button[data-printer-state="error"] i { background: var(--color-rose-400); }
 .pos-printer-settings-link { margin-top: .85rem; }
-.pos-shift-status { display: flex; align-items: center; gap: .5rem; color: var(--text-muted); font-size: .77rem; font-weight: 530; padding: .5rem .6rem; min-height: var(--pos-control); }
+.pos-shift-status { display: flex; align-items: center; flex: none; gap: .5rem; color: var(--text-muted); font-size: .77rem; font-weight: 530; padding: .5rem .6rem; min-height: var(--pos-control); }
 .pos-shift-status > span { width: .4rem; height: .4rem; background: var(--color-amber-400); border-radius: 50%; }
 .pos-shift-status:hover { background: var(--pos-hover); color: var(--text); }
 .pos-shift-status.is-open > span { background: var(--color-emerald-400); }
-.pos-header-cash { display: flex; align-items: center; gap: .65rem; padding-inline: .75rem; color: var(--text-muted); text-align: left; }
+.pos-header-cash { display: none; align-items: center; gap: .65rem; padding-inline: .75rem; color: var(--text-muted); text-align: left; white-space: nowrap; }
 .pos-header-cash span { font-size: .69rem; }
 .pos-header-cash strong { display: block; color: var(--text); font-size: .8rem; font-weight: 550; }
 .pos-seller { position: relative; display: flex; align-items: center; gap: .55rem; min-height: var(--pos-control); padding: .25rem .55rem; border: 1px solid transparent; border-radius: var(--pos-radius); min-width: 0; }
@@ -64,7 +70,7 @@
 .pos-seller:focus-within { outline: 2px solid var(--pos-accent); outline-offset: 2px; }
 .pos-seller > svg { color: var(--text-muted); }
 .pos-seller > div { min-width: 0; }
-.pos-seller > div > span { display: block; font-size: .69rem; color: var(--text-muted); }
+.pos-seller > div > span { display: block; font-size: .69rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pos-seller strong { display: block; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .78rem; font-weight: 550; }
 .pos-seller select { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; cursor: pointer; opacity: 0; font-size: 16px; }
 .pos-operations { display: flex; gap: .45rem; flex-shrink: 0; overflow-x: auto; scrollbar-width: thin; }
@@ -304,9 +310,6 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
   .pos-checkout-total { margin-block: .6rem; }
   .pos-checkout-total > strong { font-size: 1.85rem; }
 }
-@media (max-width: 1100px) {
-  .pos-header-cash { display: none; }
-}
 @media (min-width: 761px) and (max-width: 1350px) {
   .pos-category-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr)); gap: .5rem; }
   .pos-category-card { min-height: 3.9rem; padding: .55rem .6rem; }
@@ -357,9 +360,9 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
   .pos-brand { flex-shrink: 0; max-width: 100%; }
   .pos-brand { gap: .6rem; }
   .pos-brand .pos-icon-button { min-width: 2.5rem; height: 2.5rem; }
-  .pos-printer-button { padding-inline: .45rem; }
-  .pos-printer-button > span { display: none; }
-  .pos-printer-button > i { position: absolute; inset: .35rem .35rem auto auto; }
+  .pos-point { max-width: min(22vw, 9.5rem); }
+  .pos-printer-tools { flex-shrink: 0; }
+  .pos-printer-button { padding-inline: .45rem; gap: .4rem; max-width: min(34vw, 12rem); }
   .pos-shift-status { display: none; }
   .pos-seller { padding: .3rem .4rem; gap: .4rem; }
   .pos-seller strong { max-width: 8rem; font-size: .8rem; }
@@ -388,30 +391,35 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
   .pos-discount { margin-bottom: .5rem; }
 }
 @media (min-width: 1000px) {
-  .pos-command-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .8rem; margin-bottom: .7rem; }
+  /* The operator's font scale changes how much space the controls need. */
+  .pos-command-bar { container: pos-bar / inline-size; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; margin-bottom: .7rem; }
+  .pos-brand, .pos-printer-tools { flex-shrink: 0; }
+  .pos-point { max-width: 8rem; }
+  .pos-printer-button { max-width: 10.5rem; }
   .pos-seller strong { max-width: 8rem; }
   .pos-receipt-heading { padding-block: .4rem; }
   .pos-operation-detail { display: none; }
-  .pos-header { flex: 0 0 auto; gap: .7rem; padding-bottom: 0; }
+  .pos-header { flex: 1 1 33rem; min-width: 0; gap: .7rem; padding-bottom: 0; }
   .pos-operations { flex: 1 0 auto; justify-content: space-evenly; gap: .25rem; margin-bottom: 0; padding: .15rem 0 .15rem .6rem; border-block: 0; border-inline-start: 1px solid var(--pos-rule); }
   .pos-operations button { min-height: 44px; padding-inline: .55rem; font-size: .77rem; }
   .pos-operations .pos-operation-shift { display: none; }
   .pos-receipt { --pos-cart-touch: 44px; }
 }
-@media (min-width: 1301px) {
+@container pos-bar (min-width: 79rem) {
   .pos-header { display: contents; }
-  .pos-header-tools { order: 2; margin-left: auto; }
+  .pos-header-tools { order: 2; margin-left: auto; flex: 0 1 27rem; justify-content: flex-end; }
+  .pos-header-cash { display: flex; }
   .pos-operations { justify-content: flex-start; }
-  .pos-operation-detail { display: inline; }
   .pos-operations button { padding-inline: .8rem; font-size: .84rem; }
 }
-@media (min-width: 1000px) and (max-width: 1300px) {
-  .pos-header-cash { display: none; }
+@container pos-bar (min-width: 86rem) {
+  .pos-operation-detail { display: inline; }
 }
-@media (min-width: 1000px) and (max-width: 1160px) {
-  .pos-printer-button { position: relative; }
-  .pos-printer-button > span { display: none; }
-  .pos-printer-button > i { position: absolute; inset: .35rem .35rem auto auto; }
+@container pos-bar (max-width: 72rem) {
+  .pos-point { max-width: 6rem; }
+  .pos-printer-button { max-width: 8rem; padding-inline: .45rem; gap: .4rem; }
+  .pos-brand, .pos-header-tools { gap: .45rem; }
+  .pos-operations button { padding-inline: .4rem; }
 }
 @media (pointer: coarse) {
   .pos-receipt { --pos-cart-touch: 44px; }
@@ -452,15 +460,20 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
   .pos-cart-open .pos-receipt-heading { padding-block: .6rem; }
   .pos-cart-open .pos-checkout { max-height: 52dvh; overflow-y: auto; overscroll-behavior: contain; }
 }
-@media (max-width: 420px) {
+@media (max-width: 500px) {
   .pos-header-tools { gap: .4rem; }
-  .pos-seller { padding-inline: .4rem; gap: .2rem; }
-  .pos-seller > svg:first-child, .pos-operation-pending { display: none; }
+  .pos-seller { padding-inline: .25rem; gap: .2rem; }
+  .pos-seller > svg:first-child { display: none; }
+  .pos-printer-button { max-width: 31vw; }
+}
+@media (max-width: 420px) {
+  .pos-operation-pending { display: none; }
+  .pos-printer-button > svg { display: none; }
+  .pos-printer-name svg { display: inline-block; vertical-align: -.1em; margin-right: .25rem; }
   .pos-operation-queue { display: inline; }
   .pos-operations { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .pos-operations button { font-size: clamp(10px, 2.9vw, .75rem); }
   .pos-header { gap: .45rem; }
-  .pos-seller > div > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pos-payment-actions { gap: .35rem; }
   .pos-payment-actions > button { padding-inline: .5rem; }
   .pos-payment-actions .pos-pay-button { overflow-wrap: anywhere; }

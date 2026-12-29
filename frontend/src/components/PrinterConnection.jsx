@@ -1,17 +1,17 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bluetooth, Check, ChevronRight, CircleAlert, Download, Network, Printer, Share, Usb } from "lucide-react";
+import { Bluetooth, Check, ChevronRight, CircleAlert, Download, MapPin, Network, Printer, Share, Unlink, Usb } from "lucide-react";
 import { isNativeApp } from "../utils/nativeTools.js";
 import { get } from "../api";
-import { canShareReceiptPdf, downloadReceiptPdf, getReceiptExportSettings, isAppleMobile, SERIAL_RATES, setReceiptExportSettings, shareReceiptPdf } from "../utils/receiptExport";
+import { canShareReceiptPdf, downloadReceiptPdf, getReceiptExportSettings, isAppleMobile, printerBoundElsewhere, printerConflictMessage, SERIAL_RATES, setReceiptExportSettings, shareReceiptPdf } from "../utils/receiptExport";
 import { buildTestReceiptPdf } from "../utils/receiptPdf";
 import { p83BluetoothDpi } from "../utils/p83Receipt";
 import { RECEIPT_PRINTER_MODES, receiptPrintStyle, useReceiptPrinter } from "../utils/receiptPrinter";
-import { connectLocalPrinter, isPrinterBusy, localTransport, printReceiptJob } from "../utils/receiptPrintJob";
+import { connectLocalPrinter, isPrinterBusy, localTransport, printReceiptJob, unbindPointPrinter } from "../utils/receiptPrintJob";
 import { checkPrinterNetwork } from "../utils/printerService";
 import { epsonHost } from "../utils/epsonPrint";
 import { printerId } from "../utils/receiptStation";
-import { TEST_RECEIPT, TEST_RECEIPT_TITLE } from "../utils/testReceipt";
+import { pointTestReceipt, TEST_RECEIPT_TITLE } from "../utils/testReceipt";
 import Modal from "./Modal";
 import ReceiptBody from "./ReceiptBody";
 import "./PrinterConnection.css";
@@ -45,7 +45,11 @@ function PrinterToggle({ label, description, checked, onChange, disabled }) {
 
 export default function PrinterConnection({ issuance }) {
   const printer = useReceiptPrinter();
-  const { active, connected, connecting, driver, epson, isP83, isUsb, mode, network, settings, station, state, stateLabel, systemPrint } = printer;
+  return <PointPrinterConnection key={printer.settings.pointId} printer={printer} issuance={issuance} />;
+}
+
+function PointPrinterConnection({ printer, issuance }) {
+  const { active, connected, connecting, driver, epson, isP83, isUsb, mode, network, pointName, printerName, settings, station, state, stateLabel, systemPrint } = printer;
   const [systemTest, setSystemTest] = useState(false);
   const [canShare] = useState(canShareReceiptPdf);
   const [feedback, setFeedback] = useState(null);
@@ -54,10 +58,11 @@ export default function PrinterConnection({ issuance }) {
   const [choosing, setChoosing] = useState(false);
   const [detecting, setDetecting] = useState("");
   const [address, setAddress] = useState(settings.epsonHost);
+  const [unbinding, setUnbinding] = useState(null);
   const serial = mode.value === "serial";
   const busy = printer.busy || testing || changing || !!detecting;
   const canDetect = printer.supportsUsb || printer.supportsBluetooth;
-  const showPicker = choosing || systemPrint || (driver && !serial && !connected);
+  const showPicker = choosing || systemPrint || (driver && !serial && !settings.deviceId && !connected);
   const showOptions = !systemPrint && (!driver || connected || settings.deviceId || serial);
   const [cashierStatus, setCashierStatus] = useState(null);
   useEffect(() => {
@@ -82,7 +87,8 @@ export default function PrinterConnection({ issuance }) {
   const availableFormats = formatOptions.filter(([value]) => systemPrint || station || (isP83
     ? value !== "58" : value === "58" || value === "80"));
   const edited = epson && address !== settings.epsonHost;
-  const ready = connected && !edited && (!driver || !!active.deviceId);
+  const assigned = Boolean((driver && settings.deviceId) || (epson && settings.epsonHost));
+  const ready = connected && !edited && !printer.changedDevice && (!driver || assigned);
 
   async function changeMode(next) {
     if (isPrinterBusy()) return;
@@ -93,7 +99,8 @@ export default function PrinterConnection({ issuance }) {
       if (settings !== getReceiptExportSettings()) return;
       const format = next.printer === "epson" ? "80" : next.printer === "p83" && settings.format === "58" ? "a4" : settings.format;
       setAddress(settings.epsonHost);
-      setReceiptExportSettings({ ...settings, ...next, format, autoPrint: false, stationId: "", deviceId: "", deviceName: "", p83Dpi: 0, p83Compatible: false });
+      if (serial && next.printer === "serial") setReceiptExportSettings({ ...settings, baudRate: next.baudRate });
+      else setReceiptExportSettings({ ...settings, ...next, format, printerAlias: "", autoPrint: false, stationId: "", deviceId: "", deviceName: "", p83Dpi: 0, p83Compatible: false });
       setChoosing(false);
       await localTransport(next)?.restore();
     } finally { setChanging(false); }
@@ -107,9 +114,31 @@ export default function PrinterConnection({ issuance }) {
   }
 
   function changeAutomation(changes) {
-    const reset = printer.changedDevice ? { autoPrint: false, stationId: "" } : {};
-    setReceiptExportSettings({ ...settings, ...reset, ...changes, deviceId: active.deviceId || settings.deviceId, deviceName: active.deviceName || settings.deviceName });
+    if (printer.changedDevice) return;
+    setReceiptExportSettings({ ...settings, ...changes });
     setFeedback(null);
+  }
+
+  function saveAlias(event) {
+    const field = event.currentTarget;
+    const printerAlias = field.value.trim();
+    field.value = printerAlias;
+    if (settings !== getReceiptExportSettings() || printerAlias === settings.printerAlias) return;
+    setReceiptExportSettings({ ...settings, printerAlias });
+  }
+
+  async function unbind() {
+    if (unbinding !== settings) return;
+    setChanging(true);
+    setFeedback(null);
+    try {
+      await unbindPointPrinter(settings);
+      setAddress("");
+      setChoosing(false);
+      setFeedback({ text: "Принтер отвязан. Автопечать на этой кассе выключена." });
+    } catch (failure) {
+      setFeedback({ error: failure.message || "Не удалось отвязать принтер." });
+    } finally { setChanging(false); setUnbinding(null); }
   }
 
   function checkNetwork() {
@@ -117,9 +146,10 @@ export default function PrinterConnection({ issuance }) {
     if (!epson) return checkPrinterNetwork();
     try {
       const host = epsonHost(address);
+      if (printerBoundElsewhere("epson", host)) throw new Error(printerConflictMessage);
       setAddress(host);
       if (host === settings.epsonHost) checkPrinterNetwork();
-      else setReceiptExportSettings({ ...settings, epsonHost: host, autoPrint: false });
+      else setReceiptExportSettings({ ...settings, epsonHost: host, printerAlias: "", autoPrint: false });
     } catch (error) {
       setFeedback({ error: error.message });
     }
@@ -128,6 +158,7 @@ export default function PrinterConnection({ issuance }) {
   async function testPrinter() {
     setFeedback(null);
     if (systemPrint) return setSystemTest(true);
+    if (!ready) return;
     setTesting(true);
     try {
       const report = await printReceiptJob(settings, { test: true });
@@ -172,7 +203,7 @@ export default function PrinterConnection({ issuance }) {
     : network.state === "connected" ? "Станция в сети. Оставьте Okvion открытым и экран включённым."
     : network.message || "Проверяем доступность станции…";
   const error = feedback?.error || (!detecting && printer.error);
-  const title = connected ? active.deviceName || mode.label : (driver && settings.deviceName) || mode.label;
+  const deviceName = epson ? settings.epsonHost : settings.deviceName;
   const paper = <label className="printer-connection-paper">
     {station ? "Бумага для PDF" : "Формат бумаги"}
     <select value={paperFormat} disabled={busy} onChange={changePaper}>
@@ -181,8 +212,13 @@ export default function PrinterConnection({ issuance }) {
   </label>;
 
   return <div className="printer-connection">
+    <div className="printer-connection-point">
+      <MapPin size={16} aria-hidden="true" />
+      <span>Точка</span>
+      <strong>{pointName}</strong>
+    </div>
     {showPicker && canDetect && <section className="printer-connection-quick" aria-label="Быстрое подключение">
-      <strong>{connected ? "Подключить другой принтер" : "Подключить принтер"}</strong>
+      <strong>{assigned || connected ? "Подключить другой принтер" : "Подключить принтер"}</strong>
       <div className="printer-connection-choices">
         {printer.supportsBluetooth && <button type="button" disabled={busy} onClick={() => connect({ detect: "bluetooth" })}>
           <Bluetooth aria-hidden="true" size={22} />
@@ -199,7 +235,7 @@ export default function PrinterConnection({ issuance }) {
         {detecting === "usb" ? "Разрешите доступ к принтеру. Проверяем модель и подключение."
           : detecting === "bluetooth" ? "Выберите принтер в списке Bluetooth. Проверяем канал печати."
           : isNativeApp() ? "Для Bluetooth сначала выполните сопряжение в Android. Режим печати касса подберёт сама."
-          : "Выберите устройство в списке. Касса подберёт режим печати и запомнит принтер."}
+          : "Выберите устройство в списке. Касса запомнит его для этой точки и подключит при следующем входе, если есть доступ."}
       </p>
     </section>}
     {showPicker && !canDetect && <section className="printer-connection-quick" aria-label="Способ подключения">
@@ -222,7 +258,8 @@ export default function PrinterConnection({ issuance }) {
     {(!systemPrint || canDetect) && <div className="printer-connection-device" role="status">
       <span className="printer-connection-icon"><ConnectionIcon size={20} aria-hidden="true" /></span>
       <div>
-        <strong>{title}</strong>
+        <strong>{printerName}</strong>
+        {assigned && settings.printerAlias && deviceName !== printerName && <small>{deviceName}</small>}
         <span className="printer-connection-state" data-state={state}>
           {!systemPrint && <i aria-hidden="true" />}
           {systemPrint ? "Выбор принтера при печати" : stateLabel}
@@ -249,31 +286,40 @@ export default function PrinterConnection({ issuance }) {
     </label>}
     {(station || epson || serial || systemPrint && !canDetect) && <p className="printer-connection-note">{guidance(printer)}</p>}
     {epson && connected && network.message && <p className="printer-connection-note">{network.message}</p>}
-    {feedback?.text && connected && <p className="printer-connection-result" data-warning={feedback.warning} role="status">
+    {feedback?.text && (connected || systemPrint) && <p className="printer-connection-result" data-warning={feedback.warning} role="status">
       {feedback.warning ? <CircleAlert size={16} /> : <Check size={16} />}{feedback.text}
     </p>}
 
     <div className="printer-connection-actions">
-      {(systemPrint && !canDetect || connected && !edited) && <button type="button" className="workspace-primary" disabled={busy} onClick={testPrinter}>
+      {(systemPrint && !canDetect || ready) && <button type="button" className="workspace-primary" disabled={busy} onClick={testPrinter}>
         <Printer size={16} />{testing ? "Отправляем…" : "Пробный чек"}
       </button>}
       {(station || epson) && <button type="button" className={connected && !edited ? "printer-connection-button" : "workspace-primary"}
         disabled={busy || connecting || (epson && !address.trim())} onClick={checkNetwork}>
         <Network size={16} />{connecting ? "Проверяем…" : edited ? "Сохранить и проверить" : "Проверить связь"}
       </button>}
-      {driver && !connected && (settings.deviceId || serial || printer.needsPermission) && <button type="button" className="workspace-primary" disabled={busy} onClick={() => connect()}>
+      {driver && !connected && !settings.bindingConflict && (settings.deviceId || serial || printer.needsPermission) && <button type="button" className="workspace-primary" disabled={busy} onClick={() => connect()}>
         <ConnectionIcon size={16} />{connecting ? "Подключаем…" : serial ? "Выбрать порт" : printer.needsPermission ? "Разрешить принтер" : "Подключить снова"}
       </button>}
       {driver && connected && <button type="button" className="printer-connection-button" disabled={busy}
         onClick={() => { setFeedback(null); setChoosing(false); void driver.disconnect({ pauseReconnect: true }); }}>Отключить</button>}
     </div>
 
-    {showOptions && !station && paper}
+    {assigned ? <div className="printer-connection-fields">
+      <label className="printer-connection-paper printer-connection-alias">
+        Имя принтера на кассе
+        <input key={JSON.stringify([settings.deviceId, settings.epsonHost, settings.printerAlias])}
+          defaultValue={settings.printerAlias} onBlur={saveAlias} maxLength={40}
+          type="text" autoComplete="off" disabled={busy || edited} placeholder="Например, Бар или Кухня"
+          onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} />
+      </label>
+      {paper}
+    </div> : showOptions && !station && paper}
     {showOptions && <div className="printer-connection-options">
-      <PrinterToggle label="Печатать после оплаты" checked={settings.autoPrint && !printer.changedDevice} disabled={busy || !ready && !settings.autoPrint}
+      <PrinterToggle label="Печатать после оплаты" checked={settings.autoPrint && !printer.changedDevice} disabled={busy || printer.changedDevice || !ready && !settings.autoPrint}
         description={printNote}
         onChange={autoPrint => changeAutomation({ autoPrint })} />
-      {driver && <PrinterToggle label="Принимать чеки с других касс" checked={!!settings.stationId && !printer.changedDevice} disabled={busy || !ready && !settings.stationId}
+      {driver && <PrinterToggle label="Принимать чеки с других касс" checked={!!settings.stationId && !printer.changedDevice} disabled={busy || printer.changedDevice || !ready && !settings.stationId}
         description={receiverNote} onChange={enabled => changeAutomation({ stationId: enabled ? printerId() : "" })} />}
     </div>}
 
@@ -297,7 +343,7 @@ export default function PrinterConnection({ issuance }) {
           onChange={p83Compatible => { setReceiptExportSettings({ ...settings, p83Compatible }); setFeedback(null); }} />
       </div>
     </details>}
-    <details className="printer-connection-help">
+    <details className="printer-connection-help" onToggle={event => { if (!event.currentTarget.open) setUnbinding(null); }}>
       <summary>Другие способы</summary>
       <div className="printer-connection-manual">
         <div className="printer-connection-fields">
@@ -321,6 +367,15 @@ export default function PrinterConnection({ issuance }) {
             description="Только для принтеров с автоматическим ножом. Проверьте пробным чеком."
             onChange={cutPaper => setReceiptExportSettings({ ...settings, cutPaper })} />
         </>}
+        {assigned && (unbinding === settings ? <div className="printer-connection-unbind" role="group" aria-label="Подтверждение отвязки">
+          <strong>Отвязать «{printerName}» от точки «{pointName}»?</strong>
+          <p className="printer-connection-note">На этой кассе отключатся автопечать и приём чеков. Для печати снова понадобится выбрать принтер.</p>
+          <div className="printer-connection-actions">
+            <button type="button" className="printer-connection-button" onClick={() => setUnbinding(null)} disabled={busy}>Отмена</button>
+            <button type="button" className="printer-connection-button printer-unbind-action" onClick={unbind} disabled={busy}>Отвязать принтер</button>
+          </div>
+        </div> : <button type="button" className="printer-connection-button printer-unbind-action" disabled={busy}
+          onClick={() => setUnbinding(settings)}><Unlink size={16} aria-hidden="true" />Отвязать от точки</button>)}
       </div>
     </details>
     <details className="printer-connection-help">
@@ -341,11 +396,11 @@ export default function PrinterConnection({ issuance }) {
           <button type="button" className="printer-connection-button" disabled={testing} onClick={() => exportTest(false)}><Download size={16} />Скачать PDF</button>
         </div>}>
         {feedback?.error && <p className="printer-connection-error" role="alert">{feedback.error}</p>}
-        <ReceiptBody receipt={TEST_RECEIPT} testPaperLabel={paperLabel} />
+        <ReceiptBody receipt={pointTestReceipt()} testPaperLabel={paperLabel} />
         <p className="printer-connection-note">Выберите принтер и формат бумаги в системном окне. Если принтера нет в списке, откройте PDF в приложении производителя.</p>
       </Modal>
       <div className="purchase-receipt-print" style={receiptPrintStyle(settings.format)} aria-hidden="true">
-        <ReceiptBody receipt={TEST_RECEIPT} testPaperLabel={paperLabel} />
+        <ReceiptBody receipt={pointTestReceipt()} testPaperLabel={paperLabel} />
       </div>
     </>, document.body)}
   </div>;

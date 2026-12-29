@@ -107,6 +107,59 @@ func TestReceiptStationPaidOnce(t *testing.T) {
 	}
 }
 
+func TestReceiptStationPrinterNamePerPoint(t *testing.T) {
+	f := setupStation(t)
+	f.request("/poll", `{`+stationA+`,"ready":true,"printerName":"  Бар · P83  "}`, 200)
+	f.expect("", "", `{"online":true,"printerName":"Бар · P83"}`)
+	// A second station cannot change the label in the first point.
+	f.request("/poll", `{`+stationB+`,"ready":true,"printerName":"Кухня"}`, 409)
+	f.request("/poll", `{`+stationA+`,"ready":true,"heartbeatOnly":true,"printerName":"Кухня"}`, 200)
+	f.request("/poll", pollA, 200)
+	f.expect("", "", `{"online":true,"printerName":"Бар · P83"}`)
+	other := receiptTestRequest(f.Engine, "POST", stationPath+"/poll",
+		`{`+stationA+`,"ready":true,"printerName":"Кухня · P83"}`, 7, receiptTestB)
+	if other.Code != 200 {
+		t.Fatal(other.Body)
+	}
+	f.request("/poll", `{`+stationA+`,"ready":true,"printerName":"Зал · P83"}`, 200)
+	f.expect("", "", `{"online":true,"printerName":"Зал · P83"}`)
+	wsExec(t, db, `UPDATE receipt_stations SET last_seen=last_seen-13 WHERE account_id=?`, receiptTestA)
+	f.expect("", "", `{"online":false}`)
+	f.request("/poll", pollB, 200)
+	f.expect("", "", `{"online":true}`)
+	other = receiptTestRequest(f.Engine, "GET", stationPath, "", 7, receiptTestB)
+	if other.Code != 200 || other.Body.String() != `{"online":true,"printerName":"Кухня · P83"}` {
+		t.Fatalf("wrong station in second point: %d %s", other.Code, other.Body)
+	}
+}
+
+func TestReceiptStationPrinterNameValidation(t *testing.T) {
+	f := setupStation(t)
+	const poll = `{` + stationA + `,"ready":true,"printerName":"`
+	name := strings.Repeat("Б", 100)
+	f.request("/poll", poll+name+`"}`, 200)
+	f.request("/poll", poll+name+`Б"}`, 400)
+	f.request("/poll", poll+`Бар\nP83"}`, 400)
+	f.expect("", "", `{"online":true,"printerName":"`+name+`"}`)
+	for _, private := range []string{"", "station-device-id-1", "BT 01:23:45:67:89:AB", "POS 192.168.10.11",
+		"https://printer.local", "P83 ddc21e55-2be2-4c80-a422-43527ade63a9"} {
+		f.request("/poll", poll+private+`"}`, 200)
+		f.expect("", "", `{"online":true}`)
+	}
+}
+
+func TestReceiptStationPrinterNameMigration(t *testing.T) {
+	f := setupStation(t)
+	f.request("/poll", pollA, 200)
+	// Recreate the previous schema in this test's in-memory database.
+	wsExec(t, db, `ALTER TABLE receipt_stations DROP COLUMN printer_name`)
+	createTables()
+	f.expect("", "", `{"online":true}`)
+	f.request("/poll", `{`+stationA+`,"ready":true,"printerName":"Бар"}`, 200)
+	createTables()
+	f.expect("", "", `{"online":true,"printerName":"Бар"}`)
+}
+
 func TestReceiptStationScopeAndDisable(t *testing.T) {
 	f := setupStation(t)
 	f.request("/poll", `{"ready":true}`, 400)

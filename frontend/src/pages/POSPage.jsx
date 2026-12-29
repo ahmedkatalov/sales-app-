@@ -406,8 +406,12 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [printerModal, setPrinterModal] = useState(false);
   const printer = useReceiptPrinter();
   const canConnectPrinter = Boolean(printer.driver && !printer.connected && !printer.connecting);
-  const printerLabel = canConnectPrinter ? "Подключить принтер"
-    : printer.systemPrint && (printer.supportsUsb || printer.supportsBluetooth) ? "Настроить принтер" : printer.stateLabel;
+  const printerModel = printer.settings.printerAlias && (printer.epson ? printer.settings.epsonHost : printer.settings.deviceName);
+  const printerTitle = printerModel && printerModel !== printer.printerName ? `${printer.printerName} · ${printerModel}` : printer.printerName;
+  const printerLabel = printer.changedDevice ? "Заблокирован"
+    : printer.systemPrint ? "Настроить"
+    : printer.state === "connected" && printer.driver ? "Подключён" : printer.stateLabel;
+  const printerInfo = [printer.pointName, printerTitle, printer.systemPrint ? "Выбор при печати" : printer.error || printer.stateLabel].join(" · ");
   const [receiptIssuing, setReceiptIssuing] = useState(false);
   const [purchaseReceipt, setPurchaseReceipt] = useState(null);
   const loadReceipts = async (day) => {
@@ -1235,7 +1239,10 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                 disabled={editingOrder && submitting} aria-label={editingOrder ? "К ожидающим заказам" : "Выйти из кассы"}>
                 <ChevronLeft size={21} />
               </button>
-              <h1>{editingOrder ? `Дополнить чек №${pendingOrder.id}` : "Касса"}</h1>
+              <div className="pos-title">
+                <h1>{editingOrder ? `Дополнить чек №${pendingOrder.id}` : "Касса"}</h1>
+                <span className="pos-point" title={printer.pointName}>{printer.pointName}</span>
+              </div>
               {!editingOrder && <button type="button" onClick={openCashCheck} className={`pos-shift-status ${cashShift && !shiftUnavailable ? "is-open" : ""}`}>
                 <span />{shiftUnavailable ? "Проверить смену" : cashShift ? "Смена открыта" : "Смена не открыта"}
               </button>}
@@ -1243,13 +1250,15 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             {!editingOrder && <div className="pos-header-tools">
               <div className="pos-printer-tools">
                 <button type="button" className="pos-icon-button pos-printer-button" onClick={() => setPrinterModal(true)}
-                  aria-label={`Настройки принтера. ${printerLabel}`}
-                  title={printer.active.deviceName || printerLabel}
+                  aria-label={`Настройки принтера. ${printerInfo}`}
+                  title={printerInfo}
                   data-printer-state={printer.state} data-printer-connect={canConnectPrinter}
                   aria-haspopup="dialog">
                   <Printer size={18} aria-hidden="true" />
-                  <span aria-live="polite">{printerLabel}</span>
-                  {!printer.systemPrint && <i aria-hidden="true" />}
+                  <span aria-live="polite">
+                    <strong className="pos-printer-name"><Printer size={12} aria-hidden="true" />{printerTitle}</strong>
+                    <span className="pos-printer-status">{!printer.systemPrint && <i aria-hidden="true" />}{printerLabel}</span>
+                  </span>
                 </button>
               </div>
               <button type="button" onClick={openCashCheck} className="pos-header-cash"><Wallet size={17} /><span>Наличные<strong>{shiftUnavailable ? "Обновить" : cashShift ? `${formatMoney(cashShift.expectedCash)} ₽` : "Открыть смену"}</strong></span></button>

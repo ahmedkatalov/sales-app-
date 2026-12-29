@@ -33,7 +33,10 @@ test("COM-принтер выбирается вручную, после это�
     addEventListener(name, fn) { events[name] = fn; },
   };
   const values = new Map();
-  const localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  const localStorage = {
+    getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value),
+    get length() { return values.size; }, key: i => [...values.keys()][i],
+  };
   for (const [key, value] of Object.entries({ navigator: { serial }, localStorage })) {
     const original = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { value, configurable: true });
@@ -154,5 +157,54 @@ test("COM-принтер выбирается вручную, после это�
   assert.equal(await slow, false);
   assert.equal(snapshot().deviceId, newId);
   assert.equal(snapshot().status, "connected");
+
+  await t.test("COM-порт привязан к своей точке, даже когда адаптеры одинаковы", async () => {
+    const point = id => values.set("sales_app_workspace", JSON.stringify({ dataAccountId: id }));
+    const bind = () => setReceiptExportSettings({ printer: "serial", deviceId: snapshot().deviceId });
+    const a = makePort(), b = makePort();
+    getPorts = async () => ports;
+    ports = [a, b];
+    point(42);
+    setReceiptExportSettings({ printer: "serial" });
+    assert.equal(await restore(), false);
+    selected = a;
+    assert.ok(await connect());
+    bind();
+    const first = snapshot().deviceId;
+    point(43);
+    setReceiptExportSettings({ printer: "serial" });
+    await assert.rejects(send(Uint8Array.of(42)), /подключите/);
+    assert.equal(await restore(), false);
+    assert.equal(a.writable, null);
+    assert.equal(await connect(), false, "невозможно привязать тот же порт к другой точке");
+    assert.match(snapshot().error, /другой точке/);
+    selected = b;
+    assert.ok(await connect());
+    bind();
+    const second = snapshot().deviceId;
+    assert.notEqual(first, second);
+    const before = prompts;
+    point(42);
+    assert.ok(await restore());
+    assert.equal(snapshot().deviceId, first);
+    await send(Uint8Array.of(1));
+    await disconnect({ pauseReconnect: true });
+    point(43);
+    assert.ok(await restore());
+    assert.equal(snapshot().deviceId, second);
+    await send(Uint8Array.of(2));
+    point(42);
+    assert.equal(await restore(), false);
+    assert.deepEqual(a.writes, [1]);
+    assert.deepEqual(b.writes, [2]);
+    point(43);
+    ports = [makePort()];
+    assert.equal(await restore(), false, "новый порт без аппаратного ID нельзя отличить от другой точки");
+    assert.equal(ports[0].opens.length, 0);
+    ports = [a, b];
+    assert.ok(await restore());
+    assert.equal(snapshot().deviceId, second);
+    assert.equal(prompts, before);
+  });
   enable(false);
 });

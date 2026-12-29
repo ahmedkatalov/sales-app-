@@ -39,7 +39,10 @@ test("автовыбор USB-профиля без отправки чека", a
   });
   for (const [key, value] of Object.entries({
     navigator: { usb },
-    localStorage: { getItem: key => values.get(key), setItem: (key, val) => values.set(key, val) },
+    localStorage: {
+      getItem: key => values.get(key), setItem: (key, val) => values.set(key, val),
+      get length() { return values.size; }, key: i => [...values.keys()][i],
+    },
   })) {
     const original = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { value, configurable: true });
@@ -140,5 +143,114 @@ test("автовыбор USB-профиля без отправки чека", a
     assert.equal(state().model, "usb-escpos");
     assert.equal(device.writes, 0);
     await cable.disconnectP83UsbPrinter();
+  });
+
+  const point = id => values.set("sales_app_workspace", JSON.stringify({ dataAccountId: id }));
+  const bind = () => setReceiptExportSettings({ printer: "p83", transport: "usb", deviceId: state().deviceId });
+  const a = usbDevice("P83"), b = usbDevice("P83");
+  a.serialNumber = "serial-A";
+  b.serialNumber = "serial-B";
+  usb.getDevices = async () => [a, b];
+
+  await t.test("два одинаковых P83 на разных точках выбираются по серийному номеру без диалога", async () => {
+    point(10);
+    assert.ok(await auto(a));
+    bind();
+    const firstId = state().deviceId;
+    point(11);
+    await assert.rejects(cable.sendP83UsbPrinterData([Uint8Array.of(1)]), /подключите/);
+    assert.equal(await cable.restoreP83UsbPrinter(), false);
+    assert.equal(a.opened, false);
+    assert.equal(await auto({ ...a }), false, "новый объект браузера всё ещё относится к первому принтеру");
+    assert.match(state().error, /другой точке/);
+    assert.ok(await auto(b));
+    bind();
+    const secondId = state().deviceId;
+    assert.notEqual(firstId, secondId);
+    const before = prompts;
+    point(10);
+    assert.ok(await cable.restoreP83UsbPrinter());
+    assert.equal(state().deviceId, firstId);
+    assert.ok(a.opened && !b.opened);
+    await cable.disconnectP83UsbPrinter({ pauseReconnect: true });
+    point(11);
+    assert.ok(await cable.restoreP83UsbPrinter());
+    assert.equal(state().deviceId, secondId);
+    assert.ok(b.opened && !a.opened);
+    point(10);
+    assert.equal(await cable.restoreP83UsbPrinter(), false);
+    assert.equal(state().reconnect.status, "paused");
+    assert.equal(prompts, before);
+    assert.equal(a.writes + b.writes, 0);
+  });
+
+  await t.test("устаревший выбор USB не меняет точку, пока открыт диалог браузера", async t => {
+    const pending = Promise.withResolvers();
+    t.mock.method(usb, "requestDevice", () => pending.promise);
+    const choosing = cable.connectAutoUsbPrinter();
+    point(11);
+    assert.ok(await cable.restoreP83UsbPrinter());
+    const currentId = state().deviceId;
+    pending.resolve(a);
+    assert.equal(await choosing, false);
+    assert.ok(b.opened && !a.opened);
+    assert.equal(state().deviceId, currentId);
+    await cable.disconnectP83UsbPrinter();
+  });
+
+  await t.test("старая USB-привязка переносится лишь для точки с совпадающим идентификатором", async () => {
+    const device = usbDevice("Xprinter P83");
+    const legacy = { vendorId: device.vendorId, productId: device.productId, serialNumber: device.serialNumber, deviceId: "legacy" };
+    values.set("okvion.p83UsbDevice", JSON.stringify(legacy));
+    usb.getDevices = async () => [device];
+    point(12);
+    setReceiptExportSettings({ printer: "p83", transport: "usb", deviceId: "unrelated" });
+    assert.equal(await cable.restoreP83UsbPrinter(), false);
+    assert.equal(values.has("okvion.p83UsbDevice.12"), false);
+    point(13);
+    setReceiptExportSettings({ printer: "p83", transport: "usb", deviceId: "legacy" });
+    assert.ok(await cable.restoreP83UsbPrinter());
+    assert.equal(state().deviceId, "legacy");
+    assert.equal(JSON.parse(values.get("okvion.p83UsbDevice.13")).deviceId, "legacy");
+    await cable.disconnectP83UsbPrinter();
+  });
+
+  await t.test("при смене точки прямо во время передачи остаток чека не уходит на другой принтер", async () => {
+    point(11);
+    usb.getDevices = async () => [a, b];
+    assert.ok(await cable.restoreP83UsbPrinter());
+    b.transferOut = async () => {
+      b.writes++;
+      point(10);
+      return { status: "ok", bytesWritten: 1 };
+    };
+    await cable.sendP83UsbPrinterData([Uint8Array.of(1), Uint8Array.of(2)]);
+    assert.equal(b.writes, 2, "завершаем начатый чек на том же принтере");
+    await assert.rejects(cable.sendP83UsbPrinterData([Uint8Array.of(3)]), /подключите/);
+    assert.equal(a.writes, 0);
+    await cable.disconnectP83UsbPrinter();
+  });
+
+  await t.test("два USB без серийного номера требуют подтверждения при потере точного устройства", async () => {
+    const first = { ...usbDevice("P83"), serialNumber: "" };
+    const second = { ...usbDevice("P83"), serialNumber: "" };
+    usb.getDevices = async () => [first, second];
+    point(14);
+    assert.ok(await auto(first));
+    bind();
+    const id = state().deviceId;
+    point(15);
+    assert.equal(await auto(first), false);
+    assert.match(state().error, /другой точке/);
+    assert.ok(await auto(second));
+    bind();
+    point(14);
+    assert.ok(await cable.restoreP83UsbPrinter());
+    assert.equal(state().deviceId, id);
+    await cable.disconnectP83UsbPrinter();
+    usb.getDevices = async () => [second];
+    assert.equal(await cable.restoreP83UsbPrinter(), false);
+    assert.equal(state().reconnect.status, "ambiguous");
+    assert.equal(second.opened, false);
   });
 });

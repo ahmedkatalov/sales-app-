@@ -326,6 +326,7 @@ type purchaseReceiptData struct {
 type purchaseReceipt struct {
 	purchaseReceiptData
 	// Shown on the register and its printouts, excluded from receiptBridgePayload.
+	PointID      int     `json:"pointId"`
 	EmployeeName string  `json:"employeeName,omitempty"`
 	ManualOnly   bool    `json:"manualOnly,omitempty"`
 	CashGiven    float64 `json:"cashGiven"`
@@ -397,7 +398,7 @@ func loadPurchaseReceipt(ctx context.Context, reader receiptSource, accountID, s
 		return cfg, nil, err
 	}
 	defer rows.Close()
-	r := &purchaseReceipt{}
+	r := &purchaseReceipt{PointID: accountID}
 	r.Items = make([]purchaseReceiptItem, 0)
 	for rows.Next() {
 		var itemID sql.NullInt64

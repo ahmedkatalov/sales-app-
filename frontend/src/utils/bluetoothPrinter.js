@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { createAndroidPrinter } from "./androidPrinter.js";
-import { getReceiptExportSettings } from "./receiptExport.js";
+import { getReceiptExportSettings, printerBoundElsewhere, printerConflictMessage } from "./receiptExport.js";
 import { printerIO } from "./printerTimeout.js";
 import { sendP83Frames } from "./p83BluetoothJob.js";
 import { p83Model } from "./printerModel.js";
@@ -28,7 +28,7 @@ let connectionAttempt = null;
 let autoReconnectEnabled = false;
 let restoreGeneration = 0;
 let reconnectTimer = null;
-const rememberedPrinters = readRememberedPrinters();
+const savedByPoint = new Map();
 const knownDevices = new Map();
 const requiredPermissions = new Map();
 const restoreAttempts = new Map();
@@ -52,11 +52,11 @@ export const getBluetoothPrinterSnapshot = () => snapshot;
 
 export function getBluetoothPrinterRestoreState(model = selectedBluetoothModel()) {
   if (android) return android.getRestoreState(model);
-  const remembered = rememberedPrinters[model];
+  const remembered = rememberedPrinter(model);
   return {
     remembered: Boolean(remembered),
     paused: remembered?.autoReconnect === false,
-    needsPermission: requiredPermissions.has(model),
+    needsPermission: requiredPermissions.has(remembered?.id),
   };
 }
 
@@ -69,9 +69,9 @@ export function useBluetoothPrinter() {
   return useSyncExternalStore(subscribe, getBluetoothPrinterSnapshot, getBluetoothPrinterSnapshot);
 }
 
-function readRememberedPrinters() {
+function readRememberedPrinters(key) {
   try {
-    const saved = JSON.parse(globalThis.localStorage?.getItem(selectionKey));
+    const saved = JSON.parse(globalThis.localStorage?.getItem(key));
     const printers = {};
     for (const model of ["system", "p83"]) {
       const entry = saved?.[model];
@@ -85,9 +85,28 @@ function readRememberedPrinters() {
   }
 }
 
-function saveRememberedPrinters() {
+function pointPrinters(pointId) {
+  const key = pointId ? selectionKey + "." + pointId : selectionKey;
+  if (!savedByPoint.has(key)) savedByPoint.set(key, readRememberedPrinters(key));
+  return savedByPoint.get(key);
+}
+
+function rememberedPrinter(model) {
+  const settings = getReceiptExportSettings();
+  const saved = pointPrinters(settings.pointId)[model];
+  if (!settings.pointId) return saved;
+  // The model alone is never a binding. Only migrate a matching legacy device.
+  if (model !== selectedBluetoothModel() || !settings.deviceId || settings.bindingConflict) return;
+  const legacy = saved || pointPrinters(null)[model];
+  return legacy?.id === settings.deviceId ? legacy : { id: settings.deviceId, autoReconnect: true };
+}
+
+function saveRememberedPrinter(model, id, autoReconnect) {
+  const { pointId } = getReceiptExportSettings();
+  const printers = pointPrinters(pointId);
+  printers[model] = { id, autoReconnect };
   try {
-    globalThis.localStorage?.setItem(selectionKey, JSON.stringify(rememberedPrinters));
+    globalThis.localStorage?.setItem(pointId ? selectionKey + "." + pointId : selectionKey, JSON.stringify(printers));
   } catch {
     // The chosen printer is still available within the current session.
   }
@@ -95,10 +114,9 @@ function saveRememberedPrinters() {
 
 function rememberPrinter(model, device) {
   if (!device.id) return;
-  knownDevices.set(model, device);
-  requiredPermissions.delete(model);
-  rememberedPrinters[model] = { id: device.id, autoReconnect: true };
-  saveRememberedPrinters();
+  knownDevices.set(device.id, device);
+  requiredPermissions.delete(device.id);
+  saveRememberedPrinter(model, device.id, true);
 }
 
 function selectedBluetoothModel() {
@@ -108,17 +126,19 @@ function selectedBluetoothModel() {
 }
 
 function canRestoreBluetoothPrinter(model) {
+  const remembered = rememberedPrinter(model);
   return autoReconnectEnabled && snapshot.supported && model && model === selectedBluetoothModel() &&
-    rememberedPrinters[model]?.autoReconnect && requiredPermissions.get(model) !== "denied" &&
+    remembered?.autoReconnect && requiredPermissions.get(remembered.id) !== "denied" &&
     !globalThis.document?.hidden;
 }
 
 const isPermissionError = error => error?.name === "NotAllowedError" || error?.name === "SecurityError";
 
-function requireBluetoothPermission(model, reason) {
-  knownDevices.delete(model);
-  if (requiredPermissions.get(model) === reason) return;
-  requiredPermissions.set(model, reason);
+function requireBluetoothPermission(id, reason) {
+  if (!id) return;
+  knownDevices.delete(id);
+  if (requiredPermissions.get(id) === reason) return;
+  requiredPermissions.set(id, reason);
   update({});
 }
 
@@ -146,12 +166,12 @@ function release(active, error = "") {
 export function disconnectBluetoothPrinter({ pauseReconnect = false } = {}) {
   if (android) return android.disconnect(pauseReconnect);
   restoreGeneration++;
+  connectionAttempt = null;
+  restoreAttempts.clear();
   clearReconnectTimer();
   const model = connection?.model ?? selectedBluetoothModel();
-  if (pauseReconnect && model && rememberedPrinters[model]) {
-    rememberedPrinters[model].autoReconnect = false;
-    saveRememberedPrinters();
-  }
+  const remembered = pauseReconnect && model && rememberedPrinter(model);
+  if (remembered) saveRememberedPrinter(model, remembered.id, false);
   if (connection) release(connection);
   else if (snapshot.error || pauseReconnect) update({ error: "" });
 }
@@ -181,7 +201,7 @@ export function connectBluetoothPrinter(model = "system", { chooseDevice = false
   if (android) return model === "system" ? android.connect(model, chooseDevice) : Promise.resolve(false);
   restoreGeneration++;
   clearReconnectTimer();
-  const knownDevice = chooseDevice ? null : knownDevices.get(model);
+  const knownDevice = chooseDevice ? null : knownDevices.get(rememberedPrinter(model)?.id);
   const selectDevice = profile => knownDevice ?? bluetooth.requestDevice(getChooserOptions(profile));
   return connectToPrinter(model, selectDevice, { chooseDevice, manual: true });
 }
@@ -195,7 +215,7 @@ async function connectToPrinter(model, selectDevice, { retryOnDrop = true, choos
   if (connectionAttempt) return connectionAttempt.model === model && connectionAttempt.promise;
   if (snapshot.printing) return false;
   const connected = snapshot.status === "connected" && connection?.device?.gatt?.connected;
-  if (!chooseDevice && connected && connection.model === model) return true;
+  if (!chooseDevice && connected && connection.model === model && connection.device.id === rememberedPrinter(model)?.id) return true;
   if (connection && !(chooseDevice && connected)) release(connection);
 
   const promise = openPrinterConnection(model, selectDevice, retryOnDrop);
@@ -203,7 +223,7 @@ async function connectToPrinter(model, selectDevice, { retryOnDrop = true, choos
   try {
     return await promise;
   } finally {
-    connectionAttempt = null;
+    if (connectionAttempt?.promise === promise) connectionAttempt = null;
   }
 }
 
@@ -223,11 +243,12 @@ function onPrinterDisconnect(active) {
 }
 
 async function openPrinterConnection(model, selectDevice, retryOnDrop) {
+  const settings = getReceiptExportSettings();
   const automatic = model === "auto";
   let profile = automatic ? null : model === "p83" ? p83 : escPos;
   const previous = connection;
   const previousName = snapshot.deviceName;
-  const active = { model, retryOnDrop, device: null, channel: null, onDisconnect: null };
+  const active = { pointId: settings.pointId, model, retryOnDrop, device: null, channel: null, onDisconnect: null };
   if (!previous) connection = active;
   update({ status: "connecting", model: automatic ? null : model, error: "" });
   const connectionFailed = (error) => {
@@ -247,6 +268,8 @@ async function openPrinterConnection(model, selectDevice, retryOnDrop) {
     // Invoke requestDevice before awaiting to retain the user's click activation.
     const device = await selectDevice(profile);
     if (connection !== (previous ?? active)) return false;
+    if (settings !== getReceiptExportSettings()) return connectionFailed("Рабочая точка или настройки изменились.");
+    if (printerBoundElsewhere("bluetooth", device.id)) return connectionFailed(printerConflictMessage);
     chosen = true;
     if ((automatic || profile === p83) && /P83[\s_-]*CC/i.test(device.name || "")) {
       return connectionFailed("Для P83CC нужен другой протокол Bluetooth. Подключите принтер по USB.");
@@ -275,7 +298,7 @@ async function openPrinterConnection(model, selectDevice, retryOnDrop) {
       },
     });
     if (connection !== (previous ?? active)) {
-      if (server.connected) server.disconnect();
+      if (server.connected && connection?.device !== device) server.disconnect();
       return false;
     }
 
@@ -296,6 +319,7 @@ async function openPrinterConnection(model, selectDevice, retryOnDrop) {
     }
     if (connection !== (previous ?? active)) return false;
     if (!server.connected) throw new Error("Printer disconnected");
+    if (settings !== getReceiptExportSettings()) return connectionFailed("Рабочая точка или настройки изменились.");
 
     active.channel = channel;
     active.withResponse = withResponse;
@@ -313,7 +337,7 @@ async function openPrinterConnection(model, selectDevice, retryOnDrop) {
       message = "";
     } else if (isPermissionError(error)) {
       message = "Разрешите браузеру доступ к Bluetooth.";
-      if (chosen && !automatic && connection === active) requireBluetoothPermission(model, "denied");
+      if (chosen && !automatic && connection === active) requireBluetoothPermission(active.device?.id, "denied");
     } else if (chosen && error?.name === "NotFoundError") {
       message = "Принтер не предоставил совместимый канал печати.";
     }
@@ -340,35 +364,41 @@ async function startBluetoothRestore(model, retryOnDrop) {
   try {
     return await promise;
   } finally {
-    restoreAttempts.delete(model);
+    if (restoreAttempts.get(model) === promise) restoreAttempts.delete(model);
   }
 }
 
 async function restoreRememberedBluetoothPrinter(model, retryOnDrop) {
   const generation = restoreGeneration;
+  const settings = getReceiptExportSettings();
   if (connectionAttempt && (!connection || connectionAttempt.model !== model)) await connectionAttempt.promise;
   if (generation !== restoreGeneration || !canRestoreBluetoothPrinter(model) || connectionAttempt?.manual) return false;
   if (connectionAttempt) return connectionAttempt.model === model && connectionAttempt.promise;
+  const id = rememberedPrinter(model)?.id;
+  if (!id || settings !== getReceiptExportSettings() || printerBoundElsewhere("bluetooth", id)) return false;
+  if (connection && connection.device?.id !== id) {
+    if (snapshot.printing) return false;
+    release(connection);
+  }
   if (snapshot.status === "connected" && connection?.model === model) {
     if (connection.device.gatt.connected) return true;
     // A sleeping tab can miss gattserverdisconnected. Never keep a stale green indicator.
     release(connection, snapshot.printing ? interrupted : "Принтер отключился.");
   }
 
-  const id = rememberedPrinters[model].id;
-  const { device, reason } = await findRememberedBluetoothDevice(model, id);
-  if (generation !== restoreGeneration || !canRestoreBluetoothPrinter(model) || rememberedPrinters[model].id !== id) return false;
+  const { device, reason } = await findRememberedBluetoothDevice(id);
+  if (generation !== restoreGeneration || settings !== getReceiptExportSettings() || !canRestoreBluetoothPrinter(model) || rememberedPrinter(model)?.id !== id) return false;
   if (!device) {
-    if (reason) requireBluetoothPermission(model, reason);
+    if (reason) requireBluetoothPermission(id, reason);
     return false;
   }
-  knownDevices.set(model, device);
-  if (requiredPermissions.delete(model)) update({});
+  knownDevices.set(id, device);
+  if (requiredPermissions.delete(id)) update({});
   return connectToPrinter(model, () => device, { retryOnDrop });
 }
 
-async function findRememberedBluetoothDevice(model, id) {
-  const known = knownDevices.get(model);
+async function findRememberedBluetoothDevice(id) {
+  const known = knownDevices.get(id);
   if (typeof bluetooth.getDevices !== "function") return known?.id === id ? { device: known } : { reason: "missing" };
   try {
     const devices = await printerIO(bluetooth.getDevices());
@@ -436,6 +466,11 @@ export async function sendBluetoothPrinterData(data, model = "system", options =
     throw new Error("Подключите принтер перед печатью.");
   }
   if (active.model !== model) throw new Error("Подключите выбранную модель принтера перед печатью.");
+  const settings = getReceiptExportSettings();
+  if (active.pointId !== settings.pointId || (settings.pointId &&
+      (settings.deviceId !== active.device.id || selectedBluetoothModel() !== model || settings.bindingConflict))) {
+    throw new Error("Подключите принтер выбранной точки. Чек не отправлен.");
+  }
   if (snapshot.printing) throw new Error("Дождитесь завершения предыдущей отправки.");
   const frames = model === "p83" && Array.isArray(data) ? data : [data];
   if (!frames.length || frames.some(frame => !(frame instanceof Uint8Array) || !frame.length)) {

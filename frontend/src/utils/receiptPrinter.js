@@ -1,7 +1,7 @@
 import { getBluetoothPrinterRestoreState, useBluetoothPrinter } from "./bluetoothPrinter.js";
 import { useP83UsbPrinter } from "./p83UsbPrinter.js";
 import { useSerialPrinter } from "./serialPrinter.js";
-import { isAppleMobile, useReceiptPrinterSettings } from "./receiptExport.js";
+import { isAppleMobile, printerConflictMessage, printerPointName, useReceiptPrinterSettings } from "./receiptExport.js";
 import { localTransport, samePrinter } from "./receiptPrintJob.js";
 import { usePrinterNetwork } from "./printerService.js";
 import { isNativeApp } from "./nativeTools.js";
@@ -36,12 +36,16 @@ export function useReceiptPrinter() {
   const driver = localTransport(settings);
   const active = !driver ? { status: network.state, deviceName: epson ? settings.epsonHost : "" }
     : isUsb ? usb : mode.printer === "serial" ? serial : bluetooth;
-  const connected = !systemPrint && active.status === "connected" && (!driver || active.model === mode.printer);
+  const changedDevice = !!(settings.bindingConflict || (driver && active.status === "connected" && !samePrinter(settings, active)));
+  const connected = !systemPrint && !changedDevice && active.status === "connected";
+  const pointName = printerPointName();
+  const printerName = systemPrint ? systemPrinterLabel : station ? network.printerName || mode.label : settings.printerAlias ||
+    (epson ? settings.epsonHost : driver && (settings.deviceName || (connected && active.deviceName))) || mode.label;
   const connecting = !systemPrint && active.status === "connecting";
   const needsPermission = driver && (active.reconnect?.status === "permission-denied" ||
     (driver.method === "Bluetooth" && getBluetoothPrinterRestoreState(mode.printer).needsPermission));
-  const changedDevice = driver && connected && (settings.stationId || settings.autoPrint) && !samePrinter(settings, active);
-  const error = changedDevice ? "Выбран другой принтер. Снова включите автоматические функции для этого устройства."
+  const error = settings.bindingConflict ? printerConflictMessage
+    : changedDevice ? "Подключён другой принтер. Печать заблокирована до подключения принтера этой точки."
     : active.reconnect?.status === "ambiguous" ? "Найдено несколько одинаковых принтеров. Выберите нужный вручную."
     : driver ? !connected && active.error : network.state === "error" && network.message;
 
@@ -64,7 +68,7 @@ export function useReceiptPrinter() {
   }
 
   return {
-    settings, mode, systemPrint, isP83, isUsb, station, epson, driver, active, connected, connecting, needsPermission,
+    settings, mode, pointName, printerName, systemPrint, isP83, isUsb, station, epson, driver, active, connected, connecting, needsPermission,
     state, stateLabel, error, network, changedDevice,
     supportsUsb: usb.supported, supportsBluetooth: bluetooth.supported,
     busy: [bluetooth, usb, serial].some(device => device.printing || device.status === "connecting"),

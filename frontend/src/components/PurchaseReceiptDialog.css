@@ -18,7 +18,7 @@
 .purchase-receipt-paid { font-size: 1rem; font-weight: 650; }
 .purchase-receipt .purchase-receipt-test-title { color: inherit; font-size: 1.15em; font-weight: 700; }
 .purchase-receipt-test-note { border-top: 1px solid var(--ui-rule, var(--border)); padding-top: .65rem; margin-top: .8rem; }
-.purchase-receipt-status { margin-bottom: .85rem; color: var(--text-muted); font-size: .85rem; }
+.purchase-receipt-status { margin-bottom: .85rem; color: var(--text-muted); font-size: .85rem; overflow-wrap: anywhere; }
 .purchase-receipt-status.is-error { color: var(--color-rose-400); }
 .purchase-receipt-actions { display: flex; justify-content: flex-end; gap: .55rem; flex-wrap: wrap; }
 .purchase-receipt-actions button { min-height: 2.75rem; touch-action: manipulation; }

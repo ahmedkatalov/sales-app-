@@ -1,11 +1,11 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { getSession, workspaceAccountId } from "../api.js";
 import { getReceiptExportSettings, useReceiptPrinterSettings } from "./receiptExport.js";
 import { watchCashRegisterPrinter } from "./receiptPrinterStartup.js";
 import { setSerialAutoReconnect } from "./serialPrinter.js";
 import { setP83UsbAutoReconnect } from "./p83UsbPrinter.js";
 import { setBluetoothPrinterAutoReconnect } from "./bluetoothPrinter.js";
-import { isPrinterBusy, localTransport, printReceiptJob, samePrinter } from "./receiptPrintJob.js";
+import { isPrinterBusy, localTransport, printReceiptJob, releasePointPrinter, samePrinter } from "./receiptPrintJob.js";
 import { pollStation, releaseStation, stationHeartbeat, stationOnline } from "./receiptStation.js";
 import { requestEpson } from "./epsonPrint.js";
 
@@ -17,9 +17,9 @@ function subscribe(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
-function notify(settings, state, message = "") {
-  if (current.settings === settings && current.state === state && current.message === message) return;
-  current = { settings, state, message };
+function notify(settings, state, message = "", printerName = "") {
+  if (current.settings === settings && current.state === state && current.message === message && current.printerName === printerName) return;
+  current = { settings, state, message, printerName };
   for (const fn of listeners) fn();
 }
 
@@ -33,6 +33,7 @@ export function checkPrinterNetwork() { refresh?.(); }
 function watchPrinterNetwork(settings) {
   const { stationId, printer, epsonHost } = settings;
   const point = workspaceAccountId();
+  const sessionId = getSession()?.id;
   const driver = localTransport(settings);
   const isCurrent = () => !stopped && getReceiptExportSettings() === settings && !!getSession();
   const canPrint = () => isCurrent() && !document.hidden && !isPrinterBusy() && samePrinter(settings, driver.snapshot()) && !driver.snapshot().printing;
@@ -52,8 +53,10 @@ function watchPrinterNetwork(settings) {
     clearTimeout(timer);
     clearInterval(heartbeat);
     heartbeat = null;
-    const sameStation = getReceiptExportSettings().stationId === stationId;
-    if (receiving && (!stopped || !sameStation) && workspaceAccountId() === point && getSession()) void releaseStation(stationId);
+    const sameStation = workspaceAccountId() === point && getReceiptExportSettings().stationId === stationId;
+    if (receiving && (!stopped || !sameStation) && sessionId && sessionId === getSession()?.id) {
+      void releaseStation(stationId, point);
+    }
     receiving = false;
     void wakeLock?.release().catch(() => {});
     wakeLock = null;
@@ -80,7 +83,7 @@ function watchPrinterNetwork(settings) {
     let delay = stationId ? 2000 : printer === "station" ? 6000 : 15000;
     try {
       if (isPrinterBusy()) { delay = 750; return; }
-      let message;
+      let message, printerName;
       if (stationId) {
         if (!canPrint()) {
           pause();
@@ -89,15 +92,17 @@ function watchPrinterNetwork(settings) {
         }
         receiving = true;
         keepLease();
-        await pollStation(stationId, canPrint, job => printReceiptJob(settings, { ...job, incoming: true }));
+        const label = [...new Set([settings.printerAlias, settings.deviceName].filter(Boolean))].join(" · ");
+        await pollStation(stationId, canPrint, job => printReceiptJob(settings, { ...job, incoming: true }),
+          label.replace(/\s+/gu, " ").trim().slice(0, 100));
         if (isCurrent() && receiving) void keepAwake();
       } else if (printer === "station") {
-        await stationOnline();
+        printerName = await stationOnline();
       } else {
         if (!epsonHost) { notify(settings, "disconnected"); return; }
         message = await requestEpson(epsonHost);
       }
-      if (isCurrent()) notify(settings, "connected", message);
+      if (isCurrent()) notify(settings, "connected", message, printerName);
     } catch (error) {
       if (isCurrent()) notify(settings, "error", error.message);
       delay = error.status === 409 ? 10000 : 4500;
@@ -131,6 +136,7 @@ function watchPrinterNetwork(settings) {
 
 export function usePrinterService(loggedIn, watchLocal) {
   const settings = useReceiptPrinterSettings();
+  const released = useRef(Promise.resolve());
   useEffect(() => {
     setP83UsbAutoReconnect(loggedIn);
     setBluetoothPrinterAutoReconnect(loggedIn);
@@ -139,12 +145,26 @@ export function usePrinterService(loggedIn, watchLocal) {
   useEffect(() => {
     if (!loggedIn) return;
     const local = localTransport(settings);
-    if (local && (watchLocal || settings.stationId || settings.autoPrint)) {
-      return watchCashRegisterPrinter();
-    }
+    if (!local || settings.bindingConflict) return;
+    let stop, cancelled = false;
+    released.current.then(() => {
+      if (cancelled || settings !== getReceiptExportSettings()) return;
+      if (watchLocal || settings.stationId || settings.autoPrint) stop = watchCashRegisterPrinter();
+      else if (settings.deviceId) void local.restore();
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+      const next = getReceiptExportSettings();
+      const switched = settings.pointId !== next.pointId;
+      const replaced = next.deviceId !== settings.deviceId && !samePrinter(next, local.snapshot());
+      if (switched || replaced || next.bindingConflict) {
+        released.current = released.current.then(() => releasePointPrinter(local));
+      }
+    };
   }, [loggedIn, watchLocal, settings]);
   useEffect(() => {
-    if (loggedIn && (settings.stationId || ["station", "epson"].includes(settings.printer))) {
+    if (loggedIn && !settings.bindingConflict && (settings.stationId || ["station", "epson"].includes(settings.printer))) {
       return watchPrinterNetwork(settings);
     }
   }, [loggedIn, settings]);

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 )
@@ -24,15 +26,17 @@ const (
 )
 
 var stationIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,96}$`)
+var stationAddressPattern = regexp.MustCompile(`(?i)://|(?:[a-f0-9]{2}[:-]){5}[a-f0-9]{2}|(?:[0-9]{1,3}\.){3}[0-9]{1,3}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[a-f0-9]{32}`)
 
 type stationInput struct {
-	StationID     string `json:"stationId"`
-	Ready         *bool  `json:"ready"`
-	HeartbeatOnly bool   `json:"heartbeatOnly"`
-	SaleID        int    `json:"saleId"`
-	Test          bool   `json:"test"`
-	RequestID     string `json:"requestId"`
-	Status        string `json:"status"`
+	StationID     string  `json:"stationId"`
+	PrinterName   *string `json:"printerName"`
+	Ready         *bool   `json:"ready"`
+	HeartbeatOnly bool    `json:"heartbeatOnly"`
+	SaleID        int     `json:"saleId"`
+	Test          bool    `json:"test"`
+	RequestID     string  `json:"requestId"`
+	Status        string  `json:"status"`
 }
 
 type stationRequest struct {
@@ -40,6 +44,7 @@ type stationRequest struct {
 	tx            *sql.Tx
 	point, jobID  int
 	activeKey     string
+	printerName   string
 	lastSeen, now int64
 	input         stationInput
 }
@@ -97,9 +102,9 @@ func (s *stationRequest) run(action func(*stationRequest) (any, error)) (any, er
 	defer tx.Rollback()
 	s.tx, s.now = tx, time.Now().Unix()
 	err = tx.QueryRowContext(s.ctx, `
-		SELECT COALESCE(st.station_key,''),COALESCE(st.last_seen,0)
+		SELECT COALESCE(st.station_key,''),COALESCE(st.last_seen,0),COALESCE(st.printer_name,'')
 		FROM receipt_settings rs LEFT JOIN receipt_stations st ON st.account_id=rs.account_id
-		WHERE rs.account_id=? AND rs.enabled=1`, s.point).Scan(&s.activeKey, &s.lastSeen)
+		WHERE rs.account_id=? AND rs.enabled=1`, s.point).Scan(&s.activeKey, &s.lastSeen, &s.printerName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, stationError{409, "Сначала включите выдачу чеков в настройках точки."}
 	}
@@ -118,7 +123,11 @@ func (s *stationRequest) online() bool {
 }
 
 func (s *stationRequest) status() (any, error) {
-	return gin.H{"online": s.online()}, nil
+	response := gin.H{"online": s.online()}
+	if s.online() && s.printerName != "" {
+		response["printerName"] = s.printerName
+	}
+	return response, nil
 }
 
 func releaseReceiptStation(ctx context.Context, tx *sql.Tx, point int) error {
@@ -160,6 +169,21 @@ func (s *stationRequest) poll() (any, error) {
 		}
 		return response, releaseReceiptStation(s.ctx, s.tx, s.point)
 	}
+	// Older clients omit the label. Never inherit it from an expired lease.
+	name := ""
+	if s.input.PrinterName != nil {
+		name = strings.TrimSpace(*s.input.PrinterName)
+		if utf8.RuneCountInString(name) > 100 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			return nil, stationError{400, "Название принтера должно содержать до 100 символов в одной строке."}
+		}
+		// Some drivers put a hardware address in the advertised device name.
+		// Suppress the label in that case, without interrupting the print queue.
+		if strings.Contains(name, s.input.StationID) || stationAddressPattern.MatchString(name) {
+			name = ""
+		}
+	} else if s.online() {
+		name = s.printerName
+	}
 	if !s.online() && s.activeKey != "" {
 		// Expire pending jobs even if the same device reappears later.
 		if err := releaseReceiptStation(s.ctx, s.tx, s.point); err != nil {
@@ -168,10 +192,11 @@ func (s *stationRequest) poll() (any, error) {
 	}
 	// Most idle polls are read-only. Bound the partial queue index even on
 	// a busy station that never disconnects while jobs time out.
-	if s.now-s.lastSeen >= stationLeaseSeconds/3 {
+	if name != s.printerName || s.now-s.lastSeen >= stationLeaseSeconds/3 {
 		_, err := s.tx.ExecContext(s.ctx, `
-			INSERT INTO receipt_stations(account_id,station_key,last_seen) VALUES (?,?,?)
-			ON CONFLICT(account_id) DO UPDATE SET station_key=excluded.station_key,last_seen=excluded.last_seen`, s.point, key, s.now)
+			INSERT INTO receipt_stations(account_id,station_key,last_seen,printer_name) VALUES (?,?,?,?)
+			ON CONFLICT(account_id) DO UPDATE SET station_key=excluded.station_key,last_seen=excluded.last_seen,
+				printer_name=excluded.printer_name`, s.point, key, s.now, name)
 		if err != nil {
 			return nil, err
 		}

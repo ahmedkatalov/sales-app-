@@ -1,5 +1,5 @@
 import { formatMoney } from "./format.js";
-import { TEST_RECEIPT, TEST_RECEIPT_NOTE, TEST_RECEIPT_TITLE } from "./testReceipt.js";
+import { pointTestReceipt, TEST_RECEIPT_NOTE, TEST_RECEIPT_TITLE } from "./testReceipt.js";
 
 const PAPER_DOTS = { 58: 384, 80: 576 };
 const MAX_HEIGHT = 8192;
@@ -225,7 +225,7 @@ export function renderReceiptCanvases(receipt, options) {
 }
 
 export function renderTestReceiptCanvases(paperLabel, options) {
-  return renderPurchaseCanvases(TEST_RECEIPT, {
+  return renderPurchaseCanvases(pointTestReceipt(), {
     ...options,
     compact: false,
     // At 8 dots/mm this leaves 5 mm above the title and 12 mm below the footer.

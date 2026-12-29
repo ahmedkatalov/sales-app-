@@ -1,6 +1,6 @@
 import { isNativeApp, saveNative } from "./nativeTools.js";
 import { useSyncExternalStore } from "react";
-import { workspaceAccountId } from "../api.js";
+import { getCurrentWorkspace, getSession, workspaceAccountId } from "../api.js";
 
 const SETTINGS_KEY = "okvion_receipt_export";
 const DEFAULT_SETTINGS = { printer: "browser", format: "a4", transport: "bluetooth" };
@@ -19,6 +19,45 @@ function storageKey() {
   return scope ? SETTINGS_KEY + "." + scope : SETTINGS_KEY;
 }
 
+export const printerConflictMessage = "Принтер уже привязан к другой точке на этом устройстве. Сначала отвяжите его там.";
+
+export function printerPointName() {
+  return getCurrentWorkspace()?.name || getSession()?.workspaceName || "Основная точка";
+}
+
+function bindingTransport(settings) {
+  switch (settings?.printer) {
+    case "p83": return settings.transport === "usb" ? "usb" : "bluetooth";
+    case "system": return "bluetooth";
+    case "usb-escpos": return "usb";
+    case "serial": return "serial";
+    case "epson": return "epson";
+  }
+}
+
+// Use the actual point preferences as the source of truth. Switching modes or
+// unbinding releases the reservation without a second registry to synchronise.
+export function printerBoundElsewhere(transport, deviceId) {
+  const point = workspaceAccountId();
+  if (!point || !deviceId || !transport) return false;
+  const prefix = SETTINGS_KEY + ".";
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(prefix) || key === prefix + point) continue;
+      let saved;
+      try { saved = JSON.parse(localStorage.getItem(key)); } catch { continue; }
+      if (bindingTransport(saved) !== transport) continue;
+      if ((transport === "epson" ? saved.epsonHost : saved.deviceId) === deviceId) return true;
+    }
+  } catch { /* Storage may be disabled. Never recover a device from a different scope. */ }
+  return false;
+}
+
+export function hasPrinterConflict(settings) {
+  return printerBoundElsewhere(bindingTransport(settings), settings.printer === "epson" ? settings.epsonHost : settings.deviceId);
+}
+
 function legacyWidth() {
   try { return localStorage.getItem("okvion_receipt_paper_width") === "80" ? 80 : 58; }
   catch { return 58; }
@@ -35,7 +74,9 @@ function normalize(saved) {
     printer = "browser";
   }
   return {
-    printer, transport,
+    printer, transport, pointId: scope,
+    printerAlias: typeof saved?.printerAlias === "string" ? saved.printerAlias.trim().slice(0, 40) : "",
+    bindingConflict: saved ? hasPrinterConflict(saved) : false,
     format: ["a4", "53", "58", "80"].includes(saved?.format) && !(printer === "p83" && saved.format === "58")
       ? saved.format : "a4",
     epsonHost: typeof saved?.epsonHost === "string" ? saved.epsonHost : "",
@@ -56,11 +97,7 @@ function readSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey()));
     if (saved || !scope) return normalize(saved);
-    // Migrate only the old manual, device-local preferences to a new point.
-    const legacy = JSON.parse(localStorage.getItem(SETTINGS_KEY));
-    if (legacy && !["station", "epson"].includes(legacy.printer)) {
-      return normalize({ printer: legacy.printer, transport: legacy.transport, format: legacy.format });
-    }
+    // A terminal-wide legacy selection cannot identify the printer of a new point.
   } catch {
     // Storage can be disabled on managed tablets.
   }
@@ -76,9 +113,29 @@ export function getReceiptExportSettings() {
   return sessionSettings;
 }
 
+function refreshPrinterSettings(event) {
+  if (event.type === "storage") {
+    if (event.key && !event.key.startsWith(SETTINGS_KEY + ".") &&
+        !["sales_app_workspace", "sales_app_session", SETTINGS_KEY].includes(event.key)) return;
+    scope = workspaceAccountId();
+    sessionSettings = readSettings();
+  } else getReceiptExportSettings();
+  for (const listener of settingsListeners) listener();
+}
+
 function subscribeToReceiptSettings(listener) {
+  if (!settingsListeners.size) {
+    window.addEventListener("sales-workspace-change", refreshPrinterSettings);
+    window.addEventListener("storage", refreshPrinterSettings);
+  }
   settingsListeners.add(listener);
-  return () => settingsListeners.delete(listener);
+  return () => {
+    settingsListeners.delete(listener);
+    if (!settingsListeners.size) {
+      window.removeEventListener("sales-workspace-change", refreshPrinterSettings);
+      window.removeEventListener("storage", refreshPrinterSettings);
+    }
+  };
 }
 
 export function useReceiptPrinterSettings() {
@@ -86,6 +143,8 @@ export function useReceiptPrinterSettings() {
 }
 
 export function setReceiptExportSettings(settings) {
+  // An old dialog may commit on blur after the workspace has changed.
+  if ("pointId" in settings && settings.pointId !== workspaceAccountId()) return;
   scope = workspaceAccountId();
   sessionSettings = normalize(settings);
   try { localStorage.setItem(storageKey(), JSON.stringify(sessionSettings)); }
