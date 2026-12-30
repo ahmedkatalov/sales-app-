@@ -176,8 +176,8 @@
 .ap-demo-check footer { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--border); margin-top: .8rem; padding-block: 1.3rem; }
 .ap-demo-check footer > span { font-size: .8rem; color: var(--text-muted); }
 .ap-demo-check footer > strong { font-size: 1.5rem; font-weight: 550; }
-.ap-demo-check label { display: block; font-size: .65rem; color: var(--text-muted); }
-.ap-demo-check .ui-select { display: block; width: 100%; min-height: 2.7rem; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--ui-radius, .5rem); padding: .6rem; margin-top: .5rem; font-size: .7rem; }
+.ap-demo-check label { display: block; font-size: .75rem; color: var(--text-muted); }
+.ap-demo-check .ui-select { display: block; width: 100%; min-height: 2.75rem; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--ui-radius, .5rem); padding: .6rem; margin-top: .5rem; font-size: .85rem; }
 .ap-demo-check > button { width: 100%; margin-top: .8rem; }
 .ap-demo-check > p { font-size: .72rem; line-height: 1.8; text-align: center; color: var(--text-muted); margin-top: .8rem; }
 .ap-preview-caption { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; margin-top: .8rem; font-size: .72rem; color: var(--text-muted); line-height: 1.8; }

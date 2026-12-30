@@ -118,7 +118,8 @@
 .pr-ai-catalog-tools > button { flex-shrink: 0; }
 .pr-ai-catalog-info .ui-select {
   width: min(100%, 16rem);
-  min-height: 2.45rem;
+  min-height: 2.75rem;
+  font-size: .85rem;
   padding-inline: .5rem;
   color: var(--text);
   border: 1px solid var(--border);

@@ -321,7 +321,7 @@ export default function ShopPage() {
         <Select
           value={employeeId}
           onChange={(e) => setEmployeeId(e.target.value)}
-          aria-label="Сотрудник"
+          aria-label="Сотрудник на кассе"
           className="ui-control min-h-11 w-full"
         >
           <option value="">Выберите сотрудника</option>
@@ -344,7 +344,7 @@ export default function ShopPage() {
 
         <Select
           value={discount}
-          aria-label="Скидка"
+          aria-label="Скидка на чек"
           onChange={(e) => setDiscount(Number(e.target.value))}
           className="shop-discount ui-control w-full"
         >
@@ -364,7 +364,7 @@ export default function ShopPage() {
             <option value="">Выберите счёт</option>
             {safe_cards.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name} / {c.owner}
+                {c.name}{c.owner ? ` · ${c.owner}` : ""}
               </option>
             ))}
           </Select>
@@ -445,8 +445,8 @@ export default function ShopPage() {
                 <Select
                   value={employeeId}
                   onChange={(e) => setEmployeeId(e.target.value)}
-                  aria-label="Сотрудник"
-                  className="ui-control min-h-10 min-w-0 max-w-[45vw] truncate text-sm"
+                  aria-label="Сотрудник на кассе"
+                  className="ui-control min-h-10 min-w-0 max-w-[45vw]"
                 >
                   <option value="">Сотрудник</option>
                   {safe_employees.map((e) => (

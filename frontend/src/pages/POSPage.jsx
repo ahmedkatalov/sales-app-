@@ -315,7 +315,80 @@ export default function POSPage(props) {
   return <Register key={routeOrderId ?? "new"} {...props} routeOrderId={routeOrderId} />;
 }
 
-function Register({ currentProfile, ownerName, openProfile, isWorker, employees = [], onProfileChange, onShiftClosed, onExit, routeOrderId, receiptSettingsPath }) {
+function CashierLabel({ name, selectable }) {
+  return <>
+    <UserRound size={18} aria-hidden="true" />
+    <span className="pos-seller-label"><span>Кассир</span><strong>{name}</strong></span>
+    {selectable && <ChevronDown size={16} aria-hidden="true" />}
+  </>;
+}
+
+function DebtCustomerField({ customers, value, onChange, disabled }) {
+  const [expanded, setExpanded] = useState(true);
+  const [active, setActive] = useState(-1);
+  const list = useRef(null);
+  const matches = useMemo(() => {
+    const query = value.trim().toLowerCase();
+    return asArray(customers).filter(customer => customer?.name && String(customer.name).toLowerCase().includes(query));
+  }, [customers, value]);
+  const open = expanded && matches.length > 0;
+  const selected = open && matches[active];
+
+  useLayoutEffect(() => {
+    if (!list.current) return;
+    if (active < 0) list.current.scrollTop = 0;
+    else list.current.children[active]?.scrollIntoView({ block: "nearest" });
+  }, [active, value]);
+
+  const update = (name, showResults) => {
+    setExpanded(showResults);
+    setActive(-1);
+    onChange(name);
+  };
+  const handleKey = event => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape" && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      setExpanded(false);
+      setActive(-1);
+    } else if (event.key === "Enter" && selected) {
+      event.preventDefault();
+      update(selected.name, false);
+    } else if (matches.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      event.preventDefault();
+      setExpanded(true);
+      const last = matches.length - 1;
+      setActive(event.key === "ArrowDown" ? (active + 1) % matches.length : active <= 0 ? last : active - 1);
+    }
+  };
+
+  return (
+    <div className="pos-payment-fields">
+      <label htmlFor="pos-debt-name">
+        На кого записать долг
+        {open && <span className="pos-debt-count" aria-hidden="true">Найдено {matches.length}</span>}
+      </label>
+      <input id="pos-debt-name" role="combobox" autoComplete="off" aria-autocomplete="list"
+        aria-expanded={open} aria-controls={open ? "pos-debt-customers" : undefined}
+        aria-activedescendant={selected ? `pos-customer-${selected.id}` : undefined}
+        placeholder="Имя клиента" value={value} disabled={disabled}
+        onChange={event => update(event.target.value, true)} onKeyDown={handleKey}
+        onClick={() => setExpanded(true)} onFocus={() => setExpanded(true)} onBlur={() => setActive(-1)} />
+      {open && <div ref={list} id="pos-debt-customers" className="pos-debt-suggestions" role="listbox" aria-label="Клиенты">
+        {matches.map((customer, index) => (
+          <button type="button" key={customer.id} id={`pos-customer-${customer.id}`} role="option"
+            aria-selected={index === active} tabIndex={-1} disabled={disabled}
+            onMouseDown={event => event.preventDefault()} onClick={() => update(customer.name, false)}>
+            <span>{customer.name}</span><small>Долг {formatMoney(customer.debtTotal || 0)} ₽</small>
+          </button>
+        ))}
+      </div>}
+    </div>
+  );
+}
+
+function Register({ currentProfile, ownerName, openProfile, isWorker, employees = [], onProfileChange, readProfile = getCurrentProfile, onShiftClosed, onExit, routeOrderId, receiptSettingsPath }) {
   const navigate = useNavigate();
   const session = getSession();
   const isWorkspaceUser =
@@ -326,7 +399,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const canSwitchCashier = Boolean(onProfileChange && (isWorkspaceUser || employees.length));
   const requireCashier = () => {
     // В автономной демо-кассе оператор задан напрямую, без профиля в хранилище.
-    const active = isWorker || onProfileChange ? getCurrentProfile() : currentProfile;
+    const active = isWorker || onProfileChange ? readProfile() : currentProfile;
     const cashier = checkoutCashier(currentProfile, active, isWorkspaceUser, accountName);
     if (!cashier) {
       openProfile?.();
@@ -785,7 +858,6 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const safe_cart = asArray(editingOrder ? additions : cart);
   const setDraftItems = editingOrder ? setAdditions : setCart;
   const additionsLocked = editingOrder && (submitting || retryAddition);
-  const safe_debtCustomers = Array.isArray(debtCustomers) ? debtCustomers : [];
   const safe_recipe = Array.isArray(recipe) ? recipe : [];
 
   const load = async () => {
@@ -864,13 +936,6 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
     [...existingItems, ...safe_cart], editingOrder ? pendingOrder.discountPercent : discount
   );
   const { received, validAmount, change, insufficient } = cashPayment(total, paidAmount);
-
-  const debtSuggestions = useMemo(() => {
-    const custs = Array.isArray(debtCustomers) ? debtCustomers : [];
-    const q = debtName.trim().toLowerCase();
-    if (!q) return custs.slice(0, 5);
-    return custs.filter((c) => String(c.name || "").toLowerCase().includes(q)).slice(0, 5);
-  }, [debtCustomers, debtName]);
 
   const recipeCost = useMemo(() => {
     const rcp = Array.isArray(recipe) ? recipe : [];
@@ -1336,21 +1401,20 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                 </button>
               </div>
               <button type="button" onClick={openCashCheck} className="pos-header-cash"><Wallet size={17} /><span>Наличные<strong>{shiftUnavailable ? "Обновить" : cashShift ? `${formatMoney(cashShift.expectedCash)} ₽` : "Открыть смену"}</strong></span></button>
-              <div className={`pos-seller${canSwitchCashier ? " is-selectable" : ""}`}>
-                <UserRound size={18} aria-hidden="true" />
-                <div>
-                  <span>Кассир</span>
-                  <strong>{activeWorkerName}</strong>
-                </div>
-                {canSwitchCashier && <>
-                  <ChevronDown size={15} aria-hidden="true" />
-                  <Select aria-label="Сменить кассира" title={activeWorkerName} value={currentProfile?.id || ""}
-                    disabled={submitting || shiftBusy} onChange={(e) => onProfileChange(e.target.value)}>
-                    <option value="" disabled={isWorkspaceUser}>{isWorkspaceUser ? "Выбрать кассира" : accountName}</option>
-                    {employees.map(employee => <option key={employee.id} value={employee.id}>{employee.displayName || employee.name}</option>)}
-                  </Select>
-                </>}
-              </div>
+              {canSwitchCashier ? (
+                <Select className="pos-seller" variant="cashier" aria-label="Сменить кассира"
+                  title={`Сменить кассира · ${activeWorkerName}`} value={currentProfile?.id || ""}
+                  renderValue={() => <CashierLabel name={activeWorkerName} selectable />}
+                  disabled={submitting || shiftBusy} onChange={(e) => onProfileChange(e.target.value)}>
+                  {!isWorkspaceUser && <option value="">{accountName}</option>}
+                  {isWorkspaceUser && !currentProfile?.id && <option value="" disabled>Выбрать кассира</option>}
+                  {employees.map(employee => (
+                    <option key={employee.id} value={employee.id} data-note={employee.hasPassword ? "Потребуется пароль" : undefined}>
+                      {employee.displayName || employee.name}
+                    </option>
+                  ))}
+                </Select>
+              ) : <div className="pos-seller"><CashierLabel name={activeWorkerName} /></div>}
             </div>}
           </header>
 
@@ -2301,25 +2365,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                 </div>
               )}
               {paymentType === "debt" && (
-                <div className="pos-payment-fields">
-                  <label htmlFor="pos-debt-name">На кого записать долг</label>
-                  <input
-                    id="pos-debt-name"
-                    value={debtName}
-                    onChange={(e) => { setDebtName(e.target.value); setError(""); }}
-                    placeholder="Имя клиента"
-                    list="debt-customers"
-                    disabled={submitting}
-                  />
-                  <datalist id="debt-customers">{safe_debtCustomers.map((customer) => <option key={customer.id} value={customer.name} />)}</datalist>
-                  <div className="pos-debt-suggestions">
-                    {debtSuggestions.map((customer) => (
-                      <button type="button" key={customer.id} onClick={() => { setDebtName(customer.name); setError(""); }} disabled={submitting}>
-                        <span>{customer.name}</span><small>Долг {formatMoney(customer.debtTotal || 0)} ₽</small>
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <DebtCustomerField customers={debtCustomers} value={debtName} disabled={submitting}
+                  onChange={name => { setDebtName(name); setError(""); }} />
               )}
               {paymentType === "pending" && <p className="pos-payment-help">Чек появится в разделе «К оплате».</p>}
             </div>

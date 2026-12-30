@@ -37,11 +37,13 @@ export default function AppShell({ children, links = [], session, workspace, pro
   const employeePicker = (
     <div className="sh-profile-picker">
       <span><UserRound size={15} />Кассир</span>
-      <Select aria-label="Продавец за кассой" value={profile?.id || ''}
+      <Select variant="cashier" aria-label="Кассир" value={profile?.id || ''}
         onChange={e => { setDialog(null); onProfileChange?.(e.target.value); }}
         disabled={employeeLoading || !!employeeError || !employees.length}>
-        <option value="">{employeeLoading ? 'Загружаю продавцов…' : employeeError ? 'Продавцы недоступны' : employees.length ? 'Выберите продавца' : 'Нет доступных профилей'}</option>
-        {employees.map(e => <option key={e.id} value={e.id}>{e.name}{e.hasPassword ? ' · с паролем' : ''}</option>)}
+        <option value="" data-placeholder="true">
+          {employeeLoading ? 'Загрузка…' : employeeError ? 'Кассиры недоступны' : !employees.length ? 'Нет кассиров' : profile ? 'Сбросить выбор кассира' : 'Выберите кассира'}
+        </option>
+        {employees.map(e => <option key={e.id} value={e.id} data-note={e.hasPassword ? 'Потребуется пароль' : undefined}>{e.name}</option>)}
       </Select>
       {employeeError && <small className="sh-profile-error" role="alert">{employeeError}<button type="button" onClick={onRetryEmployees}>Повторить</button></small>}
     </div>

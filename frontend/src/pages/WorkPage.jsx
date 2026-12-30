@@ -1239,7 +1239,7 @@ export default function WorkPage() {
           <div className="space-y-3">
             <label className="block">
               <span className="mb-2 block text-sm font-semibold text-(color:--text-muted)">
-                Раздел
+                Раздел меню
               </span>
               <Select
                 value={selectedTypeId}
@@ -1257,7 +1257,7 @@ export default function WorkPage() {
 
             <label className="block">
               <span className="mb-2 block text-sm font-semibold text-(color:--text-muted)">
-                Категория
+                Категория меню
               </span>
               <Select
                 value={selectedFolderId}

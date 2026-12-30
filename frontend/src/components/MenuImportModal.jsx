@@ -209,7 +209,7 @@ export default function MenuImportModal({ onClose, onImported, selectedType, sel
           <p>Совпадение по разделу, папке и названию. Существующий состав сохраняется. Сырьё связывается по названию и совместимым единицам.</p>
           <div className="mi-tools">
             <label><Search size={16} /><input type="search" aria-label="Найти в файле" placeholder="Товар или папка" value={query} onChange={e=>{setQuery(e.target.value);setLimit(pageSize);}} /></label>
-            <Select aria-label="Фильтр строк" value={filter} onChange={e=>{setFilter(e.target.value);setLimit(pageSize);}}>
+            <Select aria-label="Фильтр строк импорта" value={filter} onChange={e=>{setFilter(e.target.value);setLimit(pageSize);}}>
               {filters.map(([id,label])=><option key={id} value={id}>{label}</option>)}
             </Select>
           </div>

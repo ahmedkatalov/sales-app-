@@ -64,15 +64,16 @@
 .pos-header-cash { display: none; align-items: center; gap: .65rem; padding-inline: .75rem; color: var(--text-muted); text-align: left; white-space: nowrap; }
 .pos-header-cash span { font-size: .69rem; }
 .pos-header-cash strong { display: block; color: var(--text); font-size: .8rem; font-weight: 550; }
-.pos-seller { position: relative; display: flex; align-items: center; gap: .55rem; min-height: var(--pos-control); padding: .25rem .55rem; border: 1px solid transparent; border-radius: var(--pos-radius); min-width: 0; }
-.pos-seller.is-selectable { border-color: var(--pos-rule); background: var(--pos-panel); }
-.pos-seller.is-selectable:hover { background: var(--pos-hover); }
-.pos-seller:focus-within { outline: 2px solid var(--pos-accent); outline-offset: 2px; }
+.pos-seller { display: flex; align-items: center; gap: .55rem; min-height: var(--pos-control); padding: .25rem .65rem; border: 1px solid transparent; border-radius: var(--pos-radius); min-width: 0; text-align: start; line-height: 1.32; }
+button.pos-seller { min-width: 9.25rem; }
+.pos-seller.ui-select { border-color: var(--pos-rule); background-color: var(--pos-panel); }
+.pos-seller.ui-select:is(:enabled:hover, [aria-expanded="true"]) { background-color: var(--pos-hover); }
+.pos-seller[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); color: var(--pos-accent); }
 .pos-seller > svg { color: var(--text-muted); }
-.pos-seller > div { min-width: 0; }
-.pos-seller > div > span { display: block; font-size: .69rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pos-seller strong { display: block; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .78rem; font-weight: 550; }
-.pos-seller .ui-select { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; cursor: pointer; opacity: 0; font-size: 16px; }
+.pos-seller-label { flex: 1 1 auto; min-width: 0; }
+.pos-seller-label > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pos-seller-label > span { font-size: .71rem; color: var(--text-muted); }
+.pos-seller strong { max-width: 12rem; font-size: .86rem; font-weight: 600; }
 .pos-operations { display: flex; gap: .45rem; flex-shrink: 0; overflow-x: auto; scrollbar-width: thin; }
 .pos-operations button { position: relative; display: flex; align-items: center; justify-content: center; gap: .5rem; min-height: var(--pos-control); padding: .4rem .8rem; border-radius: var(--pos-radius); font-size: .82rem; font-weight: 530; white-space: nowrap; color: var(--text); }
 .pos-operations button > svg { color: var(--text-muted); }
@@ -283,9 +284,15 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
 .pos-change strong { font-size: 1.1rem; font-weight: 600; }
 .pos-change.is-short { color: var(--color-rose-400); background: color-mix(in srgb, var(--color-rose-400) 10%, var(--pos-panel)); }
 .pos-add-card { display: flex; align-items: center; gap: .4rem; padding-block: .8rem; font-size: .74rem !important; color: var(--pos-accent); }
-.pos-debt-suggestions { display: flex; flex-direction: column; gap: .4rem; margin-top: .75rem; }
-.pos-debt-suggestions button { display: flex; justify-content: space-between; gap: .75rem; padding: .7rem; border: 1px solid var(--pos-line); border-radius: var(--pos-radius); font-size: .75rem; text-align: left; }
-.pos-debt-suggestions small { color: var(--text-muted); font-size: .65rem; }
+.pos-debt-count { float: right; font-variant-numeric: tabular-nums; }
+.pos-debt-suggestions { margin-top: .6rem; max-height: clamp(90px, 100dvh - 31rem, 222px); overflow-y: auto; border: 1px solid var(--pos-line); border-radius: var(--pos-radius); }
+.pos-debt-suggestions button { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .6rem .75rem; width: 100%; min-height: 44px; font-size: .85rem; text-align: start; overflow-wrap: anywhere; }
+.pos-debt-suggestions button + button { border-top: 1px solid var(--pos-rule); }
+.pos-debt-suggestions small { color: var(--text-muted); font-size: .75rem; text-align: end; font-variant-numeric: tabular-nums; flex: none; max-width: 52%; }
+.pos-debt-suggestions button[aria-selected="true"] { background: var(--pos-tint); box-shadow: inset 3px 0 var(--pos-accent); }
+@media (hover: hover) {
+  .pos-debt-suggestions button:not([aria-selected="true"]):hover { background: var(--pos-hover); }
+}
 .pos-payment-actions { display: flex; gap: .6rem; }
 .pos-payment-actions > .pos-button { flex-shrink: 0; }
 .pos-payment-actions .pos-pay-button { flex: 1; min-width: 0; }
@@ -365,6 +372,7 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
   .pos-printer-button { padding-inline: .45rem; gap: .4rem; max-width: min(34vw, 12rem); }
   .pos-shift-status { display: none; }
   .pos-seller { padding: .3rem .4rem; gap: .4rem; }
+  button.pos-seller { min-width: 8.25rem; }
   .pos-seller strong { max-width: 8rem; font-size: .8rem; }
   .pos-seller > svg { width: 1rem; height: 1rem; }
   .pos-operations { gap: .15rem; }
@@ -396,7 +404,7 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
   .pos-brand, .pos-printer-tools { flex-shrink: 0; }
   .pos-point { max-width: 8rem; }
   .pos-printer-button { max-width: 10.5rem; }
-  .pos-seller strong { max-width: 8rem; }
+  .pos-seller strong { max-width: 10rem; }
   .pos-receipt-heading { padding-block: .4rem; }
   .pos-operation-detail { display: none; }
   .pos-header { flex: 1 1 33rem; min-width: 0; gap: .7rem; padding-bottom: 0; }
@@ -407,12 +415,18 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
 }
 @container pos-bar (min-width: 79rem) {
   .pos-header { display: contents; }
-  .pos-header-tools { order: 2; margin-left: auto; flex: 0 1 27rem; justify-content: flex-end; }
+  .pos-header-tools { order: 2; margin-left: auto; flex: 1 1 27rem; justify-content: flex-end; }
+  .pos-printer-tools { flex-shrink: 1; }
   .pos-header-cash { display: flex; }
-  .pos-operations { justify-content: flex-start; }
+  .pos-operations { justify-content: flex-start; flex-grow: 0; }
   .pos-operations button { padding-inline: .8rem; font-size: .84rem; }
 }
-@container pos-bar (min-width: 86rem) {
+@container pos-bar (min-width: 79rem) and (max-width: 92rem) {
+  .pos-header-tools { gap: .4rem; }
+  .pos-header-cash { padding-inline: .4rem; gap: .4rem; }
+  .pos-operations button { padding-inline: .55rem; }
+}
+@container pos-bar (min-width: 87rem) {
   .pos-operation-detail { display: inline; }
 }
 @container pos-bar (max-width: 72rem) {
@@ -420,6 +434,7 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
   .pos-print-short { display: inline; }
   .pos-point { max-width: 6rem; }
   .pos-printer-button { max-width: 8rem; padding-inline: .45rem; gap: .4rem; }
+  button.pos-seller { min-width: 8.5rem; padding-inline: .45rem; gap: .4rem; }
   .pos-brand, .pos-header-tools { gap: .45rem; }
   .pos-operations button { padding-inline: .4rem; }
 }
@@ -473,7 +488,8 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
   .pos-header-tools { gap: .4rem; }
   .pos-header .pos-brand { flex: 1; min-width: 0; }
   .pos-point { max-width: none; }
-  .pos-header-tools { max-width: 58%; }
+  .pos-header-tools { max-width: 62%; }
+  button.pos-seller { min-width: 6.25rem; }
   .pos-seller { padding-inline: .25rem; gap: .2rem; }
   .pos-seller > svg:first-child { display: none; }
   .pos-printer-button { max-width: min(31vw, 7rem); }

@@ -54,7 +54,8 @@
 .shop-checkout-amounts span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
 .shop-change { display: flex; justify-content: space-between; gap: .5rem; margin-top: .4rem; font-size: .8rem; }
 .shop-change.is-short { color: var(--color-rose-400); }
-.shop-checkout .ui-select, .shop-menu-actions .ui-select { color: var(--text); }
+.shop-menu-actions .ui-select { font-size: .875rem; }
+.shop-checkout button.ui-select, .shop-menu-actions button.ui-select { white-space: normal; overflow-wrap: anywhere; }
 .shop-page option { background: var(--surface-2); color: var(--text); }
 .shop-category { min-height: 44px; padding: .45rem .75rem; white-space: nowrap; border-radius: var(--ui-radius); color: var(--text-muted); font-size: .83rem; font-weight: 560; }
 .shop-category[aria-pressed="true"] { background: var(--ui-primary-bg); color: var(--ui-primary-ink); }
@@ -74,7 +75,7 @@
 .shop-checkout .ui-control { background: var(--surface); }
 @container shop-cart (max-width: 20rem) {
   .shop-checkout { padding: .65rem; gap: .4rem; --select-inset: .55rem; }
-  .shop-checkout button.ui-select { --select-inset: .45rem; white-space: normal; padding-block: .4rem; }
+  .shop-checkout button.ui-select { --select-inset: .45rem; padding-block: .4rem; }
   .shop-checkout-amounts .text-3xl { font-size: 1.5rem; }
 }
 @media (max-width: 1000px) {

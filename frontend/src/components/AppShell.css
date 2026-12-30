@@ -81,11 +81,11 @@
 .sh-all-sections { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; min-height: 2.7rem; padding: .55rem .8rem; font-size: .79rem !important; color: var(--text-muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--ui-radius); white-space: nowrap; }
 .sh-all-sections.is-active { border-color: var(--ui-accent); color: var(--text); background: var(--brand-soft); }
 .sh-profile-picker { display: block; min-width: 0; }
-.sh-header-profile { width: clamp(8rem, 12vw, 13rem); }
+.sh-header-profile { width: clamp(12rem, 15vw, 16rem); }
 .sh-header-profile .sh-profile-picker > span { display: none; }
 .sh-header-profile .ui-select { text-overflow: ellipsis; }
 .sh-profile-picker > span { display: flex; align-items: center; gap: .4rem; font-size: .8rem; color: var(--text-muted); line-height: 1.4; margin-bottom: .4rem; }
-.sh-profile-picker .ui-select { width: 100%; min-width: 0; padding: .65rem .7rem; min-height: 2.6rem; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--ui-radius); font-size: .73rem; }
+.sh-profile-picker .ui-select { width: 100%; min-width: 0; padding: .65rem .7rem; min-height: 2.6rem; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--ui-radius); font-size: .85rem; }
 .sh-sidebar-profile { padding: 1rem .9rem 0; }
 .sh-dialog-profile { margin-block: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border); }
 .sh-immersive { background: var(--page-bg); }

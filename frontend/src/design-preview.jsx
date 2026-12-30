@@ -1,5 +1,6 @@
 import DebtsPage from './pages/DebtsPage';
 import NavigationPreview from './components/NavigationPreview';
+import NavigationDialog from './components/NavigationDialog';
 import EntryPreview from './components/EntryPreview';
 import EmployeeAnalyticsPage from './pages/EmployeeAnalyticsPage';
 import { teamPreviewWorkspace, teamPreviewOtherWorkspace, teamPreviewResponse, setTeamPreviewScenario } from './team-preview-data';
@@ -286,9 +287,9 @@ function PreviewApp() {
         )}
       </div>
       {entryPage ? <EntryPreview key={`${page}-${entryScenario}`} page={page} scenario={entryScenario} themeControl={<button className="entry-secondary" type="button" onClick={() => {const next=mode === 'dark' ? 'light' : 'dark';applyTheme(next);setMode(next);}}>{mode === 'dark' ? 'Светлая тема' : 'Тёмная тема'}</button>} /> : page === 'shop' ? <ShopPage /> : shellPreview ? <NavigationPreview role={navRole} scenario={navScenario} mode={navMode} setMode={setNavMode} theme={mode} onThemeChange={next => { applyTheme(next); setMode(next); }} immersive={immersive} currentPath={Object.keys(routes).find(path => routes[path] === page) || '/home'} resolvePath={path => previewHref(routes[path] || 'home')}>
-        {page === 'pos' ? <POSPage currentProfile={{ id:1,name:'Анна' }} ownerName="Анна" onExit={() => navigate(previewHref('home'))} receiptSettingsPath={`${previewHref('profile')}&section=printer`} /> : previewPage}
+        {page === 'pos' ? <POSPreview role={navRole} onExit={() => navigate(previewHref('home'))} receiptSettingsPath={`${previewHref('profile')}&section=printer`} /> : previewPage}
       </NavigationPreview> : page === 'pos' ? (
-        <POSPage currentProfile={{ id: 1, name: 'Анна' }} ownerName="Анна" onExit={() => navigate('/design-preview.html?page=work')} receiptSettingsPath={`${previewHref('profile')}&section=printer`} />
+        <POSPreview onExit={() => navigate('/design-preview.html?page=work')} receiptSettingsPath={`${previewHref('profile')}&section=printer`} />
       ) : page === 'assistant' ? previewPage : (
         <div className="preview-content">
           {previewPage}
@@ -296,6 +297,48 @@ function PreviewApp() {
       )}
     </div>
   );
+}
+
+const previewCashiers = [
+  { id: 1, name: 'Анна' },
+  { id: 2, name: 'Михаил', hasPassword: true },
+  { id: 3, name: 'Мария' },
+  { id: 4, name: 'Александра Морозова' },
+];
+
+function POSPreview({ role, ...props }) {
+  const [profile, setProfile] = useState(previewCashiers[0]);
+  const [protectedProfile, setProtectedProfile] = useState(null);
+  const [error, setError] = useState(false);
+  const choose = id => {
+    const employee = previewCashiers.find(person => person.id === Number(id));
+    if (employee?.hasPassword) {
+      setError(false);
+      setProtectedProfile(employee);
+    } else setProfile(employee || null);
+  };
+  const close = () => setProtectedProfile(null);
+  return <>
+    <POSPage {...props} currentProfile={profile} readProfile={() => profile} employees={previewCashiers}
+      isWorker={role === 'worker'} ownerName={role === 'admin' ? 'Администратор' : 'Владелец'} onProfileChange={choose} />
+    {protectedProfile && <NavigationDialog title="Пароль кассира" onClose={close}>
+      <form onSubmit={event => {
+        event.preventDefault();
+        if (event.currentTarget.elements.password.value !== 'demo') return setError(true);
+        setProfile(protectedProfile);
+        close();
+      }}>
+        <p className="mb-4 text-sm text-(--text-muted)">Кассир <b>{protectedProfile.name}</b>. В демо введите <b>demo</b>.</p>
+        <input type="password" name="password" autoComplete="off" aria-label="Пароль продавца" placeholder="Пароль"
+          className="sh-password-input" onChange={() => setError(false)} />
+        {error && <p role="alert" className="sh-profile-error">Неверный пароль</p>}
+        <div className="sh-dialog-actions">
+          <button type="button" className="sh-button" onClick={close}>Отмена</button>
+          <button type="submit" className="sh-button workspace-primary">Выбрать кассу</button>
+        </div>
+      </form>
+    </NavigationDialog>}
+  </>;
 }
 
 function ProfilePreview({ scenario }) {

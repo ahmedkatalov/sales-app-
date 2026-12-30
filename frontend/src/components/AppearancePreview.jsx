@@ -63,7 +63,7 @@ export default function AppearancePreview({ device, showStatuses }) {
             <div><span>Капучино × 2</span><b>700 ₽</b></div>
             <div><span>Круассан × 1</span><b>250 ₽</b></div>
             <footer><span>К оплате</span><strong>950 ₽</strong></footer>
-            <label>Способ оплаты<Select aria-label="Оплата в предпросмотре"><option>Банковская карта</option><option>Наличные</option></Select></label>
+            <label>Способ оплаты<Select aria-label="Способ оплаты в предпросмотре"><option>Банковская карта</option><option>Наличные</option></Select></label>
             <button type="button" className="ap-primary" onClick={() => setPaid(true)} disabled={paid}><CreditCard size={16} aria-hidden="true" />{paid ? 'Пример оплачен' : 'Оплатить 950 ₽'}</button>
             <p>Демонстрационный чек</p>
           </article>

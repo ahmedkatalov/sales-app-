@@ -181,7 +181,7 @@ export default function MenuTransferModal({ onClose }) {
           {/* Откуда → куда */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-end">
             <label className="block min-w-0">
-              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-(color:--text-muted)">Откуда (источник)</span>
+              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-(color:--text-muted)">Откуда копировать меню</span>
               <Select value={sourceId} onChange={(e) => setSourceId(Number(e.target.value))} className={selectClass}>
                 {workspaces.map((w) => (
                   <option key={w.dataAccountId} value={w.dataAccountId}>{w.name}{w.isMain ? " · основная" : ""}</option>
@@ -190,7 +190,7 @@ export default function MenuTransferModal({ onClose }) {
             </label>
             <div className="hidden shrink-0 pb-3 text-(color:--text-muted) sm:block"><ArrowRight size={20} strokeWidth={2.4} /></div>
             <label className="block min-w-0">
-              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-(color:--text-muted)">Куда (получатель)</span>
+              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-(color:--text-muted)">Куда скопировать меню</span>
               <Select value={targetId} onChange={(e) => setTargetId(Number(e.target.value))} className={selectClass}>
                 <option value={0}>Выберите точку…</option>
                 {workspaces.filter((w) => w.dataAccountId !== Number(sourceId)).map((w) => (

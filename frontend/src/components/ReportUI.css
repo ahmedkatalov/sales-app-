@@ -170,6 +170,7 @@
   .report-scope { grid-template-columns: minmax(0, 1fr) auto; }
   .report-scope > :first-child { grid-column: 1 / -1; }
   .report-scope > label svg { display: block; color: var(--text-muted); }
+  .report-scope button.ui-select { white-space: normal; overflow-wrap: anywhere; }
   .report-custom:has(input[type="month"]) { grid-template-columns: minmax(0, 1fr); }
 }
 @container report-period (max-width: 24rem) {

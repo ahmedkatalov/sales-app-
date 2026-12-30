@@ -1,7 +1,7 @@
 /* The page controls the width, surface and corner radius. Reserve a consistent
    space for one chevron, including fields in tightly packed filter rows. */
 .ui-select-source[hidden] { display: none !important; }
-.ui-select {
+.ui-select:not(.pos-seller) {
   min-width: 0;
   max-width: 100%;
   color: var(--text);
@@ -17,7 +17,7 @@
   font-weight: 500;
   line-height: 1.35;
 }
-html .ui-select:not(.pos-seller *) {
+html .ui-select:not(.pos-seller) {
   -webkit-appearance: none;
   appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='m5 8 5 5 5-5' stroke='%2397A5B6' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
@@ -29,21 +29,28 @@ html .ui-select:not(.pos-seller *) {
 @media (max-width: 360px) {
   .ui-select { --select-end: 30px; --select-arrow-offset: 6px; }
 }
-html[data-theme="light"] .ui-select:not(.pos-seller *) {
+html[data-theme="light"] .ui-select:not(.pos-seller) {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='m5 8 5 5 5-5' stroke='%23546072' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
 }
 .ui-select:disabled { opacity: .58; cursor: not-allowed; }
 select.ui-select option { background: var(--surface-opaque); color: var(--text); }
 select.ui-select option:disabled { color: var(--text-muted); }
-html body button.ui-select:not(.pos-seller *) {
-  min-height: max(44px, 2.7rem);
-  font-size: max(14px, .875rem) !important;
-  color: var(--text);
-  text-align: start;
+@media (max-width: 760px), (pointer: coarse) {
+  html body button.ui-select:not(.pos-seller) {
+    min-height: max(44px, 2.7rem);
+    font-size: max(14px, .875rem) !important;
+    color: var(--text);
+    text-align: start;
+  }
 }
-html body .ui-select:is(:focus-visible,[aria-expanded="true"]) {
+html body .ui-select:not(.pos-seller):focus-visible {
   outline: 2px solid var(--ui-focus);
   outline-offset: 1px;
+}
+html body button.ui-select:not(.pos-seller)[aria-expanded="true"] {
+  border-color: var(--ui-focus);
+  outline: 1px solid var(--ui-focus);
+  outline-offset: -1px;
 }
 .ui-select[aria-invalid="true"] { border-color: var(--color-rose-400); }
 @media (hover: hover) {
@@ -157,7 +164,18 @@ dialog.ui-picker {
 .ui-picker-options button:enabled:active, .ui-picker-close:active { background: var(--surface-hover); }
 .ui-picker-options button:disabled { color: var(--text-muted); }
 .ui-picker-options button[aria-pressed="true"] { background: var(--brand-soft); font-weight: 620; }
-.ui-picker-options svg { color: var(--ui-accent); flex-shrink: 0; }
+.ui-picker-options > button > svg { color: var(--ui-accent); flex-shrink: 0; }
+.ui-picker-options small {
+  display: flex;
+  align-items: center;
+  gap: .32rem;
+  margin-top: .13rem;
+  color: var(--text-muted);
+  font-size: .79rem;
+  font-weight: 480;
+}
+.ui-picker-options [aria-pressed="true"] small { color: var(--ui-accent); }
+.ui-picker-options button:focus-visible { outline-offset: -2px; }
 .ui-picker-panel p { padding: 1.25rem 1rem; text-align: center; font-size: .9rem; color: var(--text-muted); }
 .ui-picker-panel [role="alert"] { color: var(--color-rose-400); padding-block: .4rem; }
 @media (max-width: 640px), (max-height: 500px) {
@@ -198,7 +216,43 @@ dialog.ui-picker {
   .ui-picker-options { padding-block: 0; }
   .ui-picker-options button { min-height: 44px; padding-block: .4rem; }
 }
+/* A fine pointer gets a compact menu anchored to the field, in the same
+   top layer as the touch picker so scrollable panels cannot crop it. */
+dialog.ui-picker[data-floating] { padding: 0; }
+.ui-picker[data-floating]::backdrop { background: transparent; }
+.ui-picker[data-floating] .ui-picker-panel {
+  position: absolute;
+  top: var(--picker-y);
+  left: var(--picker-left);
+  width: min(calc(100% - 24px), clamp(17rem, var(--picker-width), 32rem));
+  max-height: min(27rem, var(--picker-limit, 100%));
+  border-color: var(--border);
+  border-radius: var(--ui-radius-lg);
+  box-shadow: 0 6px 22px rgb(0 0 0 / .15), 0 1px 3px rgb(0 0 0 / .08);
+}
+.ui-picker[data-floating] .ui-picker-panel[data-searchable] {
+  width: min(calc(100% - 24px), clamp(21rem, var(--picker-width), 32rem));
+  height: 27rem;
+}
+.ui-picker[data-floating] header { padding: .5rem .55rem .5rem 1rem; }
+.ui-picker[data-floating] h2 { font-size: .925rem; font-weight: 650; }
+.ui-picker[data-floating] .ui-picker-close { width: 2rem; height: 2rem; background: transparent; }
+.ui-picker[data-floating] .ui-picker-close svg { width: 1.05rem; }
+.ui-picker[data-floating] .ui-picker-search { margin: 0 .7rem .65rem; min-height: 2.5rem; padding-inline: .65rem; }
+.ui-picker[data-floating] input { min-height: 2.35rem; font-size: .875rem; }
+.ui-picker[data-floating] .ui-picker-options { padding: .4rem; }
+.ui-picker[data-floating] .ui-picker-options button {
+  min-height: 2.55rem;
+  padding: .58rem .6rem;
+  font-size: .9rem;
+  line-height: 1.35;
+}
+.ui-picker[data-floating][data-variant="cashier"] .ui-picker-options button { min-height: 2.85rem; }
+@media (hover: hover) {
+  .ui-picker-close:hover, .ui-picker[data-floating] .ui-picker-close:hover,
+  .ui-picker-options button[aria-pressed="false"]:enabled:hover { background: var(--surface-hover); color: var(--text); }
+}
 @media (forced-colors: active) {
-  html .ui-select:not(.pos-seller *) { appearance: auto; background-image: none !important; }
+  html .ui-select:not(.pos-seller) { appearance: auto; background-image: none !important; }
   .ui-picker-options button[aria-pressed="true"] { outline: 1px solid Highlight; }
 }
