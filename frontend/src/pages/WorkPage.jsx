@@ -1,10 +1,10 @@
 import Select from "../components/Select";
 import WorkspaceHeading from "../components/WorkspaceHeading";
 import "./WorkPage.css";
-import "../components/RecipeFields.css";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { AlertTriangle, ArrowDown, ArrowUp, ChevronRight, LayoutGrid, List, Plus, RotateCcw, Boxes, Check, Copy, EyeOff, FileUp, Lightbulb, MoreHorizontal, Package, PackageX, Pencil, Search, Settings, SlidersHorizontal, Trash2, TrendingDown, TrendingUp, Wallet, X, Zap } from "lucide-react";
+import ProductEditor from "../components/ProductEditor";
+import MenuGroupDialog from "../components/MenuGroupDialog";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, ArrowDown, ArrowUp, ChevronRight, LayoutGrid, List, Plus, RotateCcw, Boxes, Check, Copy, EyeOff, FileUp, MoreHorizontal, Package, PackageX, Pencil, Search, Settings, SlidersHorizontal, Trash2, TrendingDown, TrendingUp, Wallet, X } from "lucide-react";
 import { del, get, post, put, getSession, getCurrentWorkspace } from "../api";
 import Modal from "../components/Modal";
 import MenuTransferModal from "../components/MenuTransferModal";
@@ -14,195 +14,7 @@ import EmptyState from "../components/EmptyState";
 import { TrendSparkline } from "../components/Metrics";
 import { formatMoney, money, num, businessISO, prettyName } from "../utils/format";
 import { catalogSales, catalogSalesPath } from "../utils/catalogSales";
-import { getWarehouseUnitCost } from "../utils/menu";
 import { csvCell, csvNum, downloadCsv } from "../utils/csv";
-import { matchSuggestedIngredient, useIngredientSuggest, useMenuSuggestion } from "../hooks/useIngredientSuggest";
-
-
-// ─── Поиск ингредиента по складу ─────────────────────────────────────────────
-// Выпадающий список рендерится в портал с fixed-позиционированием, чтобы его
-// не обрезал overflow-y-auto тела модалки и он не пропадал. Закрытие — по клику
-// вне поля (а не по onBlur, который закрывал список слишком резко).
-function SmartIngredientInput({ value, onChange, warehouseItems = [], onSelectItem, advisorEnabled }) {
-  const [open, setOpen] = useState(false);
-  const [rect, setRect] = useState(null);
-  const wrapRef = useRef(null);
-  const inputRef = useRef(null);
-
-  // AI-подсказки: общий хук (защита от гонок + кэш).
-  const { suggestions: aiSuggestions, loading: aiLoading } = useIngredientSuggest(open && advisorEnabled ? value : "", warehouseItems);
-
-  const q = (value || "").trim().toLowerCase();
-  const localMatches = q.length >= 1
-    ? warehouseItems.filter((i) => (i.name || "").toLowerCase().includes(q)).slice(0, 6)
-    : [];
-
-  // Объединяем: склад (точное совпадение) + AI-подсказки, без дублей по имени и id
-  const norm = (s) => (s || "").trim().toLowerCase().replace(/\s+/g, " ");
-  const seen = new Set(localMatches.map((m) => norm(m.name)));
-  const seenIds = new Set(localMatches.map((m) => String(m.id)));
-  const merged = [
-    ...localMatches.map((m) => ({ key: "w" + m.id, name: m.name, warehouseId: m.id, sub: `остаток: ${m.quantity} ${m.unit}`, source: "warehouse" })),
-    ...aiSuggestions
-      .filter((s) => {
-        if (!s?.name || seen.has(norm(s.name))) return false;
-        if (s.warehouseId && seenIds.has(String(s.warehouseId))) return false;
-        seen.add(norm(s.name));
-        return true;
-      })
-      .map((s) => ({ key: "ai-" + (s.warehouseId ?? norm(s.name)), name: s.name, warehouseId: s.warehouseId || null, sub: s.hint || (s.warehouseId ? "есть на складе" : "новый ингредиент"), source: s.warehouseId ? "warehouse" : "ai" })),
-  ].slice(0, 7);
-
-  const updateRect = useCallback(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const vv = window.visualViewport;
-    const vh = vv ? vv.height : window.innerHeight;
-    const offsetTop = vv ? vv.offsetTop : 0;
-    const spaceBelow = (offsetTop + vh) - r.bottom - 8;
-    const spaceAbove = r.top - offsetTop - 8;
-    const dropUp = spaceBelow < 220 && spaceAbove > spaceBelow;
-    const maxH = Math.max(140, Math.min(320, dropUp ? spaceAbove : spaceBelow));
-    setRect({
-      left: r.left,
-      width: r.width,
-      dropUp,
-      maxHeight: maxH,
-      top: dropUp ? undefined : r.bottom + 6,
-      bottom: dropUp ? (offsetTop + vh - r.top + 6) : undefined,
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    updateRect();
-    // Коалесим reposition через один кадр rAF — иначе getBoundingClientRect+setState
-    // дёргаются на КАЖДЫЙ пиксель скролла (джанк). Слушатели passive.
-    let raf = 0;
-    const reposition = () => {
-      if (raf) return;
-      raf = requestAnimationFrame(() => { raf = 0; updateRect(); });
-    };
-    const onDown = (e) => {
-      if (wrapRef.current?.contains(e.target)) return;
-      if (e.target.closest?.("[data-ingredient-dropdown]")) return;
-      setOpen(false);
-    };
-    window.addEventListener("scroll", reposition, { capture: true, passive: true });
-    window.addEventListener("resize", reposition, { passive: true });
-    document.addEventListener("mousedown", onDown);
-    if (window.visualViewport) {
-      window.visualViewport.addEventListener("resize", reposition, { passive: true });
-      window.visualViewport.addEventListener("scroll", reposition, { passive: true });
-    }
-    return () => {
-      if (raf) cancelAnimationFrame(raf);
-      window.removeEventListener("scroll", reposition, true);
-      window.removeEventListener("resize", reposition);
-      document.removeEventListener("mousedown", onDown);
-      if (window.visualViewport) {
-        window.visualViewport.removeEventListener("resize", reposition);
-        window.visualViewport.removeEventListener("scroll", reposition);
-      }
-    };
-  }, [open, updateRect]);
-
-  const pick = (s) => {
-    onChange(s.name);             // всегда подставляем правильное название
-    if (s.warehouseId) onSelectItem(s.warehouseId); // и привязываем к складу, если есть
-    setOpen(false);
-  };
-
-  return (
-    <div className="relative" ref={wrapRef}>
-      <input
-        ref={inputRef}
-        type="text" value={value}
-        onChange={(e) => { onChange(e.target.value); setOpen(true); }}
-        onFocus={() => setOpen(true)}
-        placeholder="Найти ингредиент или ввести название"
-        aria-label="Название ингредиента"
-        className="w-full rounded-[var(--ui-radius)] border border-(--border) bg-(--ui-field) py-2.5 px-4 text-sm font-medium text-(color:--text) placeholder:text-(color:--text-muted) focus:border-(--ui-accent)"
-      />
-      {aiLoading && <span className="absolute right-3 top-3"><span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-(--border) border-t-(--ui-accent)" /></span>}
-      {open && merged.length > 0 && rect && createPortal(
-        <div
-          data-ingredient-dropdown
-          style={{ position: "fixed", left: rect.left, width: rect.width, zIndex: 80, maxHeight: rect.maxHeight, overflowY: "auto", ...(rect.dropUp ? { bottom: rect.bottom } : { top: rect.top }) }}
-          className="overflow-hidden rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface-opaque)"
-        >
-          {merged.map((s) => (
-            <button key={s.key} type="button"
-              onMouseDown={(e) => { e.preventDefault(); pick(s); }}
-              className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-(--surface-hover)">
-              {s.source === "warehouse" ? <Package size={16} className="text-(color:--text-muted)" /> : <Search size={16} className="text-(color:--text-muted)" />}
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-(color:--text)">{s.name}</p>
-                <p className="truncate text-xs text-(color:--text-muted)">{s.sub}</p>
-              </div>
-            </button>
-          ))}
-        </div>,
-        document.body
-      )}
-    </div>
-  );
-}
-
-const UNIT_OPTIONS = [
-  { value: "g", label: "г" },
-  { value: "ml", label: "мл" },
-  { value: "pcs", label: "шт" },
-  { value: "kg", label: "кг" },
-  { value: "l", label: "л" },
-];
-
-// Приводим количество ингредиента в рецепте к единице хранения склада — ТОЧНО как бэкенд
-// (convertRecipeToStorage): конвертация кг/л → г/мл, штучная упаковка (packagingQuantity)
-// и запас на потери (lossPercent). Раньше предпросмотр себестоимости на кассе/в товарах
-// не учитывал потери и упаковку и занижал реальную себестоимость.
-const toStorageQty = (qty, inputUnit, storageUnit, packagingQuantity = 0, lossPercent = 0) => {
-  const pack = Number(packagingQuantity) || 0;
-  const loss = Number(lossPercent) || 0;
-  const piece = ["pcs", "bottle", "pack", "box"];
-
-  let from = inputUnit || storageUnit;
-  let converted = qty;
-
-  // нормализация кг→г, л→мл (единица хранения на складе — базовая: г/мл/шт)
-  if (from === "kg") { converted = qty * 1000; from = "g"; }
-  else if (from === "l") { converted = qty * 1000; from = "ml"; }
-  else if (from === "g" && storageUnit === "kg") { converted = qty / 1000; from = "kg"; }
-  else if (from === "ml" && storageUnit === "l") { converted = qty / 1000; from = "l"; }
-
-  const perOne = pack > 1 ? pack : 1; // если упаковка не задана — бэкенд угадывает; тут оставляем 1
-  if (from === storageUnit) {
-    // единицы совпадают
-  } else if (piece.includes(from) && (storageUnit === "g" || storageUnit === "ml")) {
-    converted = converted * perOne;
-  } else if (piece.includes(storageUnit) && (from === "g" || from === "ml")) {
-    converted = perOne > 0 ? converted / perOne : converted;
-  }
-
-  if (loss > 0) converted = converted * (1 + loss / 100); // запас на потери
-  return converted;
-};
-
-// Штучная конвертация (шт↔г/мл) без заданной упаковки: фронт точно посчитать не может —
-// бэкенд угадывает грамм/мл по имени (guessOnePieceToBase). В таких строках не показываем
-// числовое превью себестоимости и не подставляем заниженное авто-значение в поле cost.
-const needsBackendGuess = (inputUnit, storageUnit, packagingQuantity = 0) => {
-  const piece = ["pcs", "bottle", "pack", "box"];
-  const pack = Number(packagingQuantity) || 0;
-  let from = inputUnit || storageUnit;
-  if (from === "kg") from = "g";
-  else if (from === "l") from = "ml";
-  const su = storageUnit === "kg" ? "g" : storageUnit === "l" ? "ml" : storageUnit;
-  const cross = (piece.includes(from) && (su === "g" || su === "ml")) || (piece.includes(su) && (from === "g" || from === "ml"));
-  return cross && pack <= 1;
-};
-// ─────────────────────────────────────────────────────────────────────────────
 
 // ── P&L-пороги и тон прибыльности ─────────────────────────────────────
 const MARGIN_GOOD = 55;
@@ -305,21 +117,14 @@ export default function WorkPage() {
 
   const [filterModal, setFilterModal] = useState(false);
   const [structureModal, setStructureModal] = useState(false);
-  const [typeModal, setTypeModal] = useState(false);
-  const [folderModal, setFolderModal] = useState(false);
+  const [groupDialog, setGroupDialog] = useState(null);
   // Переименование типа/папки: { kind: "type"|"folder", id, name }.
   const [renaming, setRenaming] = useState(null);
   const [renameBusy, setRenameBusy] = useState(false);
-  const [productModal, setProductModal] = useState(false);
-  const { aiSuggestion, aiSuggestionLoading, setSuggestionName } = useMenuSuggestion(productModal);
-  const [aiAdvisorEnabled, setAiAdvisorEnabled] = useState(true);
+  const [editor, setEditor] = useState(null);
   const [importModal, setImportModal] = useState(false);
   const [transferModal, setTransferModal] = useState(false);
   const isOwner = (getSession()?.role || "") === "owner";
-  const [editModal, setEditModal] = useState(false);
-  const [editProduct, setEditProduct] = useState(null);
-  const [editRecipe, setEditRecipe] = useState([]);
-  const [editCostMode, setEditCostMode] = useState("auto"); // auto | manual
 
   // Сортировка и быстрые фильтры-проблемы (P&L-редизайн списка).
   const [sortKey, setSortKey] = useState("profit"); // profit | margin | qty | revenue | name
@@ -329,25 +134,7 @@ export default function WorkPage() {
   const [initialLoading, setInitialLoading] = useState(true);
   const [moreOpen, setMoreOpen] = useState(false);   // меню «Ещё» (вторичные действия)
 
-  const [newTypeName, setNewTypeName] = useState("");
-  const [newFolderName, setNewFolderName] = useState("");
-  // Быстрое создание тип/папки прямо в форме товара (не выходя из неё)
-  const [showNewType, setShowNewType] = useState(false);
-  const [showNewFolder, setShowNewFolder] = useState(false);
-  const [quickName, setQuickName] = useState("");
-  const [productForm, setProductForm] = useState({
-    name: "",
-    cost: "",
-    price: "",
-    isExtra: false,
-    hidden: false,
-  });
-  const [recipe, setRecipe] = useState([]);
   const [error, setError] = useState("");
-
-  // Safe array guards
-  const safe_recipe = Array.isArray(recipe) ? recipe : [];
-
 
   const loadingRef = useRef(false); // идёт ли загрузка (чтобы не наслаивать тики)
   const loadSeqRef = useRef(0);     // защита от гонки: устаревший ответ не затирает свежий
@@ -439,8 +226,8 @@ export default function WorkPage() {
 
   // Держим modalOpenRef в актуальном состоянии — замыкание интервала читает его через ref.
   useEffect(() => {
-    modalOpenRef.current = productModal || editModal || importModal;
-  }, [productModal, editModal, importModal]);
+    modalOpenRef.current = !!editor || importModal;
+  }, [editor, importModal]);
 
   const safeTypes = Array.isArray(types) ? types : [];
   const safeFolders = Array.isArray(folders) ? folders : [];
@@ -453,17 +240,6 @@ export default function WorkPage() {
   const typeFolders = safeFolders.filter(
     (f) => String(f.typeId || "") === String(selectedTypeId)
   );
-
-  // Папки выбранного в модалке «Редактировать» типа (отдельно от фильтра страницы)
-  const editTypeFolders = editProduct
-    ? safeFolders.filter((f) => String(f.typeId || "") === String(editProduct.typeId || ""))
-    : [];
-  // Если товар уже лежал в папке (и это не доп. товар) — папку нельзя «обнулить»:
-  // при смене типа нужно выбрать папку нового типа.
-  const editFolderRequired =
-    !!editProduct &&
-    !editProduct.isExtra &&
-    Number((Array.isArray(products) ? products : []).find((x) => String(x.id) === String(editProduct.id))?.categoryId) > 0;
 
   const selectedFolder = safeFolders.find(
     (f) => String(f.id) === String(selectedFolderId)
@@ -597,28 +373,26 @@ export default function WorkPage() {
     }, { quantity: 0, cost: 0, revenue: 0, cleanProfit: 0 }),
   [displayRows]);
 
-  const createType = async () => {
-    setError("");
+  const addGroup = (kind, created) => {
+    const setItems = kind === "type" ? setTypes : setFolders;
+    setItems(items => [...items, created]);
+    delete sigRef.current[kind === "type" ? "types" : "folders"];
+  };
 
-    if (!newTypeName.trim()) {
-      return setError("Введите раздел: например Бар или Кухня");
-    }
-
-    const created = await post("/product-types", {
-      name: newTypeName.trim(),
-    });
-
-    setTypeModal(false);
-    setNewTypeName("");
-    await load();
-    setSelectedTypeId(String(created.id));
+  const closeStructure = () => {
+    if (renameBusy) return;
+    setRenaming(null);
+    setStructureModal(false);
+  };
+  const returnToStructure = () => {
+    setGroupDialog(null);
     setStructureModal(true);
   };
 
   // Переименовать раздел или папку (inline в «Разделы и категории»).
   const startRename = (kind, item) => setRenaming({ kind, id: item.id, name: item.name });
   const saveRename = async () => {
-    if (!renaming) return;
+    if (!renaming || renameBusy) return;
     const name = String(renaming.name || "").trim();
     if (!name) { window.notify?.("Введите название", "error"); return; }
     setRenameBusy(true);
@@ -626,6 +400,7 @@ export default function WorkPage() {
       const url = renaming.kind === "type" ? `/product-types/${renaming.id}` : `/product-categories/${renaming.id}`;
       await put(url, { name });
       setRenaming(null);
+      delete sigRef.current.products;
       await load();
       window.notify?.(renaming.kind === "type" ? "Раздел переименован" : "Категория переименована", "success");
     } catch (e) {
@@ -635,298 +410,39 @@ export default function WorkPage() {
     }
   };
 
-  const createFolder = async () => {
-    setError("");
+  const openProductModal = () => setEditor({ mode: "create" });
+  const duplicateProduct = product => setEditor({ mode: "duplicate", product });
+  const openEditProduct = product => setEditor({ mode: "edit", product });
+  const saveProduct = async payload => {
+    const editing = editor.mode === "edit";
+    if (editing) await put(`/menu-products/${editor.product.id}`, payload);
+    else await post("/menu-products", payload);
 
-    if (!selectedTypeId) return setError("Сначала создайте и выберите раздел");
-    if (!newFolderName.trim()) return setError("Введите название категории");
-
-    const created = await post("/product-categories", {
-      name: newFolderName.trim(),
-      typeId: Number(selectedTypeId),
-    });
-
-    setFolderModal(false);
-    setNewFolderName("");
-    await load();
-    setSelectedFolderId(String(created.id));
-    setStructureModal(true);
-  };
-
-  const recipeCost = useMemo(() => {
-    return safe_recipe.reduce((sum, row) => {
-      const warehouseItem = safeWarehouseItems.find(
-        (item) => String(item.id) === String(row.warehouseItemId)
-      );
-      if (!warehouseItem) return sum;
-      // Штучную конвертацию без упаковки фронт точно не посчитает — не занижаем авто-cost,
-      // бэкенд досчитает после сохранения (превью строки покажет пометку).
-      if (needsBackendGuess(row.quantityUnit || warehouseItem.unit, warehouseItem.unit, num(warehouseItem.packagingQuantity))) return sum;
-      const storageQty = toStorageQty(num(row.quantity), row.quantityUnit || warehouseItem.unit, warehouseItem.unit, num(warehouseItem.packagingQuantity), num(warehouseItem.lossPercent));
-      return sum + storageQty * getWarehouseUnitCost(warehouseItem);
-    }, 0);
-  }, [recipe, warehouseItems]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    // Перезаписываем cost только когда есть реальная посчитанная себестоимость (>0).
-    // Иначе состав, целиком набранный вручную (AI, ещё не на складе), даёт recipeCost=0 —
-    // и обнулять/блокировать ручной ввод нельзя.
-    if (recipeCost > 0) {
-      setProductForm((p) => ({
-        ...p,
-        cost: String(recipeCost.toFixed(2)),
-      }));
+    setEditor(null);
+    window.notify?.(editing ? "Товар обновлён" : "Товар создан", "success");
+    // A category, selling option or recipe can change without affecting the price.
+    delete sigRef.current.products;
+    if (!editing) {
+      const folder = safeFolders.find(f => Number(f.id) === payload.categoryId);
+      if (selectedTypeId) setSelectedTypeId(String(folder?.typeId || ""));
+      if (selectedFolderId) setSelectedFolderId(String(folder?.id || ""));
     }
-  }, [recipeCost]);
-
-  const applyAiSuggestionWork = () => {
-    if (!aiSuggestion) return;
-    setProductForm(p => ({
-      ...p,
-      name: aiSuggestion.displayName || p.name,
-      price: p.price || String(aiSuggestion.typicalPrice || ""),
-      cost: p.cost || String(aiSuggestion.estimatedCost || ""),
-    }));
-    const rows = (aiSuggestion.ingredients || []).map(ing => {
-      const found = matchSuggestedIngredient(ing, safeWarehouseItems);
-      return {
-        warehouseItemId: found ? String(found.id) : "",
-        ingredientName: ing.name,
-        quantity: String(ing.quantity),
-        quantityUnit: ing.unit === "мл" ? "ml" : ing.unit === "г" ? "g" : "pcs",
-        mode: found ? "warehouse" : "manual",
-      };
-    });
-    if (rows.length) setRecipe(rows);
-    setSuggestionName("");
+    await load().catch(() => setError("Товар сохранён. Обновите страницу для загрузки каталога."));
   };
 
-  const openProductModal = () => {
-    setSuggestionName("");
-    setError("");
-    setProductForm({ name: "", cost: "", price: "", isExtra: false, hidden: false });
-    setRecipe([]);
-    setShowNewType(false);
-    setShowNewFolder(false);
-    setQuickName("");
-    setProductModal(true);
-  };
-
-  // Создать тип прямо в форме товара — без выхода в «Разделы и категории»
-  const quickCreateType = async () => {
-    const name = quickName.trim();
-    if (!name) return;
+  const deleting = useRef(false);
+  const deleteProduct = async id => {
+    if (deleting.current || !confirm("Удалить товар?")) return;
+    deleting.current = true;
     try {
-      const created = await post("/product-types", { name });
-      await load();
-      setSelectedTypeId(String(created.id));
-      setSelectedFolderId("");
-      setShowNewType(false);
-      setQuickName("");
-      setError("");
-    } catch (e) { setError(e?.message || "Не удалось создать раздел"); }
-  };
-
-  // Создать папку прямо в форме товара
-  const quickCreateFolder = async () => {
-    if (!selectedTypeId) { setError("Сначала выберите раздел"); return; }
-    const name = quickName.trim();
-    if (!name) return;
-    try {
-      const created = await post("/product-categories", { name, typeId: Number(selectedTypeId) });
-      await load();
-      setSelectedFolderId(String(created.id));
-      setShowNewFolder(false);
-      setQuickName("");
-      setError("");
-    } catch (e) { setError(e?.message || "Не удалось создать категорию"); }
-  };
-
-  // Дублировать товар: открыть форму создания, заполненную данными существующего
-  const duplicateProduct = (p) => {
-    setSuggestionName("");
-    setError("");
-    setShowNewType(false);
-    setShowNewFolder(false);
-    setQuickName("");
-    if (p.typeId) setSelectedTypeId(String(p.typeId));
-    if (p.categoryId) setSelectedFolderId(String(p.categoryId));
-    setProductForm({
-      name: p.name ? `${p.name} (копия)` : "",
-      cost: String(p.cost || ""),
-      price: String(p.price || ""),
-      isExtra: !!p.isExtra,
-      hidden: false,
-    });
-    const rows = (Array.isArray(p.recipe) ? p.recipe : []).map((r) => ({
-      warehouseItemId: r.warehouseItemId || r.warehouse_item_id || "",
-      ingredientName: r.ingredientName || r.itemName || r.item_name || "",
-      quantity: String(r.quantity || ""),
-      quantityUnit: r.quantityUnit || r.quantity_unit || r.unit || "g",
-      mode: (r.warehouseItemId || r.warehouse_item_id) ? "warehouse" : "manual",
-    }));
-    setRecipe(rows);
-    setProductModal(true);
-  };
-
-  const addRecipeRow = (mode = "warehouse") => {
-    setRecipe((rows) => [
-      ...rows,
-      { warehouseItemId: "", ingredientName: "", quantity: "", quantityUnit: "g", mode },
-    ]);
-  };
-
-  const updateRecipeRow = (index, key, value) => {
-    setRecipe((rows) =>
-      rows.map((row, i) => (i === index ? { ...row, [key]: value } : row))
-    );
-  };
-
-  const removeRecipeRow = (index) => {
-    setRecipe((rows) => rows.filter((_, i) => i !== index));
-  };
-
-  // Защита сохранения позиции меню: не даём двойной запрос (дубли) + показываем ошибку.
-  const [saving, setSaving] = useState(false);
-  const savingRef = useRef(false);
-  const guardedSave = async (fn) => {
-    if (savingRef.current) return;
-    savingRef.current = true;
-    setSaving(true);
-    try { await fn(); }
-    catch (e) { setError(e?.message || "Не удалось сохранить. Попробуйте снова."); }
-    finally { savingRef.current = false; setSaving(false); }
-  };
-
-  const createProduct = async () => {
-    setError("");
-
-    if (!selectedFolderId && !productForm.isExtra) return setError("Сначала выберите папку/раздел");
-    if (!productForm.name.trim()) return setError("Введите название товара");
-
-    // Строка с выбранным ингредиентом, но без валидного количества, тихо выпадала при
-    // фильтрации ниже — блокируем сохранение с адресным сообщением.
-    const badRows = recipe.filter((row) => (row.warehouseItemId || row.ingredientName) && num(row.quantity) <= 0);
-    if (badRows.length) {
-      const nm = badRows[0].ingredientName || safeWarehouseItems.find(w => String(w.id) === String(badRows[0].warehouseItemId))?.name || "ингредиент";
-      return setError(`У «${nm}» не указано количество (или ≤ 0) — заполните или удалите строку`);
-    }
-
-    const cleanRecipe = recipe
-      .filter((row) => (row.warehouseItemId || row.ingredientName) && num(row.quantity) > 0)
-      .map((row) => {
-        const wItem = safeWarehouseItems.find(w => String(w.id) === String(row.warehouseItemId));
-        const unit = row.quantityUnit || wItem?.unit || "g";
-        return {
-          warehouseItemId: Number(row.warehouseItemId) || 0,
-          warehouse_item_id: Number(row.warehouseItemId) || 0,
-          ingredientName: row.ingredientName || wItem?.name || "",
-          itemName: row.ingredientName || wItem?.name || "",
-          quantity: num(row.quantity),
-          quantityUnit: unit,
-          quantity_unit: unit,
-        };
-      });
-
-    await guardedSave(async () => {
-      await post("/menu-products", {
-        categoryId: Number(selectedFolderId) || 0,
-        name: productForm.name.trim(),
-        cost: recipeCost > 0 ? recipeCost : num(productForm.cost),
-        price: num(productForm.price),
-        isExtra: !!productForm.isExtra,
-        hidden: !!productForm.hidden,
-        recipe: cleanRecipe,
-      });
-      setProductModal(false);
-      setProductForm({ name: "", cost: "", price: "", isExtra: false, hidden: false });
-      setRecipe([]);
-      await load();
-    });
-  };
-
-  const deleteProduct = async (id) => {
-    if (!confirm("Удалить товар?")) return;
-    // Через guardedSave — как остальные мутации: ловим ошибку del/load в баннер и
-    // блокируем повторные тапы. Иначе провал удаления был молчаливым, а 5-секундный
-    // поллинг возвращал «удалённый» товар обратно.
-    await guardedSave(async () => {
       await del(`/menu-products/${id}`);
       await load();
       window.notify?.("Товар удалён");
-    });
-  };
-
-  const openEditProduct = (p) => {
-    setEditProduct({ ...p, cost: String(p.cost || ""), price: String(p.price || "") });
-    const recipeRows = (p.recipe || []).map(r => ({
-      warehouseItemId: r.warehouseItemId || r.warehouse_item_id || "",
-      ingredientName: r.ingredientName || r.itemName || r.item_name || "",
-      quantity: String(r.quantity || ""),
-      quantityUnit: r.quantityUnit || r.quantity_unit || r.unit || "g",
-      mode: (r.warehouseItemId || r.warehouse_item_id) ? "warehouse" : "manual",
-    }));
-    setEditRecipe(recipeRows);
-    setEditCostMode(recipeRows.length > 0 ? "auto" : "manual");
-    setEditModal(true);
-  };
-
-  const saveEditProduct = async () => {
-    if (!editProduct) return;
-    setError("");
-    if (editFolderRequired && !Number(editProduct.categoryId)) {
-      setError("Выберите категорию для товара");
-      return;
+    } catch (e) {
+      setError(e?.message || "Не удалось удалить товар. Попробуйте снова.");
+    } finally {
+      deleting.current = false;
     }
-    // Строка с ингредиентом, но без валидного количества, тихо выпадала при фильтрации —
-    // тогда сырьё не списывалось со склада, а себестоимость занижалась. Блокируем сохранение.
-    const badRows = editRecipe.filter(r => (r.warehouseItemId || r.ingredientName) && num(r.quantity) <= 0);
-    if (badRows.length) {
-      const nm = badRows[0].ingredientName || safeWarehouseItems.find(w => String(w.id) === String(badRows[0].warehouseItemId))?.name || "ингредиент";
-      setError(`У «${nm}» не указано количество (или ≤ 0) — заполните или удалите строку`);
-      return;
-    }
-    const cleanRecipe = editRecipe
-      .filter(r => (r.warehouseItemId || r.ingredientName) && num(r.quantity) > 0)
-      .map(r => ({
-        warehouseItemId: Number(r.warehouseItemId) || 0,
-        warehouse_item_id: Number(r.warehouseItemId) || 0,
-        ingredientName: r.ingredientName || "",
-        itemName: r.ingredientName || "",
-        quantity: num(r.quantity),
-        quantityUnit: r.quantityUnit || "g",
-        quantity_unit: r.quantityUnit || "g",
-      }));
-    const autoCost = editCostMode === "auto" && cleanRecipe.length > 0
-      ? cleanRecipe.reduce((sum, r) => {
-          const item = safeWarehouseItems.find(w => String(w.id) === String(r.warehouseItemId));
-          if (!item) return sum;
-          const storageQty = toStorageQty(num(r.quantity), r.quantityUnit || item.unit, item.unit, num(item.packagingQuantity), num(item.lossPercent));
-          return sum + storageQty * getWarehouseUnitCost(item);
-        }, 0)
-      : null;
-    await guardedSave(async () => {
-      await put(`/menu-products/${editProduct.id}`, {
-        ...editProduct,
-        cost: autoCost !== null && autoCost > 0 ? autoCost : num(editProduct.cost),
-        price: num(editProduct.price),
-        categoryId: Number(editProduct.categoryId) || 0,
-        costMode: editCostMode,
-        recipe: cleanRecipe,
-      });
-      setEditModal(false);
-      await load();
-    });
-  };
-
-  const updateEditRecipeRow = (index, key, value) => {
-    setEditRecipe(rows => rows.map((r, i) => i === index ? { ...r, [key]: value } : r));
-  };
-  const removeEditRecipeRow = (index) => {
-    setEditRecipe(rows => rows.filter((_, i) => i !== index));
-  };
-  const addEditRecipeRow = (mode = "warehouse") => {
-    setEditRecipe(rows => [...rows, { warehouseItemId: "", ingredientName: "", quantity: "", quantityUnit: "g", mode }]);
   };
 
   const exportExcel = () => {
@@ -1235,191 +751,87 @@ export default function WorkPage() {
 
 
       {filterModal && (
-        <Modal title="Фильтр товаров" onClose={() => setFilterModal(false)}>
-          <div className="space-y-3">
-            <label className="block">
-              <span className="mb-2 block text-sm font-semibold text-(color:--text-muted)">
-                Раздел меню
-              </span>
-              <Select
-                value={selectedTypeId}
-                onChange={(e) => setSelectedTypeId(e.target.value)}
-                className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) w-full"
-              >
+        <Modal title="Фильтр товаров" legacyLight={false} onClose={() => setFilterModal(false)}
+          footer={<div className="catalog-group-actions">
+            <button type="button" className="catalog-button" onClick={resetCatalogFilters}>Сбросить</button>
+            <button type="button" className="catalog-button workspace-primary" onClick={() => setFilterModal(false)}>Показать</button>
+          </div>}>
+          <div className="catalog-filter-fields">
+            <label className="product-field">Раздел меню
+              <Select value={selectedTypeId} onChange={e => setSelectedTypeId(e.target.value)} className="catalog-filter-input">
                 <option value="">Все разделы</option>
-                {safeTypes.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
+                {safeTypes.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
               </Select>
             </label>
-
-            <label className="block">
-              <span className="mb-2 block text-sm font-semibold text-(color:--text-muted)">
-                Категория меню
-              </span>
-              <Select
-                value={selectedFolderId}
-                onChange={(e) => setSelectedFolderId(e.target.value)}
-                className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) w-full"
-              >
+            <label className="product-field">Категория
+              <Select value={selectedFolderId} className="catalog-filter-input" onChange={e => {
+                const folder = safeFolders.find(item => String(item.id) === e.target.value);
+                if (folder) setSelectedTypeId(String(folder.typeId));
+                setSelectedFolderId(e.target.value);
+              }}>
                 <option value="">Все категории</option>
-                {typeFolders.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
+                {(selectedTypeId ? typeFolders : safeFolders).map(folder => (
+                  <option key={folder.id} value={folder.id}>
+                    {selectedTypeId ? folder.name : [safeTypes.find(t => t.id === folder.typeId)?.name, folder.name].filter(Boolean).join(" · ")}
                   </option>
                 ))}
               </Select>
             </label>
-          </div>
-
-          <div className="mt-6 flex gap-3">
-            <button
-              onClick={() => {
-                setSelectedTypeId("");
-                setSelectedFolderId("");
-                setSearch("");
-                setProblemFilter("all");
-              }}
-              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) flex-1"
-            >
-              Сбросить
-            </button>
-
-            <button
-              onClick={() => setFilterModal(false)}
-              className="rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 py-3 font-semibold text-(color:--ui-primary-ink) transition flex-1"
-            >
-              Показать
-            </button>
           </div>
         </Modal>
       )}
 
       {structureModal && (
-        <Modal title="Разделы и категории" wide onClose={() => setStructureModal(false)}>
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="rounded-[var(--ui-radius-lg)] border border-(--border) p-4">
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <h3 className="text-xl font-semibold">Разделы</h3>
-                <button
-                  onClick={() => {
-                    setStructureModal(false);
-                    setTypeModal(true);
-                  }}
-                  className="font-semibold text-(color:--ui-accent)"
-                >
-                  + раздел
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                {safeTypes.map((t) => {
-                  const isEditing = renaming?.kind === "type" && renaming.id === t.id;
-                  const active = String(selectedTypeId) === String(t.id);
-                  return (
-                    <div key={t.id} className={`flex items-center gap-1.5 rounded-[var(--ui-radius-lg)] px-2 ${active ? "bg-(--ui-field)" : "bg-(--ui-field)"}`}>
-                      {isEditing ? (
-                        <>
-                          <input autoFocus value={renaming.name}
-                            onChange={(e) => setRenaming((p) => ({ ...p, name: e.target.value }))}
-                            onKeyDown={(e) => { if (e.key === "Enter") saveRename(); if (e.key === "Escape") setRenaming(null); }}
-                            className="min-w-0 flex-1 rounded-[var(--ui-radius)] border border-(--border) bg-(--ui-field) px-3 py-3 font-semibold text-(color:--text) outline-none" />
-                          <button onClick={saveRename} disabled={renameBusy} aria-label="Сохранить" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-primary-bg) text-(color:--ui-primary-ink) disabled:opacity-50"><Check size={18} strokeWidth={2.6} /></button>
-                          <button onClick={() => setRenaming(null)} aria-label="Отмена" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-field) text-(color:--text-muted)"><X size={18} strokeWidth={2.6} /></button>
-                        </>
-                      ) : (
-                        <>
-                          <button onClick={() => setSelectedTypeId(String(t.id))} className={`min-w-0 flex-1 truncate rounded-[var(--ui-radius)] px-2 py-3 text-left font-semibold ${active ? "text-(color:--text)" : "text-(color:--text)"}`}>{t.name}</button>
-                          <button onClick={() => startRename("type", t)} aria-label="Переименовать раздел" title="Переименовать" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--ui-radius)] text-(color:--text-muted) transition hover:bg-(--surface-hover) hover:text-(color:--ui-accent)"><Pencil size={16} strokeWidth={2.4} /></button>
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
-
-                {!safeTypes.length && (
-                  <p className="text-(color:--text-muted)">
-                    Пока нет разделов. Создайте «Бар» или «Кухня».
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="rounded-[var(--ui-radius-lg)] border border-(--border) p-4">
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-xl font-semibold">Категории</h3>
-                  <p className="text-sm text-(color:--text-muted)">
-                    для раздела: {selectedType?.name || "не выбран"}
-                  </p>
-                </div>
-
-                <button
-                  onClick={() => {
-                    setStructureModal(false);
-                    setFolderModal(true);
-                  }}
-                  className="font-semibold text-(color:--ui-accent)"
-                >
-                  + категория
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                {typeFolders.map((f) => {
-                  const isEditing = renaming?.kind === "folder" && renaming.id === f.id;
-                  const active = String(selectedFolderId) === String(f.id);
-                  return (
-                    <div key={f.id} className={`flex items-center gap-1.5 rounded-[var(--ui-radius-lg)] px-2 ${active ? "bg-(--ui-field)" : "bg-(--ui-field)"}`}>
-                      {isEditing ? (
-                        <>
-                          <input autoFocus value={renaming.name}
-                            onChange={(e) => setRenaming((p) => ({ ...p, name: e.target.value }))}
-                            onKeyDown={(e) => { if (e.key === "Enter") saveRename(); if (e.key === "Escape") setRenaming(null); }}
-                            className="min-w-0 flex-1 rounded-[var(--ui-radius)] border border-(--border) bg-(--ui-field) px-3 py-3 font-semibold text-(color:--text) outline-none" />
-                          <button onClick={saveRename} disabled={renameBusy} aria-label="Сохранить" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-primary-bg) text-(color:--ui-primary-ink) disabled:opacity-50"><Check size={18} strokeWidth={2.6} /></button>
-                          <button onClick={() => setRenaming(null)} aria-label="Отмена" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-field) text-(color:--text-muted)"><X size={18} strokeWidth={2.6} /></button>
-                        </>
-                      ) : (
-                        <>
-                          <button onClick={() => setSelectedFolderId(String(f.id))} className={`min-w-0 flex-1 truncate rounded-[var(--ui-radius)] px-2 py-3 text-left font-semibold ${active ? "text-(color:--text)" : "text-(color:--text)"}`}>{f.name}</button>
-                          <button onClick={() => startRename("folder", f)} aria-label="Переименовать категорию" title="Переименовать" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--ui-radius)] text-(color:--text-muted) transition hover:bg-(--surface-hover) hover:text-(color:--ui-accent)"><Pencil size={16} strokeWidth={2.4} /></button>
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
-
-                {selectedTypeId && !typeFolders.length && (
-                  <p className="text-(color:--text-muted)">В этом разделе ещё нет категорий.</p>
-                )}
-
-                {!selectedTypeId && (
-                  <p className="text-(color:--text-muted)">Сначала выберите раздел слева.</p>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-6 flex gap-3">
-            <button
-              onClick={() => setStructureModal(false)}
-              className="rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 py-3 font-semibold text-(color:--ui-primary-ink) transition flex-1"
-            >
-              Готово
-            </button>
-
-            <button
-              onClick={() => {
-                setStructureModal(false);
-                openProductModal();
-              }}
-              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) flex-1"
-            >
-              + Товар
-            </button>
+        <Modal title="Разделы и категории" wide legacyLight={false} onClose={closeStructure}
+          footer={<div className="catalog-group-actions">
+            <button type="button" className="catalog-button" disabled={renameBusy} onClick={() => { closeStructure(); openProductModal(); }}><Plus size={16}/>Товар</button>
+            <button type="button" className="catalog-button workspace-primary" disabled={renameBusy} onClick={closeStructure}>Готово</button>
+          </div>}>
+          <div className="catalog-groups">
+            {["type", "folder"].map(kind => {
+              const section = kind === "type";
+              const list = section ? safeTypes : typeFolders;
+              const selectedId = section ? selectedTypeId : selectedFolderId;
+              const select = section ? setSelectedTypeId : setSelectedFolderId;
+              const title = section ? "Разделы" : "Категории";
+              const object = section ? "раздел" : "категорию";
+              return (
+                <section key={kind}>
+                  <header>
+                    <h3>{title}</h3>
+                    <button type="button" disabled={renameBusy} aria-label={"Создать " + object}
+                      onClick={() => { closeStructure(); setGroupDialog(kind); }}>
+                      <Plus size={16}/>Создать
+                    </button>
+                  </header>
+                  {!section && selectedType && <small>{selectedType.name}</small>}
+                  {list.map(item => {
+                    const active = selectedId === String(item.id);
+                    const editing = renaming?.kind === kind && renaming.id === item.id;
+                    return <div key={item.id} className="catalog-group" data-active={active}>
+                      {editing ? <>
+                        <input autoFocus aria-label="Новое название" disabled={renameBusy} value={renaming.name}
+                          onChange={e => setRenaming(prev => ({ ...prev, name: e.target.value }))}
+                          onKeyDown={e => {
+                            if (e.key === "Enter") saveRename();
+                            if (e.key === "Escape") { e.stopPropagation(); setRenaming(null); }
+                          }}/>
+                        <button type="button" onClick={saveRename} disabled={renameBusy || !renaming.name.trim()} aria-label="Сохранить"><Check size={18}/></button>
+                        <button type="button" onClick={() => setRenaming(null)} disabled={renameBusy} aria-label="Отмена"><X size={18}/></button>
+                      </> : <>
+                        <button type="button" onClick={() => select(String(item.id))} aria-pressed={active} disabled={renameBusy}>
+                          <span>{item.name}</span>{active && <Check size={16}/>}
+                        </button>
+                        <button type="button" onClick={() => startRename(kind, item)} disabled={renameBusy} aria-label={"Переименовать " + object + " «" + item.name + "»"}>
+                          <Pencil size={16}/>
+                        </button>
+                      </>}
+                    </div>;
+                  })}
+                  {!list.length && <p>{section ? "Создайте первый раздел меню." : selectedType ? "В этом разделе пока нет категорий." : "Выберите раздел, чтобы увидеть его категории."}</p>}
+                </section>
+              );
+            })}
           </div>
         </Modal>
       )}
@@ -1437,609 +849,21 @@ export default function WorkPage() {
         />
       )}
 
-      {typeModal && (
-        <Modal title="Новый раздел" onClose={() => { setTypeModal(false); setStructureModal(true); }}>
-          <input
-            value={newTypeName}
-            onChange={(e) => setNewTypeName(e.target.value)}
-            placeholder="Например: Бар, Кухня"
-            className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) w-full"
-          />
-
-          <div className="mt-6 flex gap-3">
-            <button
-              onClick={() => {
-                setTypeModal(false);
-                setStructureModal(true);
-              }}
-              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) flex-1"
-            >
-              Отмена
-            </button>
-
-            <button onClick={createType} className="rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 py-3 font-semibold text-(color:--ui-primary-ink) transition flex-1">
-              Создать
-            </button>
-          </div>
-        </Modal>
+      {groupDialog && (
+        <MenuGroupDialog kind={groupDialog} types={safeTypes} initialTypeId={selectedTypeId}
+          onGroupAdded={addGroup} onClose={returnToStructure}
+          onComplete={item => {
+            const folder = groupDialog === "folder";
+            setSelectedTypeId(String(folder ? item.typeId : item.id));
+            setSelectedFolderId(folder ? String(item.id) : "");
+            returnToStructure();
+          }}/>
       )}
 
-      {folderModal && (
-        <Modal title="Новая категория" onClose={() => { setFolderModal(false); setStructureModal(true); }}>
-          <Select
-            aria-label="Раздел меню"
-            value={selectedTypeId}
-            onChange={(e) => setSelectedTypeId(e.target.value)}
-            className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) mb-3 w-full"
-          >
-            <option value="">Выберите раздел</option>
-            {safeTypes.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </Select>
-
-          <input
-            value={newFolderName}
-            onChange={(e) => setNewFolderName(e.target.value)}
-            placeholder="Например: Коктейли, Чаи"
-            className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) w-full"
-          />
-
-          <div className="mt-6 flex gap-3">
-            <button
-              onClick={() => {
-                setFolderModal(false);
-                setStructureModal(true);
-              }}
-              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) flex-1"
-            >
-              Отмена
-            </button>
-
-            <button onClick={createFolder} className="rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 py-3 font-semibold text-(color:--ui-primary-ink) transition flex-1">
-              Создать
-            </button>
-          </div>
-        </Modal>
-      )}
-
-      {productModal && (
-        <Modal title="Новый товар" wide onClose={() => { setProductModal(false); setRecipe([]); setProductForm({ name: "", cost: "", price: "", isExtra: false, hidden: false }); }}>
-          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 [&>*]:min-w-0">
-            <div className="sm:col-span-2">
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Select
-                  aria-label="Раздел товара"
-                  value={selectedTypeId}
-                  onChange={(e) => { setSelectedTypeId(e.target.value); setSelectedFolderId(""); setShowNewType(false); }}
-                  className="min-w-0 flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none focus:border-(--ui-accent)"
-                >
-                  <option value="">Выберите раздел</option>
-                  {safeTypes.map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
-                </Select>
-                <button type="button"
-                  onClick={() => { setShowNewType((v) => !v); setShowNewFolder(false); setQuickName(""); }}
-                  className="shrink-0 whitespace-nowrap rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) px-3.5 py-3 text-sm font-semibold text-(color:--ui-accent) transition hover:bg-(--surface-hover) sm:py-0">
-                  {showNewType ? "Отмена" : "+ Новый раздел"}
-                </button>
-              </div>
-              {showNewType && (
-                <div className="mt-2 flex gap-2">
-                  <input autoFocus value={quickName} onChange={(e) => setQuickName(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); quickCreateType(); } }}
-                    placeholder="Название раздела (напр. Бар)"
-                    className="min-w-0 flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted)" />
-                  <button type="button" onClick={quickCreateType}
-                    className="shrink-0 rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 font-semibold text-(color:--ui-primary-ink) transition">Создать</button>
-                </div>
-              )}
-            </div>
-
-            <div className="sm:col-span-2">
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Select
-                  aria-label="Категория товара"
-                  value={selectedFolderId}
-                  onChange={(e) => { setSelectedFolderId(e.target.value); setShowNewFolder(false); }}
-                  className="min-w-0 flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none focus:border-(--ui-accent)"
-                >
-                  <option value="">Выберите категорию</option>
-                  {typeFolders.map((f) => (<option key={f.id} value={f.id}>{f.name}</option>))}
-                </Select>
-                <button type="button"
-                  onClick={() => { if (!selectedTypeId) { setError("Сначала выберите раздел"); return; } setShowNewFolder((v) => !v); setShowNewType(false); setQuickName(""); }}
-                  className="shrink-0 whitespace-nowrap rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) px-3.5 py-3 text-sm font-semibold text-(color:--ui-accent) transition hover:bg-(--surface-hover) sm:py-0">
-                  {showNewFolder ? "Отмена" : "+ Новая категория"}
-                </button>
-              </div>
-              {showNewFolder && (
-                <div className="mt-2 flex gap-2">
-                  <input autoFocus value={quickName} onChange={(e) => setQuickName(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); quickCreateFolder(); } }}
-                    placeholder="Название категории (напр. Кофе)"
-                    className="min-w-0 flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted)" />
-                  <button type="button" onClick={quickCreateFolder}
-                    className="shrink-0 rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 font-semibold text-(color:--ui-primary-ink) transition">Создать</button>
-                </div>
-              )}
-            </div>
-
-            <div className="relative sm:col-span-2">
-              <input
-                value={productForm.name}
-                onChange={(e) => {
-                  setProductForm((p) => ({ ...p, name: e.target.value }));
-                  if (aiAdvisorEnabled) setSuggestionName(e.target.value);
-                }}
-                placeholder="Эспрессо, Капучино, Боул с курицей..."
-                className="w-full rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 pr-32 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent)"
-              />
-              <button type="button"
-                aria-pressed={aiAdvisorEnabled}
-                onClick={() => {
-                  const next = !aiAdvisorEnabled;
-                  setAiAdvisorEnabled(next);
-                  setSuggestionName(next ? productForm.name || "" : "");
-                }}
-                className={`absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1 rounded-[var(--ui-radius)] px-2.5 py-1.5 text-xs font-semibold transition ${
-                  aiAdvisorEnabled ? "bg-(--brand-soft) text-(color:--ui-accent) border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border)"
-                }`}>
-                {aiSuggestionLoading
-                  ? <><span className="inline-block h-2.5 w-2.5 animate-spin rounded-full border-2 border-(--border) border-t-(--ui-accent)"/>Думаю...</>
-                  : <><Lightbulb size={14}/>{aiAdvisorEnabled ? "Подсказки вкл" : "Подсказки выкл"}</>}
-              </button>
-            </div>
-
-            {aiSuggestion && (
-              <div className="sm:col-span-2 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) p-4">
-                <div className="flex items-start justify-between gap-3 mb-3">
-                  <div>
-                    <p className="text-xs text-(color:--text-muted)">Предлагаемый состав</p>
-                    <p className="mt-1 font-semibold text-(color:--text)">{aiSuggestion.displayName}</p>
-                    <p className="text-xs text-(color:--text-muted)">{aiSuggestion.description}</p>
-                  </div>
-                  <button type="button" onClick={() => setSuggestionName("")} aria-label="Закрыть" title="Закрыть" className="text-(color:--text-muted) hover:text-(color:--text)"><X size={16} /></button>
-                </div>
-                <div className="flex gap-3 mb-3 text-sm">
-                  <div className="rounded-[var(--ui-radius)] bg-(--ui-field) border border-(--border) px-3 py-2">
-                    <p className="text-[10px] text-(color:--text-muted)">Цена</p>
-                    <p className="font-semibold text-(color:--text)">{aiSuggestion.typicalPrice} ₽</p>
-                  </div>
-                  <div className="rounded-[var(--ui-radius)] bg-(--ui-field) border border-(--border) px-3 py-2">
-                    <p className="text-[10px] text-(color:--text-muted)">Себест.</p>
-                    <p className="font-semibold text-(color:--text)">{aiSuggestion.estimatedCost} ₽</p>
-                  </div>
-                </div>
-                <div className="mb-3 space-y-1">
-                  {(aiSuggestion.ingredients || []).map((ing, i) => {
-                    const found = matchSuggestedIngredient(ing, safeWarehouseItems);
-                    return (
-                      <div key={i} className="flex items-center gap-2 text-xs">
-                        <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${found ? "bg-(--ui-accent)" : "bg-(--color-amber-400)"}`}/>
-                        <span className="font-bold text-(color:--text)">{ing.name}</span>
-                        <span className="text-(color:--text-muted)">{ing.quantity} {ing.unit}</span>
-                        <span className="ml-auto text-[10px]">{found ? <span className="text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))]">есть на складе</span> : <span className="text-(color:--text-muted)">проверить вручную</span>}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-                {aiSuggestion.tip && <p className="flex items-start gap-1.5 text-xs text-(color:--text-muted) italic mb-3"><Lightbulb size={14} className="mt-0.5 shrink-0" /> {aiSuggestion.tip}</p>}
-                <button type="button" onClick={applyAiSuggestionWork}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-[var(--ui-radius)] bg-(--ui-primary-bg) py-2 font-semibold text-(color:--ui-primary-ink) text-xs hover:opacity-90">
-                  <Check size={14}/> Заполнить состав и цены
-                </button>
-              </div>
-            )}
-
-            <div>
-              <input
-                type="number"
-                inputMode="decimal"
-                value={productForm.cost}
-                onChange={(e) =>
-                  setProductForm((p) => ({ ...p, cost: e.target.value }))
-                }
-                placeholder="Себестоимость"
-                className={`w-full rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted)   focus:border-(--ui-accent)   ${safe_recipe.length > 0 ? "opacity-60 cursor-not-allowed" : ""}`}
-                readOnly={safe_recipe.length > 0}
-              />
-              {safe_recipe.length > 0 && (
-                <p className="mt-1.5 px-1 text-xs text-(color:--text-muted)">
-                  {recipeCost > 0
-                    ? "Считается из состава автоматически"
-                    : "Появится, когда ингредиенты из состава будут на складе"}
-                </p>
-              )}
-            </div>
-
-            <input
-              type="number"
-              inputMode="decimal"
-              value={productForm.price}
-              onChange={(e) =>
-                setProductForm((p) => ({ ...p, price: e.target.value }))
-              }
-              placeholder="Цена продажи"
-              className="w-full self-start rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent)"
-            />
-
-            <button
-              type="button"
-              onClick={() => setProductForm((p) => ({ ...p, isExtra: !p.isExtra }))}
-              className={`sm:col-span-2 flex items-center justify-between gap-3 rounded-[var(--ui-radius-lg)] border px-4 py-3 text-left transition ${
-                productForm.isExtra
-                  ? "border-(--border) bg-(--ui-field)"
-                  : "border-(--border) bg-(--ui-field) hover:bg-(--surface-hover)"
-              }`}
-            >
-              <span className="min-w-0">
-                <span className="block text-sm font-semibold text-(color:--text)">Доп. товар</span>
-                <span className="block text-xs text-(color:--text-muted)">Стаканчик, лёд и т.п. — в доходах считается отдельно</span>
-              </span>
-              <span className={`relative h-6 w-11 shrink-0 rounded-full transition ${productForm.isExtra ? "bg-(--ui-primary-bg)" : "bg-(--ui-field)"}`}>
-                <span className={`absolute top-0.5 h-5 w-5 rounded-full transition-all ${productForm.isExtra ? "left-[22px] bg-(--ui-primary-ink)" : "left-0.5 bg-(--text-muted)"}`} />
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setProductForm((p) => ({ ...p, hidden: !p.hidden }))}
-              className={`sm:col-span-2 flex items-center justify-between gap-3 rounded-[var(--ui-radius-lg)] border px-4 py-3 text-left transition ${
-                productForm.hidden
-                  ? "border-(--border) bg-(--ui-field) hover:bg-(--surface-hover)"
-                  : "border-(--border) bg-(--ui-field)"
-              }`}
-            >
-              <span className="min-w-0">
-                <span className="block text-sm font-semibold text-(color:--text)">Доступен в кассе</span>
-                <span className="block text-xs text-(color:--text-muted)">{productForm.hidden ? "Скрыт из витрины кассы (стоп-лист) — остаётся в меню" : "Показывается в кассе для продажи"}</span>
-              </span>
-              <span className={`relative h-6 w-11 shrink-0 rounded-full transition ${productForm.hidden ? "bg-(--ui-field)" : "bg-(--ui-primary-bg)"}`}>
-                <span className={`absolute top-0.5 h-5 w-5 rounded-full transition-all ${productForm.hidden ? "left-0.5 bg-(--text-muted)" : "left-[22px] bg-(--ui-primary-ink)"}`} />
-              </span>
-            </button>
-          </div>
-
-          <div className="menu-recipe-form mt-6 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) p-4">
-            <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div>
-                <h3 className="text-xl font-semibold">Состав / рецепт</h3>
-                <p className="text-sm text-(color:--text-muted)">
-                  Укажите, сколько сырья уходит на 1 товар. Например: эспрессо —
-                  зерно 20 г, капучино — зерно 18 г и молоко 180 мл.
-                </p>
-              </div>
-
-              <div className="rounded-[var(--ui-radius-lg)] bg-(--ui-field) px-4 py-3 text-right">
-                <p className="text-xs font-bold text-(color:--text-muted)">
-                  Себестоимость по составу
-                </p>
-                <p className="font-semibold text-(color:--ui-accent)">
-                  {formatMoney(recipeCost)}
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              {safe_recipe.map((row, index) => {
-                const selected = safeWarehouseItems.find(
-                  (item) => String(item.id) === String(row.warehouseItemId)
-                );
-                const isManual = row.mode === "manual";
-                const isUnlinked = isManual && row.ingredientName && !row.warehouseItemId;
-
-                return (
-                  <div key={index} className="flex flex-col gap-1.5 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) p-3">
-                    {/* Переключатель режима */}
-                    <div className="menu-recipe-mode">
-                      <button type="button"
-                        onClick={() => updateRecipeRow(index, "mode", "warehouse")} aria-pressed={!isManual}
-                        className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${!isManual ? "bg-(--ui-field) text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))] border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border) hover:bg-(--surface-hover)"}`}>
-                        <Package size={14} /> Со склада
-                      </button>
-                      <button type="button"
-                        onClick={() => { updateRecipeRow(index, "mode", "manual"); updateRecipeRow(index, "warehouseItemId", ""); }} aria-pressed={isManual}
-                        className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${isManual ? "bg-(--brand-soft) text-(color:--ui-accent) border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border) hover:bg-(--surface-hover)"}`}>
-                        <PackageX size={14} /> Вручную
-                      </button>
-                      <button type="button" onClick={() => removeRecipeRow(index)}
-                        aria-label="Удалить ингредиент" title="Удалить ингредиент"
-                        className="ml-auto inline-flex min-h-[44px] items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-field) px-3 py-2 text-xs font-semibold text-[color-mix(in_oklab,var(--color-rose-400)_70%,var(--text))] hover:bg-(--surface-hover)"><Trash2 size={15} aria-hidden="true" /></button>
-                    </div>
-
-                    <div className="menu-recipe-fields">
-                      {isManual ? (
-                        <SmartIngredientInput
-                          value={row.ingredientName || ""}
-                          onChange={(val) => updateRecipeRow(index, "ingredientName", val)}
-                          warehouseItems={safeWarehouseItems}
-                          advisorEnabled={aiAdvisorEnabled}
-                          onSelectItem={(id) => {
-                            const item = safeWarehouseItems.find(w => String(w.id) === String(id));
-                            updateRecipeRow(index, "warehouseItemId", id);
-                            updateRecipeRow(index, "mode", "warehouse");
-                            if (item) updateRecipeRow(index, "quantityUnit", item.unit);
-                          }}
-                        />
-                      ) : (
-                        <Select
-                          aria-label="Сырьё со склада"
-                          value={row.warehouseItemId || ""}
-                          onChange={(e) => {
-                            const item = safeWarehouseItems.find(w => String(w.id) === String(e.target.value));
-                            updateRecipeRow(index, "warehouseItemId", e.target.value);
-                            if (item) updateRecipeRow(index, "quantityUnit", item.unit);
-                          }}
-                          className="w-full rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none focus:border-(--ui-accent)"
-                        >
-                          <option value="">Выберите сырьё</option>
-                          {safeWarehouseItems.map((item) => (
-                            <option key={item.id} value={item.id}>
-                              {item.name} ({item.unit}) — {item.quantity}
-                            </option>
-                          ))}
-                        </Select>
-                      )}
-
-                      <input type="number" aria-label="Количество ингредиента" inputMode="decimal" min="0" step="any" value={row.quantity}
-                        onChange={(e) => updateRecipeRow(index, "quantity", e.target.value)}
-                        placeholder="Кол-во"
-                        className={`rounded-[var(--ui-radius-lg)] border bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) ${num(row.quantity) <= 0 && (row.warehouseItemId || row.ingredientName) ? "border-(--border)" : "border-(--border)"}`}
-                      />
-
-                      <Select
-                        aria-label="Единица измерения"
-                        value={row.quantityUnit || selected?.unit || "g"}
-                        onChange={(e) => updateRecipeRow(index, "quantityUnit", e.target.value)}
-                        className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-3 py-3 font-bold text-(color:--text) outline-none focus:border-(--ui-accent)"
-                      >
-                        {UNIT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                      </Select>
-                    </div>
-
-                    {isUnlinked && (
-                      <p className="flex items-start gap-1 text-xs font-bold text-(color:--text-muted)">
-                        <AlertTriangle size={12} className="mt-0.5 shrink-0" /> «{row.ingredientName}» — добавь на склад, тогда привяжется и себестоимость посчитается
-                      </p>
-                    )}
-                    {!isUnlinked && selected && (
-                      needsBackendGuess(row.quantityUnit || selected.unit, selected.unit, num(selected.packagingQuantity)) ? (
-                        <p className="flex items-start gap-1 text-xs text-(color:--text-muted)">
-                          <Check size={12} className="mt-0.5 shrink-0" /> {selected.name} · себестоимость посчитается после сохранения
-                        </p>
-                      ) : (
-                        <p className="flex items-start gap-1 text-xs text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))]">
-                          <Check size={12} className="mt-0.5 shrink-0" /> {selected.name} · себест. {formatMoney(toStorageQty(num(row.quantity), row.quantityUnit || selected.unit, selected.unit, num(selected.packagingQuantity), num(selected.lossPercent)) * getWarehouseUnitCost(selected))}
-                        </p>
-                      )
-                    )}
-                  </div>
-                );
-              })}
-
-              {!safe_recipe.length && (
-                <p className="rounded-[var(--ui-radius-lg)] bg-(--ui-field) px-4 py-3 text-sm text-(color:--text-muted)">
-                  Состав пока не добавлен. Без состава товар будет продаваться
-                  без списания со склада.
-                </p>
-              )}
-
-              {!safeWarehouseItems.length && (
-                <p className="rounded-[var(--ui-radius-lg)] bg-(--ui-field) px-4 py-3 text-sm font-bold text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))]">
-                  На складе пока нет сырья. Сначала добавь зерно, молоко,
-                  курицу, рис и т.д. на странице “Склад”.
-                </p>
-              )}
-            </div>
-
-            <div className="menu-recipe-add mt-3 flex gap-2">
-              <button type="button" onClick={() => addRecipeRow("warehouse")}
-                className="flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover)">
-                + Со склада
-              </button>
-              <button type="button" onClick={() => addRecipeRow("manual")}
-                className="flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--brand-soft) px-4 py-3 font-semibold text-(color:--ui-accent) transition hover:bg-(--surface-hover)">
-                + Вручную
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-6 flex gap-3">
-            <button
-              onClick={() => {
-                setProductModal(false);
-                setRecipe([]);
-                setProductForm({ name: "", cost: "", price: "", isExtra: false, hidden: false });
-              }}
-              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) flex-1"
-            >
-              Отмена
-            </button>
-
-            <button onClick={createProduct} disabled={saving} className="rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 py-3 font-semibold text-(color:--ui-primary-ink) transition flex-1 disabled:cursor-not-allowed disabled:opacity-60">
-              {saving ? "Сохраняю…" : "Создать"}
-            </button>
-          </div>
-        </Modal>
-      )}
-
-      {editModal && editProduct && (
-        <Modal title={`Редактировать: ${editProduct.name}`} wide onClose={() => setEditModal(false)}>
-          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 [&>*]:min-w-0">
-            <input value={editProduct.name}
-              onChange={e => setEditProduct(p => ({...p, name: e.target.value}))}
-              placeholder="Название" className="w-full rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) sm:col-span-2"/>
-
-            <Select
-              value={String(editProduct.typeId || "")}
-              onChange={e => setEditProduct(p => ({...p, typeId: Number(e.target.value) || 0, categoryId: 0}))}
-              aria-label="Раздел товара"
-              className="w-full min-w-0 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent)"
-            >
-              <option value="">Выберите раздел</option>
-              {safeTypes.map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
-            </Select>
-
-            <div className="min-w-0">
-              <Select
-                value={String(editProduct.categoryId || "")}
-                onChange={e => setEditProduct(p => ({...p, categoryId: Number(e.target.value) || 0}))}
-                aria-label="Категория товара"
-                className="w-full min-w-0 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent)"
-              >
-                <option value="">Выберите категорию</option>
-                {editTypeFolders.map((f) => (<option key={f.id} value={f.id}>{f.name}</option>))}
-              </Select>
-              {editFolderRequired && !Number(editProduct.categoryId) && (
-                <p className="mt-1.5 px-1 text-xs font-bold text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))]">Выберите категорию, иначе товар нельзя сохранить</p>
-              )}
-            </div>
-
-            <input value={editProduct.price}
-              onChange={e => setEditProduct(p => ({...p, price: e.target.value}))}
-              placeholder="Цена продажи" type="number" inputMode="decimal" className="w-full self-start rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent)"/>
-
-            {/* Переключатель себестоимости */}
-            <div className="flex items-center gap-3 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3">
-              <span className="text-sm font-semibold text-(color:--text-muted)">Себестоимость:</span>
-              <button type="button" onClick={() => setEditCostMode("auto")}
-                className={`inline-flex min-h-[40px] items-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${editCostMode === "auto" ? "bg-(--ui-field) text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))] border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border)"}`}>
-                <Zap size={14} /> Авто
-              </button>
-              <button type="button" onClick={() => setEditCostMode("manual")}
-                className={`inline-flex min-h-[40px] items-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${editCostMode === "manual" ? "bg-(--brand-soft) text-(color:--text) border border-(--ui-accent)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border)"}`}>
-                <Pencil size={14} /> Вручную
-              </button>
-            </div>
-
-            {editCostMode === "manual" && (
-              <input value={editProduct.cost}
-                onChange={e => setEditProduct(p => ({...p, cost: e.target.value}))}
-                placeholder="Себестоимость (вручную)" type="number" inputMode="decimal" className="w-full rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) sm:col-span-2"/>
-            )}
-
-            {editCostMode === "auto" && (
-              <div className="flex items-center gap-2 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--brand-soft) px-4 py-3 text-sm font-bold text-(color:--ui-accent) sm:col-span-2">
-                <Zap size={14} className="shrink-0" /> Авто-себестоимость считается из состава ниже
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setEditProduct(p => ({ ...p, hidden: !p.hidden }))}
-              className={`sm:col-span-2 flex items-center justify-between gap-3 rounded-[var(--ui-radius-lg)] border px-4 py-3 text-left transition ${
-                editProduct.hidden
-                  ? "border-(--border) bg-(--ui-field) hover:bg-(--surface-hover)"
-                  : "border-(--border) bg-(--ui-field)"
-              }`}
-            >
-              <span className="min-w-0">
-                <span className="block text-sm font-semibold text-(color:--text)">Доступен в кассе</span>
-                <span className="block text-xs text-(color:--text-muted)">{editProduct.hidden ? "Скрыт из витрины кассы (стоп-лист) — остаётся в меню и истории" : "Показывается в кассе для продажи"}</span>
-              </span>
-              <span className={`relative h-6 w-11 shrink-0 rounded-full transition ${editProduct.hidden ? "bg-(--ui-field)" : "bg-(--ui-primary-bg)"}`}>
-                <span className={`absolute top-0.5 h-5 w-5 rounded-full transition-all ${editProduct.hidden ? "left-0.5 bg-(--text-muted)" : "left-[22px] bg-(--ui-primary-ink)"}`} />
-              </span>
-            </button>
-          </div>
-
-          {/* Состав / рецепт */}
-          <div className="menu-recipe-form mt-4 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) p-4">
-            <h3 className="mb-3 text-lg font-semibold text-(color:--text)">Состав / рецепт</h3>
-            <div className="space-y-3">
-              {editRecipe.map((row, index) => {
-                const selected = safeWarehouseItems.find(i => String(i.id) === String(row.warehouseItemId));
-                const isManual = row.mode === "manual";
-                return (
-                  <div key={index} className="flex flex-col gap-2 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) p-3">
-                    <div className="menu-recipe-mode">
-                      <button type="button" onClick={() => updateEditRecipeRow(index, "mode", "warehouse")} aria-pressed={!isManual}
-                        className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${!isManual ? "bg-(--ui-field) text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))] border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border)"}`}>
-                        <Package size={14} /> Со склада
-                      </button>
-                      <button type="button" onClick={() => { updateEditRecipeRow(index, "mode", "manual"); updateEditRecipeRow(index, "warehouseItemId", ""); }} aria-pressed={isManual}
-                        className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${isManual ? "bg-(--brand-soft) text-(color:--ui-accent) border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border)"}`}>
-                        <PackageX size={14} /> Вручную
-                      </button>
-                      <button type="button" onClick={() => removeEditRecipeRow(index)}
-                        aria-label="Удалить ингредиент" title="Удалить ингредиент"
-                        className="ml-auto inline-flex min-h-[44px] items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-field) px-3 py-2 text-xs font-semibold text-[color-mix(in_oklab,var(--color-rose-400)_70%,var(--text))]"><Trash2 size={15} aria-hidden="true" /></button>
-                    </div>
-                    <div className="menu-recipe-fields">
-                      {isManual ? (
-                        <SmartIngredientInput
-                          value={row.ingredientName || ""}
-                          onChange={val => updateEditRecipeRow(index, "ingredientName", val)}
-                          warehouseItems={safeWarehouseItems}
-                          advisorEnabled={aiAdvisorEnabled}
-                          onSelectItem={id => {
-                            const item = safeWarehouseItems.find(w => String(w.id) === String(id));
-                            updateEditRecipeRow(index, "warehouseItemId", id);
-                            updateEditRecipeRow(index, "mode", "warehouse");
-                            if (item) updateEditRecipeRow(index, "quantityUnit", item.unit);
-                          }}
-                        />
-                      ) : (
-                        <Select aria-label="Сырьё со склада" value={row.warehouseItemId || ""} onChange={e => {
-                          const item = safeWarehouseItems.find(w => String(w.id) === String(e.target.value));
-                          updateEditRecipeRow(index, "warehouseItemId", e.target.value);
-                          if (item) updateEditRecipeRow(index, "quantityUnit", item.unit);
-                        }} className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none">
-                          <option value="">Выберите со склада</option>
-                          {safeWarehouseItems.map(item => (
-                            <option key={item.id} value={item.id}>{item.name} ({item.unit}) — {item.quantity}</option>
-                          ))}
-                        </Select>
-                      )}
-                      <input type="number" aria-label="Количество ингредиента" inputMode="decimal" min="0" step="any" value={row.quantity} onChange={e => updateEditRecipeRow(index, "quantity", e.target.value)}
-                        placeholder="Кол-во"
-                        className={`rounded-[var(--ui-radius-lg)] border bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none ${num(row.quantity) <= 0 && (row.warehouseItemId || row.ingredientName) ? "border-(--border)" : "border-(--border)"}`}/>
-                      <Select aria-label="Единица измерения" value={row.quantityUnit || selected?.unit || "g"}
-                        onChange={e => updateEditRecipeRow(index, "quantityUnit", e.target.value)}
-                        className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-3 py-3 font-bold text-(color:--text) outline-none">
-                        {UNIT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                      </Select>
-                    </div>
-                    {isManual && row.ingredientName && !row.warehouseItemId && (
-                      <p className="flex items-center gap-1 text-xs font-bold text-(color:--text-muted)"><AlertTriangle size={12} strokeWidth={2.4} /> Добавьте на склад — привяжется автоматически</p>
-                    )}
-                    {selected && !isManual && (
-                      needsBackendGuess(row.quantityUnit || selected.unit, selected.unit, num(selected.packagingQuantity)) ? (
-                        <p className="flex items-center gap-1 text-xs text-(color:--text-muted)">
-                          <Check size={12} strokeWidth={2.4} /> себестоимость посчитается после сохранения
-                        </p>
-                      ) : (
-                        <p className="flex items-center gap-1 text-xs text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))]">
-                          <Check size={12} strokeWidth={2.4} /> себест. {formatMoney(toStorageQty(num(row.quantity), row.quantityUnit || selected.unit, selected.unit, num(selected.packagingQuantity), num(selected.lossPercent)) * getWarehouseUnitCost(selected))}
-                        </p>
-                      )
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="menu-recipe-add mt-3 flex gap-2">
-              <button type="button" onClick={() => addEditRecipeRow("warehouse")}
-                className="flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-2.5 text-sm font-semibold text-(color:--text) hover:bg-(--surface-hover)">
-                + Со склада
-              </button>
-              <button type="button" onClick={() => addEditRecipeRow("manual")}
-                className="flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--brand-soft) px-4 py-2.5 text-sm font-semibold text-(color:--ui-accent) hover:bg-(--surface-hover)">
-                + Вручную
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-6 flex gap-3">
-            <button type="button" onClick={() => setEditModal(false)}
-              className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover) flex-1">Отмена</button>
-            <button type="button" onClick={saveEditProduct} disabled={saving}
-              className="rounded-[var(--ui-radius-lg)] bg-(--ui-primary-bg) px-4 py-3 font-semibold text-(color:--ui-primary-ink) transition flex-1 disabled:cursor-not-allowed disabled:opacity-60">{saving ? "Сохраняю…" : "Сохранить"}</button>
-          </div>
-        </Modal>
+      {editor && (
+        <ProductEditor {...editor} types={safeTypes} folders={safeFolders} warehouseItems={safeWarehouseItems}
+          initialTypeId={selectedTypeId} initialCategoryId={selectedFolderId} onGroupAdded={addGroup}
+          onClose={() => setEditor(null)} onSave={saveProduct}/>
       )}
       </div>
     </div>

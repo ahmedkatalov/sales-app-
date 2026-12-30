@@ -251,7 +251,7 @@ export default function WarehousePage({ workspaceName }) {
         </div>
       )}
       {dialog?.kind === "purchase" && <WarehousePurchaseDialog item={dialog.item} items={data.items} workspaceName={pointName} busy={busy} error={operationError} onCheck={checkDuplicates} onSave={purchase} onClose={close} />}
-      {dialog?.kind === "writeoff" && <WarehouseWriteOffDialog item={dialog.item} items={items} busy={busy} error={operationError} onSave={(id, body) => perform(() => post(`/warehouse/items/${id}/writeoff`, body), "Списание проведено. Остаток обновлён.")} onClose={close} />}
+      {dialog?.kind === "writeoff" && <WarehouseWriteOffDialog item={dialog.item} items={items} workspaceName={pointName} busy={busy} error={operationError} onSave={(id, body) => perform(() => post(`/warehouse/items/${id}/writeoff`, body), "Списание проведено. Остаток обновлён.")} onClose={close} />}
       {dialog?.kind === "inventory" && <WarehouseInventoryDialog item={dialog.item} busy={busy} error={operationError} onSave={(id, body) => perform(() => post(`/warehouse/items/${id}/inventory`, body), "Пересчёт проведён. Остаток обновлён.")} onClose={close} />}
       {dialog?.kind === "delete" && <WarehouseDeleteDialog item={dialog.item} busy={busy} error={operationError} onSave={(id, body) => perform(() => del(`/warehouse/items/${id}`, body), "Сырьё удалено из активного учёта и сохранено в истории.")} onClose={close} />}
       {dialog?.kind === "history" && <WarehouseHistoryDialog item={dialog.item} busy={busy} blocked={blocked} error={operationError} onCancel={(id, batch) => perform(() => del(`/warehouse/items/${id}/batches/${batch}`), "Закупка отменена. Остаток обновлён.")} onClose={close} />}

@@ -1,4 +1,6 @@
 .app-modal-overlay {
+  top: var(--modal-top, 0px);
+  height: var(--modal-height, auto);
   --modal-edge: clamp(1rem,3vh,2rem);
   overscroll-behavior: contain;
   padding: var(--modal-edge) max(1rem,env(safe-area-inset-right)) max(var(--modal-edge),env(safe-area-inset-bottom)) max(1rem,env(safe-area-inset-left));
@@ -7,7 +9,7 @@
 html:root .app-modal-overlay { background: var(--overlay-backdrop); backdrop-filter: none; -webkit-backdrop-filter: none; }
 .app-modal-align { display: flex; min-height: 100%; align-items: center; justify-content: center; }
 html:root .smart-modal-panel {
-  max-height: calc(100dvh - var(--modal-edge,1rem) * 2);
+  max-height: calc(var(--modal-height, 100dvh) - var(--modal-edge,1rem) * 2);
   background: var(--surface-opaque) !important;
   color: var(--text);
   border: 1px solid var(--border);
@@ -93,15 +95,21 @@ html:root .smart-modal-panel {
     padding: max(.75rem,env(safe-area-inset-top)) max(.75rem,env(safe-area-inset-right)) max(.75rem,env(safe-area-inset-bottom)) max(.75rem,env(safe-area-inset-left));
   }
   .app-modal-align { align-items: flex-end; }
-  html:root .smart-modal-panel { max-height: calc(100dvh - max(.75rem,env(safe-area-inset-top)) - max(.75rem,env(safe-area-inset-bottom))); }
+  html:root .smart-modal-panel { max-height: calc(var(--modal-height, 100dvh) - max(.75rem,env(safe-area-inset-top)) - max(.75rem,env(safe-area-inset-bottom))); }
   .app-modal-heading, .app-modal-body, .app-modal-footer { padding-inline: calc(var(--spacing) * 4); }
   .app-modal-close { min-width: 44px; min-height: 44px; }
   .app-modal-body :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea) { font-size: max(16px, .85rem); }
 }
 @media(max-height:500px) {
   .app-modal-overlay { --modal-edge: .5rem; padding-block: max(.5rem,env(safe-area-inset-top)) max(.5rem,env(safe-area-inset-bottom)); }
-  html:root .smart-modal-panel { max-height: calc(100dvh - max(.5rem,env(safe-area-inset-top)) - max(.5rem,env(safe-area-inset-bottom))); }
+  html:root .smart-modal-panel { max-height: calc(var(--modal-height, 100dvh) - max(.5rem,env(safe-area-inset-top)) - max(.5rem,env(safe-area-inset-bottom))); }
   .app-modal-heading { min-height: 48px; padding-block: .2rem; }
   .app-modal-body, .app-modal-footer { padding-block: .55rem; }
   .app-modal-heading h2 { font-size: 1.05rem; }
 }
+
+.app-modal-overlay[data-compact] { padding-block: .35rem; }
+html:root .app-modal-overlay[data-compact] .smart-modal-panel { max-height: calc(var(--modal-height) - .7rem); }
+.app-modal-overlay[data-compact] .app-modal-heading { min-height: 44px; padding-block: 0; }
+.app-modal-overlay[data-compact] .app-modal-heading h2 { font-size: 1.02rem; }
+.app-modal-overlay[data-compact] .app-modal-footer { padding-block: .35rem; }

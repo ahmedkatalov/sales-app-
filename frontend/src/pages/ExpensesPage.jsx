@@ -411,10 +411,13 @@ export default function ExpensesPage({ currentProfile, workerMode = false }) {
       {dialog?.kind === "opening" && !workerMode && <OpeningBalancesForm opening={data.opening} busy={busy} error={operationError} onSave={(body) => perform(() => put("/finance/opening", body), "Начальные остатки сохранены")} onClose={close} />}
       {dialog?.kind === "photo" && <ExpensePhotoViewer expense={dialog.expense} onClose={close} />}
       {["delete-expense", "delete-owner"].includes(dialog?.kind) && !workerMode && (
-        <Modal title={dialog.kind === "delete-expense" ? "Удалить расход?" : "Удалить операцию владельца?"} section="Проверка операции" legacyLight={false} onClose={close}>
-          <div className="expense-delete-summary"><Trash2 size={28} /><h3>{dialog.expense?.name || OWNER_KINDS[dialog.entry?.kind]?.label || "Операция"}</h3><strong>{formatMoney(dialog.expense?.amount ?? dialog.entry?.amount)} ₽</strong><p>Запись будет удалена, связанные финансовые остатки пересчитаются. Восстановить запись из корзины нельзя.</p></div>
+        <Modal title={dialog.kind === "delete-expense" ? "Удалить расход?" : "Удалить операцию владельца?"} legacyLight={false} onClose={close}
+          footer={<div className="money-actions">
+            <button type="button" className="expense-button" disabled={busy} onClick={close}>Назад</button>
+            <button type="button" className="expense-button expense-danger" disabled={busy} onClick={deleteRecord}>{busy ? "Удаляем…" : "Удалить запись"}</button>
+          </div>}>
+          <div className="expense-delete-summary"><h3>{dialog.expense?.name || OWNER_KINDS[dialog.entry?.kind]?.label || "Операция"}</h3><strong>{formatMoney(dialog.expense?.amount ?? dialog.entry?.amount)} ₽</strong><p>Остатки пересчитаются. Восстановить запись нельзя.</p></div>
           <ExpenseError>{operationError}</ExpenseError>
-          <div className="expense-form-actions"><button className="expense-button" disabled={busy} onClick={close}>Назад</button><button className="expense-button expense-danger" disabled={busy} onClick={deleteRecord}>{busy ? "Удаляем…" : "Удалить запись"}</button></div>
         </Modal>
       )}
     </div>

@@ -156,35 +156,31 @@
 .expense-owner-entry p { color: var(--text-muted); font-size: .65rem; line-height: 1.7; margin-top: .3rem; overflow-wrap: anywhere; }
 .expense-owner-entry > strong { font-size: .85rem; font-weight: 550; white-space: nowrap; }
 .expense-help { color: var(--text-muted); font-size: .67rem; line-height: 1.9; margin-top: .6rem; }
-.expense-center { text-align: center; }
-.expenses-page fieldset { border: 0; min-width: 0; margin: 0; padding: 0; }
-.expense-field { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .6rem; margin-block: 1.2rem; color: var(--text-muted); font-size: .75rem; min-width: 0; }
-.expense-field > small { font-size: .6rem; }
-.expense-field > :is(input, .ui-select, textarea) { display: block; flex-basis: 100%; width: 100%; min-width: 0; padding: .85rem; border: 1px solid var(--border); border-radius: var(--ui-radius-lg); background: var(--surface-2); color: var(--text); font-size: .82rem; }
-.expense-field > textarea { resize: vertical; min-height: 5rem; }
-.expense-field > .expense-large-input { font-size: 1.7rem; font-weight: 550; padding-block: .7rem; font-variant-numeric: tabular-nums; }
-.expense-invalid { color: var(--color-rose-400); font-size: .7rem; line-height: 1.7; margin-top: -.6rem; margin-bottom: 1rem; }
-.expense-field-title { color: var(--text-muted); font-size: .75rem; margin-bottom: .6rem; }
-.expense-payment-methods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
-.expense-payment-methods > button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5rem; min-height: 4rem; padding: .7rem .4rem; border: 1px solid var(--border); border-radius: var(--ui-radius-lg); font-size: .73rem; color: var(--text-muted); text-align: center; line-height: 1.5; }
-.expense-payment-methods > button[aria-pressed="true"] { color: var(--text); background: var(--brand-soft); border-color: var(--ui-accent); }
-.expense-payment-methods > button[aria-pressed="true"] svg { color: var(--ui-accent); }
-.expense-photo-upload { display: flex; align-items: center; gap: .7rem; padding: .8rem; margin-block: 1rem; border: 1px dashed var(--border); border-radius: var(--ui-radius-lg); font-size: .7rem; color: var(--text-muted); }
-.expense-photo-upload > label { position: relative; display: flex; align-items: center; justify-content: center; gap: .7rem; width: 100%; min-height: 3rem; cursor: pointer; }
-.expense-photo-upload input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
-.expense-photo-upload:focus-within { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
-.expense-photo-upload small { display: block; font-size: .6rem; opacity: .7; margin-top: .3rem; }
-.expense-photo-upload > img { width: 3rem; height: 3rem; object-fit: cover; border-radius: var(--ui-radius); }
-.expense-photo-upload > span { flex: 1; }
-.expense-form-actions { display: flex; gap: .65rem; margin-top: 1.2rem; }
-.expense-form-actions > button { flex: 1; min-width: 0; }
-.expense-form-summary { padding: 1rem; border: 1px solid var(--border); border-radius: var(--ui-radius-lg); background: var(--surface-2); color: var(--text-muted); font-size: .75rem; line-height: 1.9; }
-.expense-opening-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1rem; }
-.expense-opening-fields .expense-field { margin-block: .65rem; }
+.expense-extras { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.expense-extras > :is(button, label), .money-group > .expense-fill-debt {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  min-height: 44px;
+  min-width: 0;
+  padding: .3rem;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius);
+  font-size: .8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.expense-extras > label { position: relative; }
+.expense-extras input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.expense-extras > label:focus-within { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+.expense-extras > button[aria-expanded="true"], .expense-extras > :is(label, button):hover, .money-group > .expense-fill-debt:hover { background: var(--surface-hover); }
+.expense-extras img { width: 1.8rem; height: 1.8rem; object-fit: cover; border-radius: var(--ui-radius); }
+.money-group > .expense-fill-debt { color: var(--ui-accent); margin-block: .2rem; }
 .expense-photo-viewer { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 1rem; min-height: 15rem; color: var(--text-muted); margin-bottom: 1rem; }
 .expense-photo-viewer img { width: 100%; max-height: 65dvh; object-fit: contain; border-radius: var(--ui-radius-lg); }
 .expense-delete-summary { text-align: center; padding-block: 1rem; }
-.expense-delete-summary > svg { color: var(--color-rose-400); margin: 0 auto 1rem; }
 .expense-delete-summary h3 { font-size: 1rem; font-weight: 550; overflow-wrap: anywhere; }
 .expense-delete-summary > strong { display: block; font-size: 2rem; font-weight: 600; margin-top: .5rem; }
 .expense-delete-summary > p { color: var(--text-muted); font-size: .75rem; line-height: 1.9; margin-top: 1rem; }
@@ -269,7 +265,6 @@
   .expense-owner-entry > strong { font-size: .75rem; }
   .expense-owner-entry h3 { font-size: .75rem; }
   .expense-owner-entry p { font-size: .6rem; }
-  .expense-opening-fields { grid-template-columns: minmax(0, 1fr); }
   .expense-warning > .expense-button { width: 100%; }
 }
 
@@ -280,6 +275,9 @@
   .expense-date-range > label { max-width: none; }
 }
 @media (max-width: 375px) {
+  .expense-source-choices { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.3fr); }
+  .expense-extras > :is(button, label) { gap: .2rem; padding-inline: .15rem; font-size: .75rem; }
+  .expense-extras > button[aria-expanded] > svg { display: none; }
   .expense-search-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .expense-search { grid-column: 1 / -1; }
   .expense-more-filters { padding-inline: .7rem; gap: .45rem; }

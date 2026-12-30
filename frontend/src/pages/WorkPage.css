@@ -268,3 +268,55 @@
   .catalog-view-list .catalog-product-results { grid-column: 3; grid-row: 1 / 3; margin-top: 0; border-top: 0; padding: 0 0 0 .75rem; border-left: 1px solid var(--ui-rule); }
   .catalog-view-list .catalog-product-footer { border-top: 1px solid var(--ui-rule); margin-top: .65rem; }
 }
+
+.catalog-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }
+.catalog-groups section + section { padding-left: 1.25rem; border-left: 1px solid var(--ui-rule); }
+.catalog-groups header, .catalog-group, .catalog-group button, .catalog-group-actions {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+}
+.catalog-groups header { justify-content: space-between; flex-wrap: wrap; }
+.catalog-groups h3 { font-weight: 600; font-size: .97rem; }
+.catalog-groups header button {
+  display: inline-flex;
+  align-items: center;
+  gap: .27rem;
+  font-size: .8rem;
+  font-weight: 600;
+  color: var(--ui-accent);
+  min-height: 44px;
+}
+.catalog-groups :is(small, p) { display: block; font-size: .82rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.catalog-group { border-radius: var(--ui-radius); margin-top: .22rem; }
+.catalog-group[data-active=true] { background: var(--brand-soft); }
+.catalog-group button { min-height: 44px; min-width: 44px; justify-content: center; color: var(--text-muted); }
+.catalog-group [aria-pressed], .catalog-group input {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: .9rem;
+  padding: .5rem .65rem;
+  border-radius: var(--ui-radius);
+  text-align: left;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.catalog-group input { border: 1px solid var(--border); background: var(--ui-field); }
+.catalog-group [aria-pressed=true] svg, .catalog-group button:hover { color: var(--ui-accent); }
+.catalog-group-actions { justify-content: flex-end; gap: .6rem; }
+.catalog-group-actions button { min-height: 44px; }
+@media (max-width: 640px) {
+  .catalog-groups { grid-template-columns: minmax(0, 1fr); gap: .85rem; }
+  .catalog-groups section + section { padding: .45rem 0 0; border-top: 1px solid var(--ui-rule); border-left: 0; }
+  .catalog-group-actions button { flex: 1; }
+  .catalog-group input { font-size: max(16px, .92rem); }
+}
+.catalog-filter-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; }
+.catalog-filter-fields .catalog-filter-input {
+  width: 100%;
+  min-width: 0;
+  min-height: max(44px, 2.8rem);
+  border-radius: var(--ui-radius);
+  font-size: .92rem;
+}

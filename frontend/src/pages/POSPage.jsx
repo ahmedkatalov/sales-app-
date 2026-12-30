@@ -1,12 +1,13 @@
 import Select from "../components/Select";
 import "./POSPage.css";
-import "../components/RecipeFields.css";
+import ProductEditor from "../components/ProductEditor";
+import MenuGroupDialog from "../components/MenuGroupDialog";
 import "./POSDialogs.css";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { del, get, getCurrentProfile, getSession, post, workspaceAccountId } from "../api";
 import Modal from "../components/Modal";
+import { MoneyActions, MoneyField } from "../components/MoneyFields";
 import PendingPaymentsModal from "../components/PendingPaymentsModal";
 import PrinterConnection from "../components/PrinterConnection";
 import PurchaseReceiptDialog from "../components/PurchaseReceiptDialog";
@@ -15,16 +16,14 @@ import { asArray, formatMoney, num, prettyName } from "../utils/format";
 import { pointClock } from "../utils/businessDay";
 import { normalizeSale, salePaymentLabel } from "../utils/sales";
 import { canReplaceCart, cashPayment, checkoutCashier, checkoutTotals, lineTotal, newClientRef, onlineCartItems, parseCash, saveCheckout } from "../utils/checkout";
-import { UNIT_LABELS, getWarehouseUnitCost } from "../utils/menu";
-import { matchSuggestedIngredient, useIngredientSuggest, useMenuSuggestion } from "../hooks/useIngredientSuggest";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import useBusinessDay from "../hooks/useBusinessDay";
 import useDialogFocus from "../utils/useDialogFocus";
 import { useReceiptPrinter } from "../utils/receiptPrinter";
 import {
   AlertTriangle, ArrowRight, Banknote, Beef, CakeSlice, Check, Cherry, ChevronDown, ChevronLeft, ChevronRight, ClipboardList,
-  Clock, Clock3, Coffee, CookingPot, CreditCard, Croissant, CupSoda, EggFried, HandCoins, IceCreamCone, LayoutGrid, Leaf, Lightbulb,
-  MapPin, MessageSquare, Minus, Package, PenLine, Plus, Printer, Receipt, ReceiptText, Search, Settings, Trash2, UserRound,
+  Clock, Clock3, Coffee, CookingPot, CreditCard, Croissant, CupSoda, EggFried, HandCoins, IceCreamCone, LayoutGrid, Leaf,
+  MapPin, MessageSquare, Minus, Package, Plus, Printer, Receipt, ReceiptText, Search, Settings, Trash2, UserRound,
   Pizza, Salad, Sandwich, Soup, Utensils, Wallet, X,
 } from "lucide-react";
 
@@ -121,198 +120,178 @@ function categoryIcon(name, section) {
     ?? [null, LayoutGrid];
 }
 
-const RECIPE_UNITS = [
-  ["g", "г"],
-  ["kg", "кг"],
-  ["ml", "мл"],
-  ["l", "л"],
-  ["pcs", "шт"],
-  ["bottle", "бут"],
-  ["pack", "упак"],
-  ["box", "кор"],
-];
-
-const normalizeUnitPreview = (unit, quantity) => {
-  const q = num(quantity);
-  switch (String(unit || "").toLowerCase()) {
-    case "kg":
-      return ["g", q * 1000];
-    case "l":
-      return ["ml", q * 1000];
-    case "g":
-    case "ml":
-    case "pcs":
-    case "bottle":
-    case "pack":
-    case "box":
-      return [unit, q];
-    default:
-      return ["pcs", q];
-  }
-};
-
-const guessOnePieceToBasePreview = (name, storageUnit) => {
-  const n = String(name || "").toLowerCase();
-  if (storageUnit === "g") {
-    if (n.includes("апельсин")) return 180;
-    if (n.includes("лимон")) return 100;
-    if (n.includes("яблок")) return 180;
-    if (n.includes("банан")) return 120;
-    if (n.includes("лайм")) return 70;
-    if (n.includes("яйц")) return 60;
-    return 100;
-  }
-  if (storageUnit === "ml") {
-    if (n.includes("сироп")) return 700;
-    return 1000;
-  }
-  return 1;
-};
-
-const convertRecipePreview = (item, quantity, unit) => {
-  if (!item) return { storageQty: 0, note: "" };
-  const [fromUnit, fromQty] = normalizeUnitPreview(unit || item.unit, quantity);
-  const storageUnit = item.unit;
-  let storageQty = fromQty;
-  let note = "";
-
-  if (fromUnit === storageUnit) {
-    storageQty = fromQty;
-    note = "единицы совпадают";
-  } else if (["pcs", "bottle", "pack", "box"].includes(fromUnit) && ["g", "ml"].includes(storageUnit)) {
-    const perOne = Number(item.packagingQuantity ?? item.packaging_quantity) || guessOnePieceToBasePreview(item.name, storageUnit);
-    storageQty = num(quantity) * perOne;
-    note = `1 ${UNIT_LABELS[fromUnit] || fromUnit} ≈ ${perOne} ${UNIT_LABELS[storageUnit] || storageUnit}`;
-  } else if (["pcs", "bottle", "pack", "box"].includes(storageUnit) && ["g", "ml"].includes(fromUnit)) {
-    const perOne = Number(item.packagingQuantity ?? item.packaging_quantity) || guessOnePieceToBasePreview(item.name, fromUnit);
-    storageQty = fromQty / perOne;
-    note = `${perOne} ${UNIT_LABELS[fromUnit] || fromUnit} ≈ 1 ${UNIT_LABELS[storageUnit] || storageUnit}`;
-  }
-
-  const loss = Number(item.lossPercent ?? item.loss_percent) || 0;
-  if (loss > 0) {
-    storageQty *= 1 + loss / 100;
-    note += `${note ? "; " : ""}потери +${loss}%`;
-  }
-
-  return { storageQty, note };
-};
-
-
-// ─── AI-компонент ввода ингредиента вручную ──────────────────────────────────
-// Использует бэкенд /ai/ingredient/suggest: исправляет название из знаний модели
-// (даже если позиции нет на складе) и привязывает к складу для верной связки.
-// Список рендерится в портал (fixed), чтобы его не обрезала прокручиваемая модалка.
-function SmartIngredientInputPOS({ value, onChange, warehouseItems = [], onSelectItem, advisorEnabled }) {
-  const [open, setOpen] = useState(false);
-  const [rect, setRect] = useState(null);
-  const wrapRef = useRef(null);
-  const inputRef = useRef(null);
-
-  // AI-подсказки: общий хук (защита от гонок + кэш).
-  const { suggestions: aiSuggestions, loading: aiLoading } = useIngredientSuggest(open && advisorEnabled ? value : "", warehouseItems);
-
-  const q = (value || "").trim().toLowerCase();
-  const localMatches = q.length >= 1
-    ? warehouseItems.filter((i) => (i.name || "").toLowerCase().includes(q)).slice(0, 5)
-    : [];
-
-  const norm = (s) => (s || "").trim().toLowerCase().replace(/\s+/g, " ");
-  const seen = new Set(localMatches.map((m) => norm(m.name)));
-  const seenIds = new Set(localMatches.map((m) => String(m.id)));
-  const merged = [
-    ...localMatches.map((m) => ({ key: "w" + m.id, name: m.name, warehouseId: m.id, sub: `остаток: ${m.quantity} ${m.unit}`, source: "warehouse" })),
-    ...aiSuggestions
-      .filter((s) => {
-        if (!s?.name || seen.has(norm(s.name))) return false;
-        if (s.warehouseId && seenIds.has(String(s.warehouseId))) return false;
-        seen.add(norm(s.name));
-        return true;
-      })
-      .map((s) => ({ key: "ai-" + (s.warehouseId ?? norm(s.name)), name: s.name, warehouseId: s.warehouseId || null, sub: s.hint || (s.warehouseId ? "есть на складе" : "новый ингредиент"), source: s.warehouseId ? "warehouse" : "ai" })),
-  ].slice(0, 7);
-
-  const updateRect = useCallback(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    setRect({ left: r.left, top: r.bottom + 6, width: r.width });
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    updateRect();
-    // rAF-коалесинг: не дёргать getBoundingClientRect+setState на каждый пиксель скролла.
-    let raf = 0;
-    const reposition = () => {
-      if (raf) return;
-      raf = requestAnimationFrame(() => { raf = 0; updateRect(); });
-    };
-    const onDown = (e) => {
-      if (wrapRef.current?.contains(e.target)) return;
-      if (e.target.closest?.("[data-pos-ingredient-dropdown]")) return;
-      setOpen(false);
-    };
-    window.addEventListener("scroll", reposition, { capture: true, passive: true });
-    window.addEventListener("resize", reposition, { passive: true });
-    document.addEventListener("mousedown", onDown);
-    return () => {
-      if (raf) cancelAnimationFrame(raf);
-      window.removeEventListener("scroll", reposition, true);
-      window.removeEventListener("resize", reposition);
-      document.removeEventListener("mousedown", onDown);
-    };
-  }, [open, updateRect]);
-
-  const handleSelect = (s) => {
-    onChange(s.name);
-    if (s.warehouseId) onSelectItem(s.warehouseId);
-    setOpen(false);
-  };
-
-  return (
-    <div className="relative sm:col-span-1" ref={wrapRef}>
-      <div className="relative flex items-center">
-        <Search size={15} strokeWidth={1.7} className="pos-dialog-muted pointer-events-none absolute left-3" aria-hidden="true" />
-        <input ref={inputRef} type="text" value={value}
-          onChange={(e) => { onChange(e.target.value); setOpen(true); }}
-          onFocus={() => setOpen(true)}
-          placeholder="Название ингредиента"
-          aria-label="Название ингредиента"
-          className="pos-dialog-input w-full py-2.5 pl-9 pr-8 text-sm"
-        />
-        {aiLoading && <span className="absolute right-3"><span className="pos-dialog-spinner" /></span>}
-      </div>
-      {open && merged.length > 0 && rect && createPortal(
-        <div data-pos-ingredient-dropdown
-          style={{ position: "fixed", left: rect.left, top: rect.top, width: rect.width, zIndex: 80 }}
-          className="pos-ingredient-popup">
-          {merged.map((s) => (
-            <button key={s.key} type="button" onMouseDown={(e) => { e.preventDefault(); handleSelect(s); }}
-              className="flex w-full items-center gap-3 px-3 py-2.5 text-left">
-              <Package size={16} className="pos-dialog-muted shrink-0" strokeWidth={1.7} aria-hidden="true" />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold">{s.name}</p>
-                {s.sub && <p className="pos-dialog-muted text-xs">{s.sub}</p>}
-              </div>
-              <span className="pos-dialog-muted shrink-0 text-[0.65rem]">
-                {s.source === "warehouse" ? "Склад" : "Подсказка"}
-              </span>
-            </button>
-          ))}
-        </div>,
-        document.body
-      )}
-    </div>
-  );
-}
-// ─────────────────────────────────────────────────────────────────────────────
-
 export default function POSPage(props) {
   const { search } = useLocation();
   const requestedOrderId = Number(new URLSearchParams(search).get("addTo"));
   const routeOrderId = Number.isSafeInteger(requestedOrderId) && requestedOrderId > 0 ? requestedOrderId : null;
   return <Register key={routeOrderId ?? "new"} {...props} routeOrderId={routeOrderId} />;
+}
+
+const shiftActions = {
+  in: { title: "Внести в кассу", label: "Сумма внесения", action: "Внести" },
+  out: { title: "Изъять из кассы", label: "Сумма изъятия", action: "Изъять" },
+  open: { title: "Открыть смену", label: "Размен на начало смены", action: "Открыть смену" },
+  close: { title: "Закрыть смену", label: "Фактически в кассе", action: "Да, закрыть смену" },
+};
+
+function ShiftBalance({ shift }) {
+  const rows = [
+    ["Размен", shift.openingCash],
+    ["Продажи за наличные", shift.cashSales],
+    ["Внесено", shift.cashIn],
+    ["Изъято", -shift.cashOut],
+    shift.debtCash > 0 && ["Погашение долгов", shift.debtCash],
+    shift.cashExpenses > 0 && ["Расходы из кассы", -shift.cashExpenses],
+    shift.ownerCash && ["Расчёты с владельцем", shift.ownerCash],
+  ].filter(Boolean);
+  return (
+    <details className="pos-shift-balance">
+      <summary>
+        <span>По учёту в кассе</span>
+        <strong>{formatMoney(shift.expectedCash)} ₽</strong>
+        <ChevronDown size={16} aria-hidden="true" />
+      </summary>
+      <dl>
+        {rows.map(([label, amount]) => (
+          <div key={label}><dt>{label}</dt><dd>{formatMoney(amount)} ₽</dd></div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+function EntryDialog({ title, section, action, danger = false, onClose, onSubmit, children }) {
+  const formId = useId();
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const submit = async event => {
+    event.preventDefault();
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await onSubmit(new FormData(event.currentTarget));
+    } catch (e) {
+      setError(e?.message || "Не удалось выполнить операцию. Попробуйте ещё раз.");
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title={title} section={section} legacyLight={false} onClose={busy ? undefined : onClose} zIndex={60}
+      footer={<>
+        {error && <p className="pos-entry-error pos-dialog-loss" role="alert">{error}</p>}
+        <div className="pos-entry-actions">
+          <button type="button" className="pos-dialog-button" disabled={busy} onClick={onClose}>Отмена</button>
+          <button type="submit" form={formId} className={danger ? "pos-dialog-danger" : "pos-dialog-action"} disabled={busy}>
+            {busy ? "Подождите…" : action}
+          </button>
+        </div>
+      </>}>
+      <form id={formId} onSubmit={submit} onChange={() => setError("")} aria-busy={busy}
+        onClick={event => { if (event.target.closest("button")) setError(""); }}>
+        <fieldset className="pos-entry-fields" disabled={busy}>{children}</fieldset>
+      </form>
+    </Modal>
+  );
+}
+
+function AccountsDialog({ cards, fromPayment, onAdd, onRemove, onClose }) {
+  const [creating, setCreating] = useState(fromPayment || !cards.length);
+  const [removing, setRemoving] = useState(null);
+  const back = () => fromPayment || !cards.length ? onClose() : setCreating(false);
+  if (creating) return (
+    <EntryDialog title="Новый счёт" section="Оплата переводом" action="Добавить счёт" onClose={back}
+      onSubmit={async fields => {
+        const name = fields.get("name").trim();
+        if (!name) throw new Error("Введите название счёта");
+        await onAdd({ name, owner: fields.get("owner").trim() });
+        if (fromPayment) onClose();
+        else setCreating(false);
+      }}>
+      <label className="pos-entry-field">
+        <span>Название счёта</span>
+        <input data-initial-focus name="name" autoComplete="off" placeholder="Например, Сбер" className="pos-dialog-input" />
+      </label>
+      <label className="pos-entry-field">
+        <span>Получатель или заметка <small>необязательно</small></span>
+        <input name="owner" autoComplete="off" placeholder="Например, Анна К." className="pos-dialog-input" />
+      </label>
+    </EntryDialog>
+  );
+  if (removing) return (
+    <EntryDialog title="Удалить счёт?" section="Оплата переводом" action="Удалить" danger
+      onClose={() => setRemoving(null)} onSubmit={async () => { await onRemove(removing.id); setRemoving(null); }}>
+      <p className="pos-entry-note">Счёт «{removing.name}{removing.owner && ` · ${removing.owner}`}» исчезнет из списка для перевода. Прошлые продажи сохранятся.</p>
+    </EntryDialog>
+  );
+  return (
+    <Modal title="Счета для перевода" onClose={onClose} legacyLight={false} zIndex={60}
+      footer={<button type="button" className="pos-dialog-action pos-account-add" onClick={() => setCreating(true)}>
+        <Plus size={17} aria-hidden="true" />Добавить счёт
+      </button>}>
+      {cards.length ? <ul className="pos-accounts">
+        {cards.map(card => <li key={card.id}>
+          <CreditCard size={19} aria-hidden="true" />
+          <div><strong>{card.name}</strong>{card.owner && <small>{card.owner}</small>}</div>
+          <button type="button" onClick={() => setRemoving(card)} className="pos-dialog-icon"
+            aria-label={`Удалить счёт «${card.name}${card.owner ? " · " + card.owner : ""}»`} title="Удалить счёт"><Trash2 size={17} aria-hidden="true" /></button>
+        </li>)}
+      </ul> : <p className="pos-entry-note">Счетов для перевода пока нет.</p>}
+    </Modal>
+  );
+}
+
+function CustomItemDialog({ onAdd, onClose }) {
+  const [amount, setAmount] = useState("");
+  const [quantity, setQuantity] = useState("1");
+  const price = parseCash(amount);
+  const qty = num(quantity);
+  const validPrice = Number.isFinite(price) && price > 0;
+  const validQuantity = Number.isSafeInteger(qty) && qty > 0;
+  const total = validPrice && validQuantity ? lineTotal({ price, qty }) : NaN;
+  const add = fields => {
+    const name = fields.get("name").trim();
+    if (!name) throw new Error("Введите название позиции");
+    if (!validPrice) throw new Error("Введите цену больше нуля с точностью до копеек");
+    if (!validQuantity) throw new Error("Укажите целое количество больше нуля");
+    onAdd({ name, price, qty });
+  };
+  return (
+    <EntryDialog title="Произвольная позиция" section="Касса" action="Добавить в чек" onClose={onClose} onSubmit={add}>
+      <label className="pos-entry-field">
+        <span>Название в чеке</span>
+        <input data-initial-focus name="name" autoComplete="off" className="pos-dialog-input" placeholder="Например, Пакет" />
+      </label>
+      <div className="pos-entry-pair">
+        <label className="pos-entry-field">
+          <span>Цена за шт., ₽</span>
+          <input type="text" inputMode="decimal" autoComplete="off" className="pos-dialog-input"
+            placeholder="0,00" value={amount} onChange={event => setAmount(event.target.value)} />
+        </label>
+        <div className="pos-entry-field">
+          <label htmlFor="pos-custom-qty">Количество</label>
+          <div className="pos-entry-stepper">
+            <button type="button" aria-label="Уменьшить количество" disabled={!validQuantity || qty <= 1}
+              onClick={() => setQuantity(String(qty - 1))}><Minus size={16} aria-hidden="true" /></button>
+            <input id="pos-custom-qty" type="number" step="any" inputMode="numeric"
+              value={quantity} onChange={event => setQuantity(event.target.value)} />
+            <button type="button" aria-label="Увеличить количество" disabled={qty >= Number.MAX_SAFE_INTEGER}
+              onClick={() => setQuantity(String(validQuantity ? qty + 1 : 1))}><Plus size={16} aria-hidden="true" /></button>
+          </div>
+        </div>
+      </div>
+      <div className="pos-entry-total">
+        <span>Сумма позиции</span>
+        <output>{Number.isFinite(total) ? `${formatMoney(total)} ₽` : "—"}</output>
+      </div>
+      <p className="pos-entry-note">Только для этого чека. Остатки на складе не изменятся.</p>
+    </EntryDialog>
+  );
 }
 
 function CashierLabel({ name, selectable }) {
@@ -437,7 +416,6 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [discount, setDiscount] = useState("");
   const [paymentModal, setPaymentModal] = useState(false);
   const [customModal, setCustomModal] = useState(false); // «доп. позиция»: свободная продажа по названию+цене
-  const [customForm, setCustomForm] = useState({ name: "", price: "", qty: "1" });
   const [submitting, setSubmitting] = useState(false); // защита от двойного проведения продажи
   const submittingRef = useRef(false); // синхронный ref-гвард: state обновляется асинхронно, между двумя быстрыми тапами disabled не успевает проставиться
   const saleClientRef = useRef(null); // идемпотентность: стабильный ключ попытки продажи (тот же при ретрае после таймаута), сбрасывается после успеха
@@ -448,13 +426,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [debtCustomers, setDebtCustomers] = useState([]);
 
   const [productModal, setProductModal] = useState(false);
-  const savingProductRef = useRef(false); // синхронный ref-гвард против дубля позиции при двойном тапе
-  const [savingProduct, setSavingProduct] = useState(false);
-  const [inlineSection, setInlineSection] = useState(false);
-  const [inlineCategory, setInlineCategory] = useState(false);
-  const { aiSuggestion, aiSuggestionLoading, setSuggestionName } = useMenuSuggestion(productModal);
-  const [aiAdvisorEnabled, setAiAdvisorEnabled] = useState(true);
-
+  const [menuGroup, setMenuGroup] = useState(null);
   // Денежная смена (касса)
   const [cashShift, setCashShift] = useState(null); // объект смены или null
   const [shiftModal, setShiftModal] = useState(null); // 'open' | 'close' | 'in' | 'out'
@@ -469,41 +441,20 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
 
   // Карты (счета для оплаты переводом): добавление прямо из кассы.
   const [cardModal, setCardModal] = useState(false);
-  const [cardForm, setCardForm] = useState({ name: "", owner: "" });
-  const [cardBusy, setCardBusy] = useState(false);
-  const cardBusyRef = useRef(false);
-  const refreshCards = async () => {
-    try { setCards((await get("/cards")) || []); } catch { /* оставляем прежние */ }
+  const refreshCards = async (fallback) => {
+    try { setCards((await get("/cards")) || []); }
+    catch { setCards(cards => fallback(asArray(cards))); }
   };
-  const runCardOp = async (fn) => {
-    if (cardBusyRef.current) return;
-    cardBusyRef.current = true;
-    setCardBusy(true);
-    // Ошибки показываем тостом: баннер setError скрыт за оверлеем модалки.
-    try { await fn(); }
-    catch (e) { window.notify?.(e?.message || "Не удалось выполнить операцию", "error"); }
-    finally { cardBusyRef.current = false; setCardBusy(false); }
+  const addCard = async fields => {
+    const saved = await post("/cards", fields);
+    await refreshCards(cards => saved?.id ? [saved, ...cards] : cards);
+    if (saved?.id) setCardId(String(saved.id));
+    window.notify?.("Счёт добавлен", "success");
   };
-  const openCardModal = () => { setCardForm({ name: "", owner: "" }); setCardModal(true); };
-  const addCard = async () => {
-    const name = cardForm.name.trim();
-    if (!name) { window.notify?.("Введите название карты", "error"); return; }
-    await runCardOp(async () => {
-      const saved = await post("/cards", { name, owner: cardForm.owner.trim() });
-      setCardForm({ name: "", owner: "" });
-      await refreshCards();
-      // Сразу выбираем новую карту — удобно, если добавили в момент оплаты переводом.
-      if (saved?.id) setCardId(String(saved.id));
-      window.notify?.("Карта добавлена", "success");
-    });
-  };
-  const removeCard = async (id) => {
-    if (!window.confirm("Удалить эту карту? Прошлые продажи по ней сохранятся.")) return;
-    await runCardOp(async () => {
-      await del(`/cards/${id}`);
-      if (String(cardId) === String(id)) setCardId("");
-      await refreshCards();
-    });
+  const removeCard = async id => {
+    await del(`/cards/${id}`);
+    if (String(cardId) === String(id)) setCardId("");
+    await refreshCards(cards => cards.filter(card => card.id !== id));
   };
 
   const [shiftUnavailable, setShiftUnavailable] = useState(false);
@@ -777,12 +728,13 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
 
   // Кассовые движения — защита от двойного тапа (ref синхронный) + показ ошибки.
   const [shiftBusy, setShiftBusy] = useState(false);
+  const [shiftError, setShiftError] = useState("");
   const shiftBusyRef = useRef(false);
   const runShift = async (fn) => {
     if (shiftBusyRef.current) return;
     shiftBusyRef.current = true;
     shiftLoadSequence.current++;
-    setError("");
+    setShiftError("");
     setShiftBusy(true);
     try { await fn(); }
     catch (e) {
@@ -792,7 +744,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
         setShiftInput("");
         setShiftNote("");
         openCashCheck(e.message);
-      } else setError(e.message);
+      } else setShiftError(e.message || "Не удалось выполнить операцию по смене");
     }
     finally { shiftBusyRef.current = false; setShiftBusy(false); }
   };
@@ -831,20 +783,25 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       await loadCashShift();
     });
   };
+  const shiftFormId = useId();
+  const shiftAction = shiftActions[shiftModal];
+  const shiftMovement = shiftModal === "in" || shiftModal === "out";
+  const shiftAmountAllowed = shiftAmountValid && (!shiftMovement || shiftAmount > 0);
+  const shiftInputError = !shiftInput || shiftAmountAllowed ? "" : shiftAmountValid
+    ? "Введите сумму больше нуля"
+    : "Укажите сумму от 0 ₽ с точностью до копеек";
+  const dismissShiftDialog = () => { setShiftModal(null); setShiftError(""); };
+  const submitShift = event => {
+    event.preventDefault();
+    if (shiftBusy || !shiftAmountAllowed) return;
+    if (shiftMovement) addShiftMovement(shiftModal);
+    else if (shiftModal === "open") openShift();
+    else if (shiftModal === "close") closeShift();
+  };
   const dismissShiftResult = () => {
     setShiftResult(null);
     onShiftClosed?.();
   };
-
-  const [newSectionName, setNewSectionName] = useState("");
-  const [newCategory, setNewCategory] = useState({ name: "", sectionId: "" });
-  const [newProduct, setNewProduct] = useState({
-    categoryId: "",
-    name: "",
-    price: "",
-    cost: "",
-  });
-  const [recipe, setRecipe] = useState([]);
 
   const [error, setError] = useState("");
 
@@ -858,7 +815,6 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const safe_cart = asArray(editingOrder ? additions : cart);
   const setDraftItems = editingOrder ? setAdditions : setCart;
   const additionsLocked = editingOrder && (submitting || retryAddition);
-  const safe_recipe = Array.isArray(recipe) ? recipe : [];
 
   const load = async () => {
     setMenuLoading(true);
@@ -937,65 +893,6 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   );
   const { received, validAmount, change, insufficient } = cashPayment(total, paidAmount);
 
-  const recipeCost = useMemo(() => {
-    const rcp = Array.isArray(recipe) ? recipe : [];
-    const wItems = Array.isArray(warehouseItems) ? warehouseItems : [];
-    return rcp.reduce((sum, row) => {
-      const warehouseItem = wItems.find((item) => String(item.id) === String(row.warehouseItemId));
-      if (!warehouseItem) return sum;
-      const converted = convertRecipePreview(warehouseItem, row.quantity, row.quantityUnit || warehouseItem.unit);
-      return sum + converted.storageQty * getWarehouseUnitCost(warehouseItem);
-    }, 0);
-  }, [recipe, warehouseItems]);
-
-  useEffect(() => {
-    if (safe_recipe.length) {
-      setNewProduct((p) => ({
-        ...p,
-        cost: recipeCost ? String(recipeCost.toFixed(2)) : "",
-      }));
-    }
-  }, [recipeCost, safe_recipe.length]);
-
-  const addRecipeRow = (mode = "warehouse") => {
-    setRecipe((rows) => [
-      ...rows,
-      { warehouseItemId: "", ingredientName: "", quantity: "", quantityUnit: "pcs", mode },
-    ]);
-  };
-
-  const applyAiSuggestion = () => {
-    if (!aiSuggestion) return;
-    setNewProduct(p => ({
-      ...p,
-      name: aiSuggestion.displayName || p.name,
-      price: p.price || String(aiSuggestion.typicalPrice || ""),
-      cost: p.cost || String(aiSuggestion.estimatedCost || ""),
-    }));
-    const rows = (aiSuggestion.ingredients || []).map(ing => {
-      const found = matchSuggestedIngredient(ing, safe_warehouseItems);
-      return {
-        warehouseItemId: found ? String(found.id) : "",
-        ingredientName: ing.name,
-        quantity: String(ing.quantity),
-        quantityUnit: ing.unit === "мл" ? "ml" : ing.unit === "г" ? "g" : "pcs",
-        mode: found ? "warehouse" : "manual",
-      };
-    });
-    if (rows.length) setRecipe(rows);
-    setSuggestionName("");
-  };
-
-  const updateRecipeRow = (index, key, value) => {
-    setRecipe((rows) =>
-      rows.map((row, i) => (i === index ? { ...row, [key]: value } : row))
-    );
-  };
-
-  const removeRecipeRow = (index) => {
-    setRecipe((rows) => rows.filter((_, i) => i !== index));
-  };
-
   const addToCart = (p) => {
     if (additionsLocked) return;
     setDraftItems((prev) => {
@@ -1023,20 +920,13 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
 
   // Доп. позиция: свободная продажа по названию + цене (нет в меню). productId<0 —
   // уникальный локальный ключ; на бэк уйдёт как productId 0 (без списания склада).
-  const addCustomItem = () => {
+  const addCustomItem = ({ name, price, qty }) => {
     if (additionsLocked) return;
-    const name = customForm.name.trim();
-    const price = parseCash(customForm.price);
-    const qty = num(customForm.qty);
-    if (!name) return setError("Введите название позиции");
-    if (!Number.isFinite(price) || price <= 0) return setError("Введите цену больше нуля");
-    if (!Number.isSafeInteger(qty) || qty < 1) return setError("Укажите целое количество больше нуля");
     setDraftItems((prev) => [
       ...prev,
       { productId: -(Date.now() + Math.floor(Math.random() * 1000)), name, type: "Доп. позиция", qty, price, cost: 0, custom: true },
     ]);
     setCustomModal(false);
-    setCustomForm({ name: "", price: "", qty: "1" });
     setError("");
   };
 
@@ -1074,110 +964,27 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
     if (!editingOrder) resetCartDetails();
   };
 
-  const createSection = async () => {
+  const menuTypeId = openedCategory?.typeId || (selectedSectionId !== "all" ? selectedSectionId : undefined);
+  const addGroup = (kind, created) => {
+    const setItems = kind === "type" ? setSections : setCategories;
+    setItems(items => [...asArray(items), created]);
+  };
+  const showMenuGroup = (sectionId, category) => {
+    setMenuGroup(null);
+    setSelectedSectionId(String(sectionId));
+    setOpenedCategory(category);
+    setSearch("");
     setError("");
-
-    if (!newSectionName.trim()) {
-      return setError("Введите название раздела");
-    }
-
-    try {
-      const created = await post("/product-types", {
-        name: newSectionName.trim(),
-      });
-      setNewSectionName("");
-      setSelectedSectionId(String(created.id));
-      setOpenedCategory(null);
-      await load();
-    } catch (e) {
-      setError(e?.message || "Не удалось создать раздел. Попробуйте снова.");
-    }
   };
 
-  const createCategory = async () => {
-    setError("");
-
-    if (!newCategory.sectionId) return setError("Выберите раздел меню");
-    if (!newCategory.name.trim()) return setError("Введите название категории");
-
-    try {
-      const created = await post("/product-categories", {
-        name: newCategory.name.trim(),
-        typeId: Number(newCategory.sectionId),
-      });
-      setNewCategory({ name: "", sectionId: "" });
-      setSelectedSectionId(String(created.typeId));
-      setOpenedCategory(created);
-      await load();
-    } catch (e) {
-      setError(e?.message || "Не удалось создать категорию. Попробуйте снова.");
-    }
-  };
-
-  const openProductModal = () => {
-    setError("");
-    setRecipe([]);
-    setNewProduct((p) => ({
-      categoryId: openedCategory?.id ? String(openedCategory.id) : p.categoryId,
-      name: "",
-      price: "",
-      cost: "",
-    }));
-    setSuggestionName("");
-    setProductModal(true);
-  };
-
-  const createProduct = async () => {
-    setError("");
-
-    if (!newProduct.categoryId) return setError("Выберите категорию");
-    if (!newProduct.name.trim()) return setError("Введите название позиции");
-
-    if (savingProductRef.current) return; // не даём двойным тапом создать дубль позиции
-    savingProductRef.current = true;
-    setSavingProduct(true);
-
-    const wItems = Array.isArray(warehouseItems) ? warehouseItems : [];
-    const cleanRecipe = recipe
-      .filter((row) => (row.warehouseItemId || row.ingredientName) && num(row.quantity) > 0)
-      .map((row) => {
-        const wItem = wItems.find((w) => String(w.id) === String(row.warehouseItemId));
-        const unit = row.quantityUnit || wItem?.unit || "";
-        return {
-          warehouseItemId: Number(row.warehouseItemId) || 0,
-          warehouse_item_id: Number(row.warehouseItemId) || 0,
-          ingredientName: row.ingredientName || wItem?.name || "",
-          itemName: row.ingredientName || wItem?.name || "",
-          quantity: num(row.quantity),
-          quantityUnit: unit,
-          quantity_unit: unit,
-        };
-      });
-
-    try {
-      await post("/menu-products", {
-        categoryId: Number(newProduct.categoryId),
-        name: newProduct.name.trim(),
-        price: num(newProduct.price),
-        cost: cleanRecipe.length ? recipeCost : num(newProduct.cost),
-        recipe: cleanRecipe,
-      });
-      setProductModal(false);
-      window.notify?.("Позиция добавлена", "success");
-      setRecipe([]);
-      setNewProduct({
-        categoryId: openedCategory?.id ? String(openedCategory.id) : "",
-        name: "",
-        price: "",
-        cost: "",
-      });
-      await load();
-    } catch (e) {
-      setError(e?.message || "Не удалось сохранить позицию. Попробуйте снова.");
-    } finally {
-      savingProductRef.current = false;
-      setSavingProduct(false);
-    }
+  const createProduct = async payload => {
+    await post("/menu-products", payload);
+    setProductModal(false);
+    window.notify?.("Товар добавлен", "success");
+    const folder = safe_categories.find(item => String(item.id) === String(payload.categoryId));
+    showMenuGroup(folder?.typeId || "all", folder || null);
+    // Товар уже создан. При сбое обновляем только список, без повторного POST.
+    load().catch(e => setError(e.message));
   };
 
   const draftPayload = () => safe_cart.map((item) => ({
@@ -1422,7 +1229,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             <button type="button" onClick={() => setPendingModal({})}><Clock3 size={17} /><span className="pos-operation-pending">Отложенные</span><span className="pos-operation-queue">К оплате</span>{pendingCount > 0 && <b>{pendingCount}</b>}</button>
             <button type="button" onClick={openOrders}><ClipboardList size={17} /><span>Заказы<span className="pos-operation-detail"> с сайта</span></span>{ordersCount > 0 && <b>{ordersCount}</b>}</button>
             <button type="button" onClick={openReceipts}><ReceiptText size={17} />Чеки</button>
-            <button type="button" onClick={openCardModal}><CreditCard size={17} /><span>Счета<span className="pos-operation-detail"> для перевода</span></span></button>
+            <button type="button" onClick={() => setCardModal(true)}><CreditCard size={17} /><span>Счета<span className="pos-operation-detail"> для перевода</span></span></button>
             <button type="button" onClick={openCashCheck} className="pos-operation-shift"><Wallet size={17} /><span className="pos-operation-detail">Управление сменой</span><span className="pos-operation-short">Смена</span></button>
           </nav>}
         </div>
@@ -1455,89 +1262,18 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
               {!editingOrder && !isWorkspaceUser && <button type="button" onClick={() => setMenuToolsOpen((value) => !value)} aria-expanded={menuToolsOpen} className="pos-icon-button" aria-label="Управление меню" title="Управление меню"><Settings size={18} /></button>}
             </div>
             {menuToolsOpen && !editingOrder && !isWorkspaceUser && (
-              <div className="pos-menu-admin">
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  {/* ── Создать раздел inline ── */}
-                  {inlineSection ? (
-                    <div className="pos-admin-form">
-                      <span className="pos-dialog-muted text-sm font-semibold shrink-0">Раздел:</span>
-                      <input
-                        value={newSectionName}
-                        onChange={(e) => setNewSectionName(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === "Enter") { createSection(); setInlineSection(false); } if (e.key === "Escape") setInlineSection(false); }}
-                        placeholder="Например: Бар, Кухня…"
-                        autoFocus
-                        className="pos-dialog-input min-w-28 flex-1 px-3 py-1.5 text-sm"
-                      />
-                      <button onClick={() => { createSection(); setInlineSection(false); }} className="pos-dialog-action shrink-0 px-3 py-2 text-xs">Добавить</button>
-                      <button onClick={() => setInlineSection(false)} aria-label="Закрыть" title="Закрыть" className="pos-dialog-icon h-10 w-10 shrink-0"><X size={16}/></button>
-                    </div>
-                  ) : (
-                    <button onClick={() => setInlineSection(true)} title="Большая группа меню — Бар, Кухня"
-                      className="pos-admin-button">
-                      <span className="pos-admin-icon">
-                        <Plus size={17} strokeWidth={1.7} aria-hidden="true" />
-                      </span>
-                      <span className="leading-tight">
-                        <span className="block text-sm font-semibold">Раздел</span>
-                        <span className="pos-dialog-muted block text-xs">напр. Бар, Кухня</span>
-                      </span>
-                    </button>
-                  )}
-
-                  {/* ── Создать категорию inline ── */}
-                  {inlineCategory ? (
-                    <div className="pos-admin-form">
-                      <span className="pos-dialog-muted text-sm font-semibold shrink-0">Категория:</span>
-                      {safe_sections.length > 0 && (
-                        <Select
-                          aria-label="Раздел для категории"
-                          value={newCategory.sectionId}
-                          onChange={(e) => setNewCategory(p => ({ ...p, sectionId: e.target.value }))}
-                          className="pos-dialog-input max-w-full px-2 py-1 text-sm">
-                          <option value="">Выберите раздел…</option>
-                          {safe_sections.map(s => <option key={s.id} value={s.id}>{prettyName(s.name)}</option>)}
-                        </Select>
-                      )}
-                      <input
-                        value={newCategory.name}
-                        onChange={(e) => setNewCategory(p => ({ ...p, name: e.target.value }))}
-                        onKeyDown={(e) => { if (e.key === "Enter") { createCategory(); setInlineCategory(false); } if (e.key === "Escape") setInlineCategory(false); }}
-                        placeholder="Например: Коктейли, Чаи…"
-                        autoFocus
-                        className="pos-dialog-input min-w-28 flex-1 px-3 py-1.5 text-sm"
-                      />
-                      <button onClick={() => { createCategory(); setInlineCategory(false); }} className="pos-dialog-action shrink-0 px-3 py-2 text-xs">Добавить</button>
-                      <button onClick={() => setInlineCategory(false)} aria-label="Закрыть" title="Закрыть" className="pos-dialog-icon h-10 w-10 shrink-0"><X size={16}/></button>
-                    </div>
-                  ) : (
-                    <button onClick={() => { setNewCategory(p => ({ ...p, sectionId: selectedSectionId !== "all" ? selectedSectionId : "" })); setInlineCategory(true); }} title="Группа товаров внутри раздела — Коктейли, Чаи"
-                      className="pos-admin-button">
-                      <span className="pos-admin-icon">
-                        <Plus size={17} strokeWidth={1.7} aria-hidden="true" />
-                      </span>
-                      <span className="leading-tight">
-                        <span className="block text-sm font-semibold">Категория</span>
-                        <span className="pos-dialog-muted block text-xs">напр. Коктейли, Чаи</span>
-                      </span>
-                    </button>
-                  )}
-
-                  {/* ── Добавить товар ── */}
-                  <button onClick={openProductModal} disabled={!openedCategory?.id}
-                    title={openedCategory?.id ? `Добавить товар в «${prettyName(openedCategory.name)}»` : "Сначала откройте категорию"}
-                    className="pos-admin-button">
-                    <span className="pos-admin-icon">
-                      <Plus size={17} strokeWidth={1.7} aria-hidden="true" />
-                    </span>
-                    <span className="leading-tight">
-                      <span className="block text-sm font-semibold">Товар</span>
-                      <span className="pos-dialog-muted block text-xs">
-                        {openedCategory?.id ? `в «${prettyName(openedCategory.name)}»` : "откройте категорию"}
-                      </span>
-                    </span>
-                  </button>
-                </div>
+              <div className="pos-menu-admin" role="group" aria-label="Добавить в меню">
+                <button type="button" className="pos-admin-button" onClick={() => setProductModal(true)}
+                  disabled={menuLoading} title="Новый товар">
+                  <Plus size={16} aria-hidden="true" />Товар
+                </button>
+                <button type="button" className="pos-admin-button" onClick={() => setMenuGroup("folder")}
+                  disabled={menuLoading} title="Новая категория">
+                  <Plus size={16} aria-hidden="true" />Категория
+                </button>
+                <button type="button" className="pos-admin-button" onClick={() => setMenuGroup("type")} disabled={menuLoading} title="Новый раздел">
+                  <Plus size={16} aria-hidden="true" />Раздел
+                </button>
               </div>
             )}
             <div className="pos-menu-scroll" ref={menuScrollRef}>
@@ -1673,11 +1409,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
               type="button"
               className="pos-custom-item"
               disabled={additionsLocked}
-              onClick={() => {
-                setCustomForm({ name: "", price: "", qty: "1" });
-                setError("");
-                setCustomModal(true);
-              }}
+              onClick={() => { setError(""); setCustomModal(true); }}
             >
               <Plus size={16} />Произвольная позиция
             </button>
@@ -1939,101 +1671,56 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
         </Modal>
       )}
 
-      {shiftModal === "open" && (
-        <Modal title="Открыть смену" section="Касса" onClose={() => setShiftModal(null)} legacyLight={false}>
-          {error && <div className="pos-error" role="alert"><AlertTriangle size={17} /><span>{error}</span></div>}
-          <div className="pos-dialog-inset mb-4 px-3 py-2.5">
-            <ReceiptPeriod day={businessDay} />
-          </div>
-          <p className="mb-4 text-sm pos-dialog-muted">
-            Пересчитайте наличные перед открытием смены. Если касса пуста, введите 0.
-          </p>
-          <input type="text" value={shiftInput} autoFocus inputMode="decimal" onChange={(e) => setShiftInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); openShift(); } }}
-            placeholder="Размен в ₽, без размена — 0"
-            className="pos-dialog-input w-full px-4 py-4" />
-          <p className="mt-2 text-[11px] font-medium pos-dialog-muted">Открывает: {currentProfile?.name || activeWorkerName}</p>
-          <div className="mt-6 flex gap-3">
-            <button type="button" onClick={() => setShiftModal(null)}
-              className="pos-dialog-button flex-1 px-5 py-3.5">Отмена</button>
-            <button type="button" onClick={openShift} disabled={shiftBusy || !shiftAmountValid}
-              className="pos-dialog-action flex-1 px-5 py-3.5 disabled:cursor-not-allowed disabled:opacity-60">
-              {shiftBusy ? "Открываю…" : "Открыть смену"}
-            </button>
+      {shiftAction && (shiftModal !== "close" || cashShift) && (
+        <Modal title={shiftAction.title} section="Касса" legacyLight={false}
+          onClose={shiftBusy ? undefined : dismissShiftDialog}
+          footer={
+            <form id={shiftFormId} onSubmit={submitShift}>
+              <MoneyActions formId={shiftFormId} busy={shiftBusy} invalid={!shiftAmountAllowed}
+                label={shiftAction.action} onClose={dismissShiftDialog} error={shiftError} />
+            </form>
+          }>
+          <div className="money-form pos-shift-form" onChange={() => setShiftError("")}>
+            {shiftModal === "open" && (
+              <div className="pos-dialog-inset px-3 py-2.5"><ReceiptPeriod day={businessDay} /></div>
+            )}
+            {shiftModal === "close" && (
+              <>
+                <p className="pos-shift-warning pos-dialog-review">
+                  <AlertTriangle size={18} aria-hidden="true" />
+                  Пересчитайте наличные перед закрытием. Отменить закрытие смены нельзя.
+                </p>
+                <ShiftBalance shift={cashShift} />
+              </>
+            )}
+            {/* Только открытие смены можно подтвердить из поля по Enter. */}
+            <MoneyField label={shiftAction.label} value={shiftInput} onChange={setShiftInput} large
+              form={shiftModal === "open" ? shiftFormId : undefined}
+              data-initial-focus disabled={shiftBusy} error={shiftInputError} />
+            {shiftModal === "open" && (
+              <p className="money-hint">Если касса пуста, введите 0. Смену открывает {currentProfile?.name || activeWorkerName}.</p>
+            )}
+            {shiftMovement && (
+              <label className="money-field">
+                <span>Комментарий <small>Необязательно</small></span>
+                <input value={shiftNote} disabled={shiftBusy} onChange={event => setShiftNote(event.target.value)}
+                  placeholder={shiftModal === "in" ? "Например, размен" : "Например, инкассация"} />
+              </label>
+            )}
+            {shiftModal === "close" && shiftAmountValid && (
+              <p role="status" className={`pos-shift-difference ${shiftDifference < -0.005 ? "pos-dialog-loss" : shiftDifference > 0.005 ? "pos-dialog-review" : "pos-dialog-matched"}`}>
+                {Math.abs(shiftDifference) < 0.005
+                  ? <><Check size={16} aria-hidden="true" />Сумма сходится</>
+                  : <>{shiftDifference < 0 ? "Недостача" : "Излишек"} {formatMoney(Math.abs(shiftDifference))} ₽</>}
+              </p>
+            )}
           </div>
         </Modal>
       )}
 
       {cardModal && (
-        <Modal title="Счета" section="Оплата переводом" onClose={() => setCardModal(false)} legacyLight={false} zIndex={60}>
-          <div className="space-y-4">
-            <p className="text-sm pos-dialog-muted">Карты и счета, на которые принимаете переводы. Новую можно добавить прямо здесь — она сразу появится при оплате переводом.</p>
-
-            <div className="grid gap-2.5 pos-dialog-inset p-3">
-              <input
-                value={cardForm.name}
-                onChange={(e) => setCardForm((p) => ({ ...p, name: e.target.value }))}
-                autoFocus
-                placeholder="Название (напр. Сбер, Kaspi)"
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCard(); } }}
-                className="pos-dialog-input w-full px-4 py-3"
-              />
-              <input
-                value={cardForm.owner}
-                onChange={(e) => setCardForm((p) => ({ ...p, owner: e.target.value }))}
-                placeholder="Владелец / примечание (необязательно)"
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCard(); } }}
-                className="pos-dialog-input w-full px-4 py-3"
-              />
-              <button
-                type="button"
-                onClick={addCard}
-                disabled={cardBusy}
-                className="pos-dialog-action flex items-center justify-center gap-2 px-4 py-3 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <Plus size={18} strokeWidth={1.7} /> {cardBusy ? "Добавляю…" : "Добавить карту"}
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {safe_cards.length === 0 ? (
-                <div className="flex flex-col items-center py-6 text-center">
-                  <div className="pos-dialog-empty-icon mb-3">
-                    <CreditCard size={24} />
-                  </div>
-                  <p className="font-semibold">Пока нет карт</p>
-                  <p className="mt-1 text-sm font-medium pos-dialog-muted">Добавьте первую карту выше.</p>
-                </div>
-              ) : (
-                safe_cards.map((c) => (
-                  <div key={c.id} className="flex items-center justify-between gap-3 pos-dialog-surface px-4 py-3">
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold">{c.name}</p>
-                      {c.owner && <p className="truncate text-xs font-medium pos-dialog-muted">{c.owner}</p>}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => removeCard(c.id)}
-                      disabled={cardBusy}
-                      aria-label="Удалить карту"
-                      className="pos-dialog-danger flex shrink-0 items-center gap-1.5 px-3 py-2 text-xs disabled:opacity-60"
-                    >
-                      <Trash2 size={14} strokeWidth={1.7} /> Удалить
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setCardModal(false)}
-              className="pos-dialog-button w-full px-4 py-3 text-sm"
-            >
-              Закрыть
-            </button>
-          </div>
-        </Modal>
+        <AccountsDialog cards={safe_cards} fromPayment={paymentModal}
+          onAdd={addCard} onRemove={removeCard} onClose={() => setCardModal(false)} />
       )}
 
       {receiptsModal && (
@@ -2144,54 +1831,6 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
         </Modal>
       )}
 
-      {(shiftModal === "in" || shiftModal === "out") && (
-        <Modal legacyLight={false} title={shiftModal === "in" ? "Внести в кассу" : "Изъять из кассы"} onClose={() => setShiftModal(null)}>
-          {error && <div className="pos-error" role="alert"><AlertTriangle size={17} /><span>{error}</span></div>}
-          <p className="mb-4 text-sm pos-dialog-muted">
-            {shiftModal === "in" ? "Деньги, которые вы кладёте в кассу (не продажа)." : "Деньги, которые вы забираете из кассы (выплата, инкассация, такси и т.п.)."}
-          </p>
-          <input type="text" inputMode="decimal" value={shiftInput} autoFocus onChange={(e) => setShiftInput(e.target.value)}
-            placeholder="Сумма, ₽" className="pos-dialog-input w-full px-4 py-3" />
-          <input type="text" value={shiftNote} onChange={(e) => setShiftNote(e.target.value)}
-            placeholder="Комментарий (за что)" className="pos-dialog-input mt-3 w-full px-4 py-3" />
-          <div className="mt-6 flex gap-3">
-            <button type="button" onClick={() => setShiftModal(null)} className="pos-dialog-button flex-1">Отмена</button>
-            <button type="button" onClick={() => addShiftMovement(shiftModal)} disabled={shiftBusy || !shiftAmountValid || shiftAmount <= 0} className="pos-dialog-action flex-1 disabled:cursor-not-allowed disabled:opacity-60">{shiftBusy ? "…" : shiftModal === "in" ? "Внести" : "Изъять"}</button>
-          </div>
-        </Modal>
-      )}
-
-      {shiftModal === "close" && cashShift && (
-        <Modal legacyLight={false} title="Закрыть смену" onClose={() => setShiftModal(null)}>
-          {error && <div className="pos-error" role="alert"><AlertTriangle size={17} /><span>{error}</span></div>}
-          <div className="mb-4 flex items-start gap-2.5 pos-dialog-inset p-3.5">
-            <AlertTriangle size={18} strokeWidth={1.7} className="mt-0.5 shrink-0 pos-dialog-review" />
-            <p className="text-[13px] font-medium leading-5 pos-dialog-review">
-              Проверьте фактический остаток перед закрытием. Отменить закрытие смены нельзя.
-            </p>
-          </div>
-          <div className="pos-dialog-surface p-4">
-            <div className="flex items-baseline justify-between">
-              <span className="text-sm pos-dialog-muted">По программе должно быть</span>
-              <b className="text-xl font-semibold">{formatMoney(cashShift.expectedCash)}</b>
-            </div>
-            <div className="mt-1 text-[11px] pos-dialog-muted">размен {formatMoney(cashShift.openingCash)} + налом {formatMoney(cashShift.cashSales)}{cashShift.debtCash > 0 && <> + погашения {formatMoney(cashShift.debtCash)}</>} + внесено {formatMoney(cashShift.cashIn)} − изъято {formatMoney(cashShift.cashOut)}{cashShift.cashExpenses > 0 ? <> − расходы {formatMoney(cashShift.cashExpenses)}</> : null}{cashShift.ownerCash ? <> {cashShift.ownerCash > 0 ? "+ владелец " : "− владельцу "}{formatMoney(Math.abs(cashShift.ownerCash))}</> : null}</div>
-          </div>
-          <p className="mb-2 mt-4 text-sm font-medium pos-dialog-muted">Пересчитайте деньги в кассе и впишите фактическую сумму:</p>
-          <input type="text" inputMode="decimal" value={shiftInput} autoFocus onChange={(e) => setShiftInput(e.target.value)}
-            placeholder="Фактически в кассе, ₽" className="pos-dialog-input w-full px-4 py-3" />
-          {shiftAmountValid && (
-            <p className={`mt-2 text-sm font-semibold ${shiftDifference < -0.005 ? "pos-dialog-loss" : shiftDifference > 0.005 ? "pos-dialog-review" : "pos-dialog-matched"}`}>
-              {(() => { const d = shiftDifference; if (Math.abs(d) < 0.005) return <><Check size={14} className="inline"/> Сходится</>; return d < 0 ? `Недостача ${formatMoney(-d)}` : `Излишек ${formatMoney(d)}`; })()}
-            </p>
-          )}
-          <div className="mt-6 flex gap-3">
-            <button type="button" onClick={() => setShiftModal(null)} className="pos-dialog-button flex-1">Отмена</button>
-            <button type="button" onClick={closeShift} disabled={shiftBusy || !shiftAmountValid} className="pos-dialog-action flex-1 disabled:cursor-not-allowed disabled:opacity-60">{shiftBusy ? "…" : "Да, закрыть смену"}</button>
-          </div>
-        </Modal>
-      )}
-
       {shiftResult && (
         <Modal legacyLight={false} title="Смена закрыта" onClose={dismissShiftResult}>
           <div className="space-y-2">
@@ -2214,43 +1853,14 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
         </Modal>
       )}
 
-      {customModal && (
-        <Modal legacyLight={false} title="Произвольная позиция" section="Касса" onClose={() => setCustomModal(false)}>
-          {error && <div className="pos-error" role="alert"><AlertTriangle size={17} /><span>{error}</span></div>}
-          <div className="space-y-3">
-            <p className="pos-dialog-muted text-sm">Разовая продажа без списания со склада.</p>
-            <label className="block">
-              <span className="mb-1.5 block text-xs font-semibold pos-dialog-muted">Название</span>
-              <input autoFocus value={customForm.name} onChange={(e) => setCustomForm((f) => ({ ...f, name: e.target.value }))}
-                onKeyDown={(e) => { if (e.key === "Enter") addCustomItem(); }}
-                placeholder="Напр. Пакет, Разное, Печенье"
-                className="pos-dialog-input w-full px-4 py-3" />
-            </label>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block">
-                <span className="mb-1.5 block text-xs font-semibold pos-dialog-muted">Цена, ₽</span>
-                <input type="number" inputMode="decimal" value={customForm.price} onChange={(e) => setCustomForm((f) => ({ ...f, price: e.target.value }))}
-                  onKeyDown={(e) => { if (e.key === "Enter") addCustomItem(); }}
-                  placeholder="0" className="pos-dialog-input w-full px-4 py-3" />
-              </label>
-              <label className="block">
-                <span className="mb-1.5 block text-xs font-semibold pos-dialog-muted">Количество</span>
-                <input type="number" inputMode="numeric" value={customForm.qty} onChange={(e) => setCustomForm((f) => ({ ...f, qty: e.target.value }))}
-                  onKeyDown={(e) => { if (e.key === "Enter") addCustomItem(); }}
-                  placeholder="1" className="pos-dialog-input w-full px-4 py-3" />
-              </label>
-            </div>
-            {num(customForm.price) > 0 && (
-              <div className="pos-dialog-inset px-4 py-3 text-sm font-semibold">
-                В чек: {customForm.name.trim() || "позиция"} · {Math.max(1, Math.floor(num(customForm.qty) || 1))} шт · {formatMoney(num(customForm.price) * Math.max(1, Math.floor(num(customForm.qty) || 1)))}
-              </div>
-            )}
-            <div className="flex gap-2 pt-1">
-              <button type="button" onClick={() => setCustomModal(false)} className="pos-dialog-button flex-1 px-4 py-3">Отмена</button>
-              <button type="button" onClick={addCustomItem} className="pos-dialog-action flex-1 px-4 py-3">Добавить в чек</button>
-            </div>
-          </div>
-        </Modal>
+      {customModal && <CustomItemDialog onAdd={addCustomItem} onClose={() => setCustomModal(false)} />}
+
+      {menuGroup && !isWorkspaceUser && !editingOrder && (
+        <MenuGroupDialog kind={menuGroup} types={safe_sections} initialTypeId={menuTypeId}
+          onGroupAdded={addGroup} onClose={() => setMenuGroup(null)}
+          onComplete={created => menuGroup === "folder"
+            ? showMenuGroup(created.typeId, created)
+            : showMenuGroup(created.id, null)} />
       )}
 
       {paymentModal && (
@@ -2360,7 +1970,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                     <option value="">Выберите карту или счёт</option>
                     {safe_cards.map((card) => <option key={card.id} value={card.id}>{card.name}{card.owner ? ` · ${card.owner}` : ""}</option>)}
                   </Select>
-                  <button type="button" className="pos-add-card" onClick={openCardModal} disabled={submitting}><Plus size={16} />Добавить счёт</button>
+                  <button type="button" className="pos-add-card" onClick={() => setCardModal(true)} disabled={submitting}><Plus size={16} />Добавить счёт</button>
                   <p className="pos-payment-help">Проверьте поступление перевода перед подтверждением.</p>
                 </div>
               )}
@@ -2374,288 +1984,10 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
         </Modal>
       )}
 
-      {productModal && (
-        <Modal legacyLight={false} title="Новая позиция меню" wide onClose={() => { setProductModal(false); setRecipe([]); }}>
-          {error && <div className="pos-error" role="alert"><AlertTriangle size={17} /><span>{error}</span></div>}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Select
-              aria-label="Категория товара"
-              value={newProduct.categoryId}
-              onChange={(e) =>
-                setNewProduct((p) => ({
-                  ...p,
-                  categoryId: e.target.value,
-                }))
-              }
-              className="pos-dialog-input px-4 py-3 sm:col-span-2"
-            >
-              <option value="">Выберите категорию</option>
-              {safe_categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {prettyName(c.typeName || c.type)} / {prettyName(c.name)}
-                </option>
-              ))}
-            </Select>
-
-            <div className="sm:col-span-2 flex flex-col gap-2">
-              {/* AI советник — переключатель отдельной строкой над полем */}
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold pos-dialog-muted">Название позиции</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !aiAdvisorEnabled;
-                    setAiAdvisorEnabled(next);
-                    setSuggestionName(next ? newProduct.name || "" : "");
-                  }}
-                  aria-pressed={aiAdvisorEnabled}
-                  className="pos-dialog-choice flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-xs"
-                >
-                  {aiSuggestionLoading
-                    ? <><span className="pos-dialog-spinner" /> Думаю...</>
-                    : <><Lightbulb size={15} aria-hidden="true" /> {aiAdvisorEnabled ? "Подсказки AI: вкл" : "Подсказки AI: выкл"}</>
-                  }
-                </button>
-              </div>
-              <input
-                value={newProduct.name}
-                onChange={(e) => {
-                  setNewProduct((p) => ({ ...p, name: e.target.value }));
-                  if (aiAdvisorEnabled) setSuggestionName(e.target.value);
-                }}
-                placeholder="Название позиции..."
-                className="pos-dialog-input w-full px-4 py-3"
-              />
-            </div>
-
-            {/* AI предложение */}
-            {aiSuggestion && (
-              <div className="sm:col-span-2 pos-dialog-surface p-4">
-                <div className="flex items-start justify-between gap-3 mb-3">
-                  <div>
-                    <p className="text-xs font-semibold pos-dialog-muted">Подсказка AI</p>
-                    <p className="mt-1 text-base font-semibold">{aiSuggestion.displayName}</p>
-                    <p className="text-sm pos-dialog-muted">{aiSuggestion.description}</p>
-                  </div>
-                  <button type="button" onClick={() => setSuggestionName("")} aria-label="Закрыть" title="Закрыть"
-                    className="pos-dialog-icon h-10 w-10 shrink-0"><X size={16}/></button>
-                </div>
-
-                <div className="flex gap-3 mb-3 text-sm">
-                  <div className="pos-dialog-inset px-3 py-2">
-                    <p className="text-xs pos-dialog-muted">Типичная цена</p>
-                    <p className="font-semibold">{aiSuggestion.typicalPrice} ₽</p>
-                  </div>
-                  <div className="pos-dialog-inset px-3 py-2">
-                    <p className="text-xs pos-dialog-muted">Себестоимость</p>
-                    <p className="font-semibold">{aiSuggestion.estimatedCost} ₽</p>
-                  </div>
-                </div>
-
-                <div className="mb-3 space-y-1.5">
-                  <p className="text-xs font-semibold pos-dialog-muted">Состав:</p>
-                  {(aiSuggestion.ingredients || []).map((ing, i) => {
-                    const found = matchSuggestedIngredient(ing, safe_warehouseItems);
-                    return (
-                      <div key={i} className="flex items-center gap-2 text-sm">
-                        <span className="font-medium">{ing.name}</span>
-                        <span className="pos-dialog-muted">{ing.quantity} {ing.unit}</span>
-                        {ing.hint && <span className="pos-dialog-muted text-xs">— {ing.hint}</span>}
-                        {found
-                          ? <span className="ml-auto text-xs pos-dialog-matched">есть на складе</span>
-                          : <span className="ml-auto text-xs pos-dialog-review">проверить вручную</span>}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {aiSuggestion.tip && (
-                  <p className="text-xs pos-dialog-muted italic mb-3"><Lightbulb size={13} className="inline"/> {aiSuggestion.tip}</p>
-                )}
-
-                <button type="button" onClick={applyAiSuggestion}
-                  className="pos-dialog-action inline-flex w-full items-center justify-center gap-1.5 py-2.5 text-sm">
-                  <Check size={16} aria-hidden="true" /> Заполнить состав и цены
-                </button>
-              </div>
-            )}
-
-            <input
-              value={newProduct.cost}
-              onChange={(e) =>
-                setNewProduct((p) => ({ ...p, cost: e.target.value }))
-              }
-              inputMode="decimal"
-              placeholder="Себестоимость"
-              className="pos-dialog-input px-4 py-3"
-              readOnly={safe_recipe.length > 0}
-            />
-
-            <input
-              value={newProduct.price}
-              onChange={(e) =>
-                setNewProduct((p) => ({ ...p, price: e.target.value }))
-              }
-              inputMode="decimal"
-              placeholder="Цена продажи"
-              className="pos-dialog-input px-4 py-3"
-            />
-          </div>
-
-          <div className="menu-recipe-form mt-6 pos-dialog-surface p-4">
-            <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div>
-                <h3 className="text-xl font-semibold">Состав / рецепт</h3>
-                <p className="text-sm pos-dialog-muted">
-                  Опционально. Укажите, сколько сырья уходит на 1 позицию. Например: эспрессо — зерно 20 г, капучино — зерно 18 г и молоко 180 мл.
-                </p>
-              </div>
-
-              <div className="pos-dialog-surface px-4 py-3 text-right">
-                <p className="text-xs font-medium pos-dialog-muted">
-                  Себестоимость по составу
-                </p>
-                <p className="font-semibold">
-                  {formatMoney(recipeCost)}
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              {safe_recipe.map((row, index) => {
-                const selected = safe_warehouseItems.find(
-                  (item) => String(item.id) === String(row.warehouseItemId)
-                );
-                const isManual = row.mode === "manual";
-
-                return (
-                  <div key={index} className="flex flex-col gap-2 pos-dialog-inset p-3">
-                    {/* Переключатель режима */}
-                    <div className="menu-recipe-mode">
-                      <button type="button"
-                        onClick={() => updateRecipeRow(index, "mode", "warehouse")}
-                        aria-pressed={!isManual} className="pos-dialog-choice inline-flex items-center gap-1.5 px-3 py-2 text-xs">
-                        <Package size={13} strokeWidth={1.7}/> Со склада
-                      </button>
-                      <button type="button"
-                        onClick={() => { updateRecipeRow(index, "mode", "manual"); updateRecipeRow(index, "warehouseItemId", ""); }}
-                        aria-pressed={isManual} className="pos-dialog-choice inline-flex items-center gap-1.5 px-3 py-2 text-xs">
-                        <PenLine size={14} aria-hidden="true" /> Вручную
-                      </button>
-                      <button type="button" onClick={() => removeRecipeRow(index)}
-                        aria-label="Удалить ингредиент" title="Удалить ингредиент"
-                        className="pos-dialog-danger ml-auto px-3 py-2 min-h-[40px] text-xs">
-                        <Trash2 size={15} aria-hidden="true" />
-                      </button>
-                    </div>
-
-                    <div className="menu-recipe-fields">
-                      {isManual ? (
-                        <SmartIngredientInputPOS
-                          value={row.ingredientName || ""}
-                          onChange={(val) => updateRecipeRow(index, "ingredientName", val)}
-                          warehouseItems={safe_warehouseItems}
-                          advisorEnabled={aiAdvisorEnabled}
-                          onSelectItem={(id) => {
-                            const item = safe_warehouseItems.find(w => String(w.id) === String(id));
-                            updateRecipeRow(index, "warehouseItemId", id);
-                            updateRecipeRow(index, "mode", "warehouse");
-                            if (item) updateRecipeRow(index, "quantityUnit", item.unit);
-                          }}
-                        />
-                      ) : (
-                        <Select
-                          aria-label="Сырьё со склада"
-                          value={row.warehouseItemId}
-                          onChange={(e) => {
-                            const item = safe_warehouseItems.find((w) => String(w.id) === String(e.target.value));
-                            updateRecipeRow(index, "warehouseItemId", e.target.value);
-                            if (item) updateRecipeRow(index, "quantityUnit", item.unit);
-                          }}
-                          className="pos-dialog-input px-4 py-3"
-                        >
-                          <option value="">Выберите сырьё</option>
-                          {safe_warehouseItems.map((item) => (
-                            <option key={item.id} value={item.id}>
-                              {item.name} — остаток {item.quantity} {UNIT_LABELS[item.unit] || item.unit}
-                            </option>
-                          ))}
-                        </Select>
-                      )}
-
-                      <input type="number" aria-label="Количество ингредиента" inputMode="decimal" value={row.quantity}
-                        onChange={(e) => updateRecipeRow(index, "quantity", e.target.value)}
-                        placeholder="Кол-во"
-                        className="pos-dialog-input px-4 py-3"
-                      />
-
-                      <Select aria-label="Единица измерения" value={row.quantityUnit || selected?.unit || "pcs"}
-                        onChange={(e) => updateRecipeRow(index, "quantityUnit", e.target.value)}
-                        className="pos-dialog-input px-4 py-3">
-                        {RECIPE_UNITS.map(([value, label]) => (
-                          <option key={value} value={value}>{label}</option>
-                        ))}
-                      </Select>
-                    </div>
-
-                    {isManual && row.ingredientName && !row.warehouseItemId && (
-                      <p className="text-xs font-medium pos-dialog-review"><AlertTriangle size={14} className="inline"/> Добавьте на склад — привяжется автоматически</p>
-                    )}
-                    {isManual && row.warehouseItemId && (
-                      <p className="text-xs font-medium pos-dialog-matched"><Check size={14} className="inline"/> Найден и привязан к складу</p>
-                    )}
-                    {selected && num(row.quantity) > 0 && (
-                      <p className="pos-dialog-inset px-4 py-2 text-xs font-medium">
-                        {row.quantity} {UNIT_LABELS[row.quantityUnit || selected.unit] || row.quantityUnit} → {convertRecipePreview(selected, row.quantity, row.quantityUnit || selected.unit).storageQty.toFixed(2)} {UNIT_LABELS[selected.unit] || selected.unit}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-
-              {!safe_recipe.length && (
-                <p className="pos-dialog-surface px-4 py-3 text-sm pos-dialog-muted">
-                  Состав можно не указывать. Без состава позиция будет продаваться без списания со склада.
-                </p>
-              )}
-
-              {!safe_warehouseItems.length && (
-                <p className="pos-dialog-inset px-4 py-3 text-sm font-medium pos-dialog-muted">
-                  На складе пока нет сырья. Сначала добавьте зерно, молоко, курицу, рис и т.д. на странице “Склад”.
-                </p>
-              )}
-            </div>
-
-            <div className="menu-recipe-add mt-3 flex gap-2">
-              <button type="button"
-                onClick={() => addRecipeRow("warehouse")}
-                className="pos-dialog-button inline-flex flex-1 items-center justify-center gap-1.5 px-4 py-3">
-                <Package size={15} aria-hidden="true" /> Со склада
-              </button>
-              <button type="button"
-                onClick={() => addRecipeRow("manual")}
-                className="pos-dialog-button inline-flex flex-1 items-center justify-center gap-1.5 px-4 py-3">
-                <PenLine size={15} aria-hidden="true" /> Вручную
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-6 flex gap-3">
-            <button
-              onClick={() => {
-                setProductModal(false);
-                setRecipe([]);
-              }}
-              className="pos-dialog-button flex-1 px-5 py-3"
-            >
-              Отмена
-            </button>
-
-            <button onClick={createProduct} disabled={savingProduct} className="pos-dialog-action flex-1 px-5 py-3 disabled:cursor-not-allowed disabled:opacity-60">
-              {savingProduct ? "Сохраняю…" : "Создать"}
-            </button>
-          </div>
-        </Modal>
+      {productModal && !isWorkspaceUser && !editingOrder && (
+        <ProductEditor context="pos" types={safe_sections} folders={safe_categories} warehouseItems={safe_warehouseItems}
+          initialCategoryId={openedCategory?.id} initialTypeId={menuTypeId} onGroupAdded={addGroup}
+          onClose={() => setProductModal(false)} onSave={createProduct} />
       )}
       </div>
     </div>

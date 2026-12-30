@@ -98,33 +98,139 @@
   font-weight: 600;
 }
 .pos-dialog-status.is-new { color: var(--pos-accent, var(--ui-accent)); }
-.pos-admin-form {
-  display: flex;
-  flex: 1 1 20rem;
-  align-items: center;
-  gap: .5rem;
-  flex-wrap: wrap;
-}
 .pos-admin-button {
   display: inline-flex;
   align-items: center;
-  gap: .625rem;
-  padding: .45rem .75rem;
-  text-align: left;
+  justify-content: center;
+  gap: .4rem;
+  padding: .5rem .85rem;
 }
-.pos-admin-icon { display: inline-flex; flex-shrink: 0; color: var(--text-muted); }
-.pos-ingredient-popup {
-  max-height: min(19rem, 40dvh);
-  overflow: auto;
-  overscroll-behavior: contain;
-  border: 1px solid var(--pos-line, var(--border));
-  border-radius: var(--pos-radius, var(--radius-lg));
-  background: var(--pos-panel, var(--surface-opaque));
-  color: var(--text);
+.pos-admin-button svg { color: var(--text-muted); }
+.pos-entry-fields {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  margin: 0;
 }
-.pos-ingredient-popup button:hover { background: var(--pos-hover, var(--surface-hover)); }
-.pos-ingredient-popup button + button { border-top: 1px solid var(--pos-rule, var(--border)); }
-
+.pos-entry-field { display: grid; align-content: end; gap: .4rem; min-width: 0; }
+.pos-entry-field > :is(span, label) { font-size: .82rem; font-weight: 570; }
+.pos-entry-field small { color: var(--text-muted); font-weight: 450; font-size: .76rem; margin-left: .25rem; }
+.pos-entry-field .pos-dialog-input, .pos-entry-stepper {
+  width: 100%;
+  min-height: max(46px, 2.85rem);
+  padding: .6rem .8rem;
+}
+.pos-entry-fields :is(input, button):disabled { cursor: default; }
+.pos-entry-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(8.25rem, 1fr);
+  gap: .75rem;
+  align-items: end;
+}
+.pos-entry-stepper {
+  display: grid;
+  grid-template-columns: 2.6rem minmax(0, 1fr) 2.6rem;
+  align-items: stretch;
+  min-width: 0;
+  border: 1px solid var(--pos-line);
+  border-radius: var(--pos-radius);
+  background: var(--pos-field);
+  padding: 0;
+}
+.pos-entry-stepper:focus-within { border-color: var(--pos-accent); }
+.pos-entry-stepper button { display: grid; place-items: center; border-radius: inherit; }
+.pos-entry-stepper button:enabled:hover { background: var(--pos-hover); }
+.pos-shell .pos-entry-stepper button:focus-visible { outline-offset: -3px; }
+.pos-shell .smart-modal-panel .pos-entry-stepper input {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  appearance: textfield;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  text-align: center;
+  font-size: max(.92rem, 16px);
+  font-weight: 580;
+  font-variant-numeric: tabular-nums;
+}
+.pos-entry-stepper input::-webkit-outer-spin-button,
+.pos-entry-stepper input::-webkit-inner-spin-button { appearance: none; margin: 0; }
+.pos-entry-stepper:has(input:focus-visible) { outline: 2px solid var(--pos-accent); outline-offset: 1px; }
+.pos-shell .pos-entry-stepper input:focus-visible { outline: none; }
+.pos-entry-total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .4rem;
+  border-top: 1px solid var(--pos-rule);
+  padding-top: .9rem;
+  font-size: .86rem;
+  font-weight: 550;
+}
+.pos-entry-total output { font-size: 1.15rem; font-weight: 620; font-variant-numeric: tabular-nums; }
+.pos-entry-note, .pos-entry-error { font-size: .82rem; line-height: 1.5; overflow-wrap: anywhere; }
+.pos-entry-note { color: var(--text-muted); }
+.pos-entry-error { margin-bottom: .6rem; max-height: 16dvh; overflow-y: auto; }
+.pos-entry-actions { display: flex; justify-content: flex-end; gap: .65rem; }
+.pos-shell .pos-entry-actions button, .pos-shell .pos-account-add { min-height: max(44px, 2.75rem); padding: .6rem 1rem; }
+.pos-entry-actions button:last-child { min-width: 9.5rem; }
+.pos-account-add { width: 100%; display: flex; align-items: center; justify-content: center; gap: .4rem; }
+.pos-accounts li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .8rem;
+  min-height: 3.25rem;
+}
+.pos-accounts li + li { border-top: 1px solid var(--pos-rule); margin-top: .5rem; padding-top: .5rem; }
+.pos-accounts li > svg, .pos-accounts small { color: var(--text-muted); }
+.pos-accounts :is(strong, small) { display: block; overflow-wrap: anywhere; }
+.pos-accounts strong { font-size: .93rem; font-weight: 600; }
+.pos-accounts small { font-size: .8rem; margin-top: .15rem; }
+.pos-accounts button { width: 44px; height: 44px; }
+.pos-accounts button:hover { color: var(--color-rose-400); }
+@media (max-width: 600px) {
+  .pos-shell .pos-entry-actions button { flex: 1; padding-inline: .45rem; }
+  .pos-entry-actions button:last-child { min-width: 0; flex: 1.5; }
+}
+@media (max-width: 360px) {
+  .pos-entry-pair { gap: .5rem; }
+}
 @media (max-width: 639px) {
   .pos-shell .pos-dialog-input { font-size: max(16px, .9rem); }
 }
+
+.pos-shift-form { font-variant-numeric: tabular-nums; }
+.pos-shift-warning, .pos-shift-difference {
+  display: flex;
+  align-items: flex-start;
+  gap: .55rem;
+  font-size: .82rem;
+  line-height: 1.5;
+}
+.pos-shift-warning svg { margin-top: .08rem; }
+.pos-shift-difference { align-items: center; font-weight: 580; }
+.pos-shift-balance { border-bottom: 1px solid var(--pos-rule); }
+.pos-shift-balance summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .25rem .6rem;
+  min-height: 44px;
+  padding-block: .4rem;
+  cursor: pointer;
+  list-style: none;
+  font-size: .84rem;
+  color: var(--text-muted);
+}
+.pos-shift-balance summary::-webkit-details-marker { display: none; }
+.pos-shift-balance summary strong { margin-left: auto; font-size: 1.05rem; font-weight: 630; color: var(--text); }
+.pos-shift-balance[open] summary svg { transform: rotate(180deg); }
+.pos-shift-balance dl { display: grid; gap: .38rem; padding: .2rem 0 .75rem; font-size: .78rem; }
+.pos-shift-balance dl div { display: flex; justify-content: space-between; gap: .75rem; }
+.pos-shift-balance dt { color: var(--text-muted); }
+.pos-shift-balance dd { font-weight: 550; text-align: end; }

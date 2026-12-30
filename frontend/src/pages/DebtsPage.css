@@ -139,32 +139,10 @@
 .debt-success > span { flex: 1; }
 .debt-success > svg { flex-shrink: 0; }
 .debt-success button { padding: .3rem; }
-.debt-repayment-summary { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .9rem; border: 1px solid var(--border); border-radius: var(--ui-radius-lg); background: var(--surface-2); }
-.debt-repayment-summary > span { font-size: .75rem; color: var(--text-muted); }
-.debt-repayment-summary > strong { font-size: 1.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-.debt-form-field { margin-block: 1.2rem; }
-.debt-form-field > label { display: flex; align-items: center; justify-content: space-between; gap: .5rem; color: var(--text-muted); font-size: .75rem; margin-bottom: .6rem; }
-.debt-form-field > label > span { font-size: .6rem; opacity: .8; }
-.debt-form-field > input { width: 100%; min-width: 0; padding: .85rem; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: var(--ui-radius-lg); font-size: .8rem; }
-.debt-form-field > input::placeholder { color: var(--text-muted); }
-.debt-amount-input { display: flex; align-items: center; padding-right: 1rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--ui-radius-lg); color: var(--text-muted); }
-.debt-amount-input input { width: 100%; min-width: 0; font-size: 1.7rem; font-weight: 550; padding: .7rem .9rem; background: transparent; color: var(--text); border: 0; border-radius: var(--ui-radius-lg); outline: none; }
-.debt-amount-input input:focus-visible { outline: none; }
-.debt-amount-input:focus-within { border-color: var(--ui-accent); }
-.debt-amount-presets { display: flex; gap: .5rem; margin-top: .6rem; }
-.debt-amount-presets button { padding: .5rem .7rem; min-height: 2.5rem; border: 1px solid var(--border); border-radius: var(--ui-radius); font-size: .68rem; }
-.debt-amount-presets button:hover { border-color: var(--ui-accent); background: var(--brand-soft); }
-.debt-methods { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
-.debt-methods button { display: flex; justify-content: center; align-items: center; gap: .5rem; min-height: 3rem; padding: .7rem; border: 1px solid var(--border); border-radius: var(--ui-radius-lg); color: var(--text-muted); font-size: .77rem; }
-.debt-methods button[aria-pressed="true"] { background: var(--brand-soft); border-color: var(--ui-accent); color: var(--text); }
-.debt-methods button[aria-pressed="true"] svg { color: var(--ui-accent); }
+.debt-repayment-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; color: var(--text-muted); font-size: .79rem; }
+.debt-repayment-summary > div:last-child { padding-left: .75rem; border-left: 1px solid var(--ui-rule); }
+.debt-repayment-summary strong { display: block; font-size: 1.15rem; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .debt-help { color: var(--text-muted); font-size: .65rem; line-height: 1.8; margin-top: .55rem; }
-.debt-invalid { color: var(--color-rose-400); font-size: .71rem; margin-top: .7rem; line-height: 1.6; }
-.debt-after-payment { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem; border-radius: var(--ui-radius-lg); background: var(--brand-soft); font-size: .75rem; margin-bottom: 1rem; }
-.debt-after-payment strong { font-size: 1.05rem; font-weight: 600; }
-.debt-modal-actions { display: flex; align-items: stretch; gap: .6rem; margin-top: 1.25rem; }
-.debt-modal-actions > .debt-primary { flex: 1; }
-.debt-modal-actions > .debt-button { flex: 1; }
 .debt-review-content { text-align: center; color: var(--text-muted); padding: .8rem; }
 .debt-review-content > svg { margin: 0 auto 1rem; }
 .debt-review-content > strong { display: block; color: var(--text); font-size: 2rem; font-weight: 600; }

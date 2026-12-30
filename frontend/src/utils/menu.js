@@ -1,4 +1,4 @@
-import { money, num } from "./format";
+import { money, num } from "./format.js";
 
 // Единицы измерения и себестоимость — общие для Кассы, Склада, Товаров, AI-помощника.
 export const UNIT_LABELS = { g: "г", kg: "кг", ml: "мл", l: "л", pcs: "шт", bottle: "бут", pack: "упак", box: "кор" };

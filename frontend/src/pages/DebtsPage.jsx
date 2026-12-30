@@ -1,15 +1,16 @@
 import Select from "../components/Select";
 import WorkspaceHeading from "../components/WorkspaceHeading";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { FileText,
   AlertTriangle, Archive, ArrowDownLeft, ArrowLeft, ArrowRight, Banknote, Check,
-  CheckCircle2, ChevronRight, Clock, CreditCard, History, Loader2, Plus,
+  CheckCircle2, ChevronRight, Clock, CreditCard, History, Plus,
   ReceiptText, RefreshCw, RotateCcw, Search, Users, Wallet, X,
 } from "lucide-react";
 import { del, get, post } from "../api";
 import Modal from "../components/Modal";
-import { businessISO, formatMoney, num } from "../utils/format";
+import { MoneyActions, MoneyField, PaymentDetails } from "../components/MoneyFields";
+import { formatMoney, num } from "../utils/format";
 import { buildDebtCustomers, debtTimestamp, parseDebtAmount } from "../utils/debts";
 import "./DebtsPage.css";
 
@@ -93,54 +94,48 @@ function RepaymentForm({ customer, busy, error, onSave, onClose }) {
   const [method, setMethod] = useState("cash");
   const [date, setDate] = useState("");
   const [note, setNote] = useState("");
-  const [validationError, setValidationError] = useState("");
+  const id = useId();
   const value = parseDebtAmount(amount);
   const valid = Number.isFinite(value);
   const excessive = valid && value > customer.remaining;
   const balanceCents = Math.round(customer.remaining * 100);
   const remaining = valid && !excessive ? (balanceCents - Math.round(value * 100)) / 100 : customer.remaining;
-  const today = businessISO();
+  const invalid = !valid || excessive;
   const amountError = excessive ? "Сумма больше остатка долга" : "Введите сумму больше нуля с точностью до копейки";
-
-  const save = () => {
-    if (!valid || excessive) {
-      setValidationError(amountError);
-      return;
-    }
+  const save = (event) => {
+    event.preventDefault();
+    if (busy || invalid) return;
     onSave(customer, { customerId: customer.id, expectedRemaining: customer.remaining, amount: value, method, date: date || undefined, note: note.trim() });
   };
 
   return (
-    <Modal title="Записать погашение" section={customer.name} legacyLight={false} onClose={onClose}>
-      <div className="debt-repayment-summary"><span>Остаток долга</span><strong>{formatMoney(customer.remaining)} ₽</strong></div>
-      <div className="debt-form-field">
-        <label htmlFor="debt-payment-amount">Сколько вернул клиент</label>
-        <div className="debt-amount-input"><input id="debt-payment-amount" value={amount} onChange={(event) => { setAmount(event.target.value); setValidationError(""); }} inputMode="decimal" disabled={busy} /><span>₽</span></div>
-        <div className="debt-amount-presets"><button type="button" disabled={busy} onClick={() => { setAmount(String(customer.remaining)); setValidationError(""); }}>Весь остаток</button>{customer.remaining > .01 && <button type="button" disabled={busy} onClick={() => { setAmount(String(Math.round(balanceCents / 2) / 100)); setValidationError(""); }}>Половина</button>}</div>
-        {(!valid || excessive) && amount.trim() !== "" && <p className="debt-invalid" role="alert">{amountError}</p>}
-      </div>
-      <div className="debt-methods" role="group" aria-label="Способ погашения">
-        <button type="button" aria-pressed={method === "cash"} disabled={busy} onClick={() => setMethod("cash")}><Banknote size={18} />Наличные</button>
-        <button type="button" aria-pressed={method === "transfer"} disabled={busy} onClick={() => setMethod("transfer")}><CreditCard size={18} />Перевод</button>
-      </div>
-      <p className="debt-help">{method === "cash" ? "Наличные учитываются в кассе на дату погашения." : "Перевод учитывается как безналичное погашение."}</p>
-      <div className="debt-form-field">
-        <label htmlFor="debt-payment-date">Дата погашения<span>Необязательно</span></label>
-        <input
-          id="debt-payment-date"
-          type="date"
-          max={today}
-          value={date}
-          onInput={(event) => setDate(event.currentTarget.value)}
-          onChange={(event) => setDate(event.target.value)}
-          disabled={busy}
-        />
-        <p className="debt-help">Оставьте поле пустым для оплаты сейчас. Для прошлых платежей выберите рабочий день.</p>
-      </div>
-      <div className="debt-form-field"><label htmlFor="debt-payment-note">Комментарий<span>Необязательно</span></label><input id="debt-payment-note" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Например, часть долга за прошлую неделю" disabled={busy} /></div>
-      <div className="debt-after-payment"><span>Останется после оплаты</span><strong>{formatMoney(remaining)} ₽</strong></div>
-      {(error || validationError) && <div className="debt-error" role="alert"><AlertTriangle size={16} /><span>{error || validationError}</span></div>}
-      <div className="debt-modal-actions"><button type="button" className="debt-button" onClick={onClose} disabled={busy}>Отмена</button><button type="button" className="debt-primary" onClick={save} disabled={busy || !valid || excessive}>{busy ? <><Loader2 size={17} className="animate-spin" />Сохраняем…</> : "Записать оплату"}</button></div>
+    <Modal title="Записать погашение" section={customer.name} legacyLight={false} onClose={onClose}
+      footer={<MoneyActions formId={id} busy={busy} invalid={invalid} onClose={onClose} label="Записать оплату" error={error} />}>
+      <form id={id} onSubmit={save}>
+        <fieldset className="money-form" disabled={busy}>
+          <div className="debt-repayment-summary">
+            <div>Долг сейчас<strong>{formatMoney(customer.remaining)} ₽</strong></div>
+            <div>После оплаты<strong aria-live="polite">{invalid ? "—" : `${formatMoney(remaining)} ₽`}</strong></div>
+          </div>
+          <div className="money-group">
+            <MoneyField id="debt-payment-amount" label="Сколько вернул клиент" value={amount} onChange={setAmount}
+              error={invalid && amount.trim() ? amountError : ""} required large onFocus={(event) => event.target.select()} />
+            <div className="money-choices" role="group" aria-label="Быстрый ввод суммы">
+              <button type="button" onClick={() => setAmount(String(customer.remaining))}>Весь остаток</button>
+              {customer.remaining > .01 && <button type="button" onClick={() => setAmount(String(Math.round(balanceCents / 2) / 100))}>Половина</button>}
+            </div>
+          </div>
+          <div className="money-group">
+            Способ погашения
+            <div className="money-choices" role="group" aria-label="Способ погашения">
+              <button type="button" aria-pressed={method === "cash"} onClick={() => setMethod("cash")}>Наличные</button>
+              <button type="button" aria-pressed={method === "transfer"} onClick={() => setMethod("transfer")}>Перевод</button>
+            </div>
+            <p className="money-hint">{method === "cash" ? "Сумма поступит в кассу на дату погашения." : "Перевод не меняет наличные в кассе."}</p>
+          </div>
+          <PaymentDetails id="debt-payment" dateLabel="Дата погашения" date={date} setDate={setDate} note={note} setNote={setNote} />
+        </fieldset>
+      </form>
     </Modal>
   );
 }
@@ -417,7 +412,11 @@ export default function DebtsPage() {
       </div>
       {payCustomer && <RepaymentForm key={payCustomer.id} customer={payCustomer} busy={busy} error={operationError} onSave={savePayment} onClose={closeDialog} />}
       {review && (
-        <Modal title={review.kind === "archive" ? "Скрыть погашенных клиентов?" : "Отменить погашение?"} section={review.kind === "reverse" ? review.customer.name : "История долгов"} legacyLight={false} onClose={closeDialog}>
+        <Modal title={review.kind === "archive" ? "Скрыть погашенных клиентов?" : "Отменить погашение?"} section={review.kind === "reverse" ? review.customer.name : "История долгов"} legacyLight={false} onClose={closeDialog}
+          footer={<div className="money-actions">
+            <button type="button" className="debt-button" onClick={closeDialog} disabled={busy}>Назад</button>
+            <button type="button" className="debt-button debt-destructive" onClick={confirmReview} disabled={busy}>{busy ? "Сохраняем…" : review.kind === "archive" ? "Скрыть погашенных" : "Отменить погашение"}</button>
+          </div>}>
           {review.kind === "archive" ? (
             <div className="debt-review-content">
               <Archive size={30} />
@@ -432,7 +431,6 @@ export default function DebtsPage() {
             </div>
           )}
           {operationError && <div className="debt-error" role="alert"><AlertTriangle size={16} /><span>{operationError}</span></div>}
-          <div className="debt-modal-actions"><button type="button" className="debt-button" onClick={closeDialog} disabled={busy}>Назад</button><button type="button" className="debt-button debt-destructive" onClick={confirmReview} disabled={busy}>{busy ? "Сохраняем…" : review.kind === "archive" ? "Скрыть погашенных" : "Отменить погашение"}</button></div>
         </Modal>
       )}
     </div>

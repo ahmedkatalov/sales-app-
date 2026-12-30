@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import { get, put } from "../api";
 import Modal from "./Modal";
+import { MoneyActions, OpeningFields } from "./MoneyFields";
 import { FINANCE_OPENING_FIELDS, financeAmount, financeOpeningPayload, validFinanceDate } from "../utils/finance";
 
 export default function FinanceOpeningDialog({ workspace, onClose, onSaved }) {
+  const id = useId();
   const [state, setState] = useState({ loading: true, error: "", original: null });
   const [form, setForm] = useState(null);
   const [attempt, setAttempt] = useState(0);
@@ -51,20 +53,14 @@ export default function FinanceOpeningDialog({ workspace, onClose, onSaved }) {
     }
   };
   return (
-    <Modal title="Стартовые балансы" section={workspace.name} wide legacyLight={false} onClose={close}>
-      {state.error && <div className="fin-error" role="alert"><AlertTriangle size={17} /><span>{state.error}</span></div>}
+    <Modal title="Стартовые балансы" section={workspace.name} wide legacyLight={false} onClose={close}
+      footer={form && <MoneyActions formId={id} busy={saving} invalid={invalid} onClose={close} label="Сохранить балансы" error={state.error} />}>
+      {!form && state.error && <div className="fin-error" role="alert"><AlertTriangle size={17} /><span>{state.error}</span></div>}
       {state.loading ? <div className="fin-modal-loading" role="status"><Loader2 size={27} className="animate-spin" />Загружаем сохранённые балансы…</div> : !form ? <div className="fin-modal-loading"><p>Балансы не загружены. Форма станет доступна после успешного обновления.</p><button type="button" className="fin-button" onClick={() => setAttempt((old) => old + 1)}><RefreshCw size={15} />Попробовать снова</button></div> : (
-        <form onSubmit={submit}>
-          <fieldset className="fin-form-fields" disabled={saving}>
-            <p className="fin-note">Укажите остатки на начало выбранного дня. Сохранение заменит стартовые балансы точки. Долги клиентов и стоимость склада используются только до появления первой карточки должника и первой складской позиции соответственно.</p>
-            <label className="fin-field">Дата старта учёта<input type="date" value={form.asOfDate} onInput={(event) => change("asOfDate", event.currentTarget.value)} onChange={(event) => change("asOfDate", event.target.value)} required /></label>
-            <div className="fin-opening-fields">
-              {FINANCE_OPENING_FIELDS.map(([key, label]) => <label className="fin-field" key={key}>{label}, ₽<input inputMode="decimal" value={form[key]} onChange={(event) => change(key, event.target.value)} placeholder="0" /></label>)}
-            </div>
-            {invalidAmounts && <p className="fin-invalid" role="alert">Укажите числа, например 1 250,50. Пустое поле считается нулём.</p>}
-            <label className="fin-field">Примечание <small>Необязательно</small><textarea rows={2} value={form.note} onChange={(event) => change("note", event.target.value)} /></label>
+        <form id={id} onSubmit={submit}>
+          <fieldset className="money-form" disabled={saving}>
+            <OpeningFields form={form} change={change} fields={FINANCE_OPENING_FIELDS} amounts={amounts} allowNegative />
           </fieldset>
-          <div className="fin-form-actions"><button type="button" className="fin-button" disabled={saving} onClick={close}>Отмена</button><button type="submit" className="fin-primary workspace-primary" disabled={saving || invalid}>{saving ? <><Loader2 size={15} className="animate-spin" />Сохраняем…</> : "Сохранить балансы"}</button></div>
         </form>
       )}
     </Modal>

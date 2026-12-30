@@ -1,6 +1,6 @@
 import Select from "./Select";
-import { useEffect, useState } from "react";
-import { AlertTriangle, ArrowRight, Check, History, Loader2, MapPin, Package, Search } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import { AlertTriangle, Check, ChevronDown, History, Loader2 } from "lucide-react";
 import { get } from "../api";
 import Modal from "./Modal";
 import { useIngredientSuggest } from "../hooks/useIngredientSuggest";
@@ -11,12 +11,39 @@ import { computeWarehousePurchase, STOCK_EPSILON, warehouseDate, warehouseNumber
 export function WarehouseError({ children }) {
   return children ? <div className="wh-error" role="alert"><AlertTriangle size={17} /><span>{children}</span></div> : null;
 }
-function WarehouseDialog({ title, section, wide, busy, error, onClose, children }) {
-  return <Modal title={title} section={section} wide={wide} legacyLight={false} onClose={() => { if (!busy) onClose(); }}><div className="wh-modal-message"><WarehouseError>{error}</WarehouseError></div><fieldset className="wh-dialog-fields" disabled={busy}>{children}</fieldset></Modal>;
+
+function WarehouseDialog({ title, section, wide, busy, error, onClose, onSubmit, submitLabel, invalid, danger, onBack, backLabel = "Отмена", children }) {
+  const formId = useId();
+  const footer = onSubmit && <div className="wh-form-footer">
+    <WarehouseError>{error}</WarehouseError>
+    <div className="wh-form-actions">
+      <button type="button" className="wh-button" disabled={busy} onClick={onBack || onClose}>{backLabel}</button>
+      <button type="submit" form={formId} className={danger ? "wh-button wh-danger" : "wh-primary"} disabled={busy || invalid}>
+        {busy ? <><Loader2 size={16} className="animate-spin" />Сохраняем…</> : submitLabel}
+      </button>
+    </div>
+  </div>;
+  return <Modal title={title} section={section} wide={wide} legacyLight={false} onClose={() => { if (!busy) onClose(); }} footer={footer}>
+    {onSubmit ? (
+      <form id={formId} onSubmit={onSubmit}>
+        <fieldset className="wh-dialog-fields" disabled={busy}>{children}</fieldset>
+      </form>
+    ) : (
+      <>
+        <div className="wh-modal-message"><WarehouseError>{error}</WarehouseError></div>
+        <fieldset disabled={busy}>{children}</fieldset>
+      </>
+    )}
+  </Modal>;
 }
-function Actions({ onClose, busy, invalid, label = "Сохранить", danger = false }) {
-  return <div className="wh-form-actions"><button type="button" className="wh-button" disabled={busy} onClick={onClose}>Назад</button><button type="submit" className={danger ? "wh-button wh-danger" : "wh-primary"} disabled={busy || invalid}>{busy ? <><Loader2 size={16} className="animate-spin" />Сохраняем…</> : label}</button></div>;
+
+function NoteField({ value, onChange, placeholder }) {
+  return <details className="wh-additional-fields">
+    <summary>Комментарий{value.trim() ? " добавлен" : ""}<ChevronDown size={16} aria-hidden="true" /></summary>
+    <textarea aria-label="Комментарий" rows={2} placeholder={placeholder} value={value} onChange={event => onChange(event.target.value)} />
+  </details>;
 }
+
 const units = [["g", "Граммы"], ["kg", "Килограммы"], ["ml", "Миллилитры"], ["l", "Литры"], ["pcs", "Штуки"], ["pack", "Упаковки"], ["box", "Коробки"], ["bottle", "Бутылки"]];
 
 export function WarehousePurchaseDialog({ item, items, workspaceName, busy, error, onCheck, onSave, onClose }) {
@@ -49,55 +76,134 @@ export function WarehousePurchaseDialog({ item, items, workspaceName, busy, erro
     if (list.length) setDuplicates(list);
     else onSave(payload());
   };
-  return (
-    <WarehouseDialog title={duplicates ? "Похожее сырьё уже есть" : item ? `Закупка: ${item.name}` : "Новая закупка"} section={workspaceName} wide busy={busy} error={error || localError} onClose={onClose}>
-      {duplicates ? (
-        <div className="wh-duplicates">
-          <p className="wh-help">Для «{form.name}» найдены похожие позиции. Выберите сырьё для пополнения или продолжите с введённым названием. Если название и единица совпадут, закупка дополнит существующий остаток.</p>
-          {duplicates.map((candidate) => <article key={candidate.id}><span className="wh-item-icon"><Package size={19} /></span><div><strong>{candidate.name}</strong><p>{qty(candidate.quantity)} {unitLabel(candidate.unit)} на складе</p></div><button type="button" className="wh-primary" disabled={busy || candidate.unit !== computed.unit} onClick={() => onSave(payload(candidate), candidate.id)}>Пополнить<ArrowRight size={14} /></button></article>)}
-          <div className="wh-form-actions"><button type="button" className="wh-button" onClick={() => setDuplicates(null)}>К форме</button><button type="button" className="wh-button" onClick={() => onSave(payload())}>Сохранить с этим названием</button></div>
-        </div>
-      ) : (
-        <form onSubmit={submit}>
-          <p className="wh-form-intro"><MapPin size={15} />Партия будет записана на склад точки «{workspaceName}».</p>
-          <div className="wh-purchase-layout">
-            <div>
-              <label className="wh-field">Название сырья<input value={form.name} onChange={(event) => change("name", event.target.value)} placeholder="Например, молоко 3,2%" disabled={!!item} autoFocus={!item} required /></label>
-              {!item && (suggesting || suggestions.length > 0) && <div className="wh-name-suggestions"><span><Search size={13} />{suggesting ? "Ищем совпадения…" : "Похожие названия"}</span>{suggestions.filter((entry) => entry.name?.trim().toLowerCase() !== form.name.trim().toLowerCase()).slice(0, 3).map((entry) => <button key={entry.warehouseId || entry.name} type="button" onClick={() => change("name", entry.name)}>{entry.name}{entry.warehouseId ? " · есть на складе" : ""}</button>)}</div>}
-              <div className="wh-field-grid">
-                <label className="wh-field">Сколько купили<input value={form.quantity} onChange={(event) => change("quantity", event.target.value)} inputMode="decimal" placeholder="0" autoFocus={!!item} required /></label>
-                <label className="wh-field">Единица закупки<Select value={form.purchaseUnit} onChange={(event) => { const purchaseUnit = event.target.value; setForm((old) => ({ ...old, purchaseUnit, unit: item?.unit || (purchaseUnit === "kg" ? "g" : purchaseUnit === "l" ? "ml" : ["g", "ml", "pcs"].includes(purchaseUnit) ? purchaseUnit : old.unit) })); }}>{availableUnits.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></label>
-              </div>
-              {CONTAINER_UNITS.includes(form.purchaseUnit) && form.purchaseUnit !== form.unit && <div className="wh-packaging-fields"><p>Пересчёт упаковок</p><div className="wh-field-grid"><label className="wh-field">Штук в упаковке<input inputMode="decimal" value={form.unitsPerPackage} onChange={(event) => change("unitsPerPackage", event.target.value)} /></label><label className="wh-field">В одной штуке, {unitLabel(form.unit)}<input inputMode="decimal" value={form.basePerUnit} onChange={(event) => change("basePerUnit", event.target.value)} /></label></div>{!item && <label className="wh-field">Единица хранения и списания<Select value={form.unit} onChange={(event) => change("unit", event.target.value)}><option value="g">Граммах</option><option value="ml">Миллилитрах</option><option value="pcs">Штуках</option></Select></label>}</div>}
-              <label className="wh-field">Общая стоимость закупки, ₽<input value={form.price} onChange={(event) => { change("price", event.target.value); setAllowZero(false); }} inputMode="decimal" placeholder="0" /></label>
-              {computed.price === 0 && <label className="wh-checkbox"><input type="checkbox" checked={allowZero} onChange={(event) => setAllowZero(event.target.checked)} /><span>Закупка без стоимости. Себестоимость этой партии будет 0 ₽.</span></label>}
-            </div>
-            <aside className="wh-purchase-preview">
-              <span>На склад поступит</span><strong>{Number.isFinite(computed.quantity) && computed.quantity > 0 ? qty(computed.quantity) : "—"}<small>{unitLabel(computed.unit)}</small></strong>
-              <p>{computed.packaged ? `${form.quantity || 0} × ${form.unitsPerPackage} × ${form.basePerUnit} ${unitLabel(computed.unit)}` : computed.multiplier === 1000 ? `${form.quantity || 0} ${unitLabel(form.purchaseUnit)} × 1000` : "Количество в единицах хранения"}</p>
-              <div><span>Себестоимость 1 {unitLabel(computed.unit)}</span><b>{Number.isFinite(computed.unitCost) && computed.quantity > 0 ? warehouseUnitPrice(computed.unitCost) : "—"} ₽</b></div>
-              {item && <div><span>Остаток после закупки</span><b>{Number.isFinite(computed.quantity) && computed.quantity > 0 ? qty(item.quantity + computed.quantity) : qty(item.quantity)} {unitLabel(item.unit)}</b></div>}
-            </aside>
+  if (duplicates) return (
+    <WarehouseDialog title="Похожие позиции" section={workspaceName} wide busy={busy} error={error}
+      onClose={onClose} onBack={() => setDuplicates(null)} backLabel="К форме" submitLabel="Оставить название"
+      onSubmit={event => { event.preventDefault(); if (!busy) onSave(payload()); }}>
+      <div className="wh-duplicates">
+        <p>Поступление «{form.name}» · {qty(computed.quantity)} {unitLabel(computed.unit)}. Можно пополнить одну из позиций ниже или оставить введённое название.</p>
+        {duplicates.map(candidate => <article key={candidate.id}>
+          <div>
+            <strong>{candidate.name}</strong>
+            <p>{qty(candidate.quantity)} {unitLabel(candidate.unit)} на складе{candidate.unit !== computed.unit && " · другая единица хранения"}</p>
           </div>
-          <details className="wh-additional-fields">
-            <summary>Поставщик, минимальный остаток и срок годности</summary>
+          <button type="button" className="wh-primary" disabled={busy || candidate.unit !== computed.unit} onClick={() => onSave(payload(candidate), candidate.id)}>Пополнить</button>
+        </article>)}
+        <p>При совпадении названия и единицы хранения остаток пополнится автоматически.</p>
+      </div>
+    </WarehouseDialog>
+  );
+
+  const matches = suggestions.filter(entry => entry.name?.trim().toLowerCase() !== form.name.trim().toLowerCase()).slice(0, 3);
+  const hasAmount = Number.isFinite(computed.quantity) && computed.quantity > 0;
+  const hasCost = hasAmount && (computed.price > 0 || allowZero) && Number.isFinite(computed.unitCost);
+  const stockUnit = unitLabel(computed.unit);
+  const changeUnit = (purchaseUnit) => {
+    setLocalError("");
+    setForm(old => ({
+      ...old, purchaseUnit,
+      unit: item?.unit || (purchaseUnit === "kg" ? "g" : purchaseUnit === "l" ? "ml" : ["g", "ml", "pcs"].includes(purchaseUnit) ? purchaseUnit : old.unit),
+    }));
+  };
+
+  return (
+    <WarehouseDialog title={item ? "Пополнение запаса" : "Новая закупка"} section={workspaceName} wide busy={busy}
+      error={error || localError || (form.name.trim() && form.quantity.trim() ? computed.error : "")}
+      onClose={onClose} onSubmit={submit} submitLabel="Сохранить закупку" invalid={!!computed.error || computed.price === 0 && !allowZero}>
+      <div className="wh-purchase-layout">
+        <div className="wh-purchase-inputs">
+          {item ? <div className="wh-item-summary">
+            <strong>{item.name}</strong>
+            <span>На складе {qty(item.quantity)} {unitLabel(item.unit)}</span>
+          </div> : <div>
+            <label className="wh-field">
+              <span className="wh-required">Сырьё</span>
+              <input value={form.name} onChange={event => change("name", event.target.value)} placeholder="Например, молоко 3,2%" data-initial-focus required />
+            </label>
+            {(suggesting || matches.length > 0) && <div className="wh-name-suggestions">
+              {suggesting && <span role="status">Ищем совпадения…</span>}
+              {matches.map(entry => <button key={entry.warehouseId || entry.name} type="button" onClick={() => change("name", entry.name)}>
+                {entry.name}{entry.warehouseId ? " · на складе" : ""}
+              </button>)}
+            </div>}
+          </div>}
+
+          <div className="wh-field-grid wh-purchase-quantity">
+            <label className="wh-field">
+              <span className="wh-required">Количество</span>
+              <input value={form.quantity} onChange={event => change("quantity", event.target.value)} inputMode="decimal" placeholder="0" data-initial-focus={item ? true : undefined} required />
+            </label>
+            <label className="wh-field">Единица закупки
+              <Select value={form.purchaseUnit} onChange={event => changeUnit(event.target.value)}>
+                {availableUnits.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </Select>
+            </label>
+          </div>
+
+          {computed.packaged && <div className="wh-packaging-fields">
+            {!item && <label className="wh-field">В чём вести учёт
+              <Select value={form.unit} onChange={event => change("unit", event.target.value)}>
+                <option value="g">Граммы</option>
+                <option value="ml">Миллилитры</option>
+                <option value="pcs">Штуки</option>
+              </Select>
+            </label>}
             <div className="wh-field-grid">
-              <label className="wh-field">Минимальный остаток, {unitLabel(computed.unit)}<input inputMode="decimal" value={form.minimum} onChange={(event) => change("minimum", event.target.value)} placeholder="0" /></label>
-              <label className="wh-field">Поставщик<input value={form.supplier} onChange={(event) => change("supplier", event.target.value)} placeholder="Необязательно" /></label>
-              <label className="wh-field">Срок годности<input type="date" value={form.expiryDate} onInput={(event) => change("expiryDate", event.currentTarget.value)} onChange={(event) => change("expiryDate", event.target.value)} /></label>
-              <label className="wh-field">Комментарий / партия<input value={form.note} onChange={(event) => change("note", event.target.value)} placeholder="Необязательно" /></label>
+              <label className="wh-field">
+                <span className="wh-required">Штук в упаковке</span>
+                <input inputMode="decimal" required value={form.unitsPerPackage} onChange={event => change("unitsPerPackage", event.target.value)} />
+              </label>
+              <label className="wh-field">
+                <span className="wh-required">В 1 шт., {stockUnit}</span>
+                <input inputMode="decimal" required value={form.basePerUnit} onChange={event => change("basePerUnit", event.target.value)} />
+              </label>
             </div>
-            <p className="wh-help">Минимум задаётся в единицах хранения.{item ? " При пополнении ноль или пустое поле сохраняют прежний минимум." : " При пополнении существующей позиции ноль сохраняет её прежний минимум."}</p>
-          </details>
-          <WarehouseError>{form.name.trim() && form.quantity.trim() ? computed.error : ""}</WarehouseError>
-          <Actions busy={busy} invalid={!!computed.error || computed.price === 0 && !allowZero} onClose={onClose} label="Сохранить закупку" />
-        </form>
-      )}
+          </div>}
+
+          <div>
+            <label className="wh-field">
+              <span className={allowZero ? "" : "wh-required"}>Сумма за всю партию, ₽</span>
+              <input value={form.price} onChange={event => { change("price", event.target.value); setAllowZero(false); }} inputMode="decimal" placeholder="0,00" required={!allowZero} />
+            </label>
+            {computed.price === 0 && <label className="wh-checkbox">
+              <input type="checkbox" checked={allowZero} onChange={event => { setLocalError(""); setAllowZero(event.target.checked); }} />
+              Принять партию без стоимости (0 ₽)
+            </label>}
+          </div>
+        </div>
+
+        <aside className="wh-purchase-preview" aria-live="polite">
+          <div><span>Поступит на склад</span><strong>{hasAmount ? qty(computed.quantity) + " " + stockUnit : "—"}</strong></div>
+          {hasAmount && computed.packaged && <p>{form.quantity} × {form.unitsPerPackage} × {form.basePerUnit} {stockUnit}</p>}
+          {hasAmount && computed.multiplier === 1000 && !computed.packaged && <p>{form.quantity} {unitLabel(form.purchaseUnit)} × 1 000</p>}
+          <div><span>Стоимость 1 {stockUnit}</span><b>{hasCost ? warehouseUnitPrice(computed.unitCost) + " ₽" : "—"}</b></div>
+          {item && <div><span>Остаток после закупки</span><b>{qty(item.quantity + (hasAmount ? computed.quantity : 0))} {stockUnit}</b></div>}
+        </aside>
+      </div>
+
+      <details className="wh-additional-fields">
+        <summary>Данные партии и минимальный остаток<ChevronDown size={16} aria-hidden="true" /></summary>
+        <div className="wh-field-grid wh-batch-fields">
+          <label className="wh-field">Поставщик
+            <input value={form.supplier} onChange={event => change("supplier", event.target.value)} placeholder="Название или имя" />
+          </label>
+          <label className="wh-field">Срок годности до
+            <input type="date" value={form.expiryDate} onInput={event => change("expiryDate", event.currentTarget.value)} onChange={event => change("expiryDate", event.target.value)} />
+          </label>
+          <label className="wh-field">Минимальный остаток, {stockUnit}
+            <input inputMode="decimal" value={form.minimum} onChange={event => change("minimum", event.target.value)} placeholder="0" />
+          </label>
+          <label className="wh-field">Комментарий
+            <input value={form.note} onChange={event => change("note", event.target.value)} placeholder="Например, номер партии" />
+          </label>
+        </div>
+        <p className="wh-help">При пополнении пустое поле или ноль сохранят прежний минимальный остаток.</p>
+      </details>
     </WarehouseDialog>
   );
 }
 
-export function WarehouseWriteOffDialog({ item, items, busy, error, onSave, onClose }) {
+export function WarehouseWriteOffDialog({ item, items, workspaceName, busy, error, onSave, onClose }) {
   const [id, setId] = useState(String(item?.id || ""));
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("Негодно / утиль");
@@ -105,16 +211,44 @@ export function WarehouseWriteOffDialog({ item, items, busy, error, onSave, onCl
   const selected = items.find((entry) => String(entry.id) === id);
   const quantity = warehouseNumber(amount);
   const invalid = !selected || !Number.isFinite(quantity) || quantity <= 0 || quantity > selected.quantity;
+  const unit = selected ? unitLabel(selected.unit) : "";
+  const available = selected ? Math.max(0, selected.quantity) : 0;
+  const amountError = selected && available <= 0 ? "Нет остатка для списания"
+    : selected && amount.trim() && invalid ? (!Number.isFinite(quantity) || quantity <= 0
+      ? "Введите количество больше нуля" : `Доступно только ${qty(available)} ${unit}`) : "";
   return (
-    <WarehouseDialog title="Списание сырья" section="Уменьшение остатка" busy={busy} error={error} onClose={onClose}>
-      <form onSubmit={(event) => { event.preventDefault(); if (!busy && !invalid) onSave(selected.id, { quantity, reason, note: note.trim() }); }}>
-        <label className="wh-field">Сырьё для списания<Select value={id} onChange={(event) => setId(event.target.value)} required><option value="">Выберите сырьё</option>{items.filter((entry) => !entry.hidden).map((entry) => <option value={entry.id} key={entry.id}>{entry.name} · {qty(entry.quantity)} {unitLabel(entry.unit)}</option>)}</Select></label>
-        <label className="wh-field">Количество списания{selected ? `, ${unitLabel(selected.unit)}` : ""}<input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0" autoFocus={!!item} required /></label>
-        {selected && amount.trim() && <p className={invalid ? "wh-invalid" : "wh-calculation"}>{!Number.isFinite(quantity) || quantity <= 0 ? "Введите количество больше нуля" : quantity > selected.quantity ? `Доступно только ${qty(Math.max(0, selected.quantity))} ${unitLabel(selected.unit)}` : `Останется ${qty(selected.quantity - quantity)} ${unitLabel(selected.unit)}`}</p>}
-        <label className="wh-field">Причина списания<Select value={reason} onChange={(event) => setReason(event.target.value)}>{["Негодно / утиль", "Просрочилось", "Брак", "Потеря", "Другое"].map((value) => <option key={value}>{value}</option>)}</Select></label>
-        <label className="wh-field">Комментарий <small>Необязательно</small><input value={note} onChange={(event) => setNote(event.target.value)} /></label>
-        <Actions busy={busy} invalid={invalid} onClose={onClose} label="Списать" danger />
-      </form>
+    <WarehouseDialog title="Списание сырья" section={workspaceName} busy={busy} error={error} onClose={onClose}
+      onSubmit={event => { event.preventDefault(); if (!busy && !invalid) onSave(selected.id, { quantity, reason, note: note.trim() }); }}
+      submitLabel="Списать" invalid={invalid} danger>
+      <label className="wh-field">
+        <span className="wh-required">Сырьё для списания</span>
+        <Select value={id} onChange={event => { setId(event.target.value); setAmount(""); }} required>
+          <option value="">Выберите сырьё</option>
+          {items.filter(entry => !entry.hidden).map(entry => (
+            <option value={entry.id} key={entry.id} data-note={`На складе ${qty(entry.quantity)} ${unitLabel(entry.unit)}`}>{entry.name}</option>
+          ))}
+        </Select>
+      </label>
+      <div>
+        <div className="wh-writeoff-quantity">
+          <label className="wh-field">
+            <span className="wh-required">Сколько списать{unit && ", " + unit}</span>
+            <input inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} placeholder="0" data-initial-focus={item ? true : undefined} required aria-invalid={!!amountError} />
+          </label>
+          {available > 0 && <button className="wh-button" type="button" onClick={() => setAmount(String(available))} aria-label="Подставить весь остаток">Всё</button>}
+        </div>
+        {selected && <div className="wh-quantity-result" aria-live="polite">
+          <span>На складе <b>{qty(selected.quantity)} {unit}</b></span>
+          {!invalid && <span>Останется <b>{qty(selected.quantity - quantity)} {unit}</b></span>}
+          {amountError && <p className="wh-invalid">{amountError}</p>}
+        </div>}
+      </div>
+      <label className="wh-field">Причина списания
+        <Select value={reason} onChange={event => setReason(event.target.value)}>
+          {["Негодно / утиль", "Просрочилось", "Брак", "Потеря", "Другое"].map(value => <option key={value}>{value}</option>)}
+        </Select>
+      </label>
+      <NoteField value={note} onChange={setNote} placeholder="Уточните причину списания" />
     </WarehouseDialog>
   );
 }
@@ -125,15 +259,22 @@ export function WarehouseInventoryDialog({ item, busy, error, onSave, onClose })
   const value = warehouseNumber(actual), difference = value - item.quantity;
   const invalid = !actual.trim() || !Number.isFinite(value) || value < 0;
   return (
-    <WarehouseDialog title="Пересчёт остатка" section={item.name} busy={busy} error={error} onClose={onClose}>
-      <form onSubmit={(event) => { event.preventDefault(); if (!busy && !invalid) onSave(item.id, { actualQuantity: value, note: note.trim() }); }}>
-        <div className="wh-form-summary"><span>Сейчас по учёту</span><strong>{qty(item.quantity)} {unitLabel(item.unit)}</strong></div>
-        <label className="wh-field">Фактический остаток, {unitLabel(item.unit)}<input inputMode="decimal" value={actual} onChange={(event) => setActual(event.target.value)} autoFocus required /></label>
-        {!invalid && <p className="wh-calculation">{Math.abs(difference) < STOCK_EPSILON ? "Совпадает с учётом" : difference < 0 ? `Недостача: ${qty(-difference)} ${unitLabel(item.unit)} будет списано` : `Излишек: ${qty(difference)} ${unitLabel(item.unit)} будет добавлено`}</p>}
-        {invalid && <p className="wh-invalid">Введите неотрицательный фактический остаток</p>}
-        <label className="wh-field">Комментарий <small>Необязательно</small><input value={note} onChange={(event) => setNote(event.target.value)} placeholder="Например, пересчёт после смены" /></label>
-        <Actions busy={busy} invalid={invalid} onClose={onClose} label="Провести пересчёт" />
-      </form>
+    <WarehouseDialog title="Пересчёт остатка" section={item.name} busy={busy} error={error} onClose={onClose}
+      onSubmit={event => { event.preventDefault(); if (!busy && !invalid) onSave(item.id, { actualQuantity: value, note: note.trim() }); }}
+      submitLabel="Пересчитать" invalid={invalid}>
+      <div className="wh-form-summary"><span>По учёту</span><strong>{qty(item.quantity)} {unitLabel(item.unit)}</strong></div>
+      <div>
+        <label className="wh-field">
+          <span className="wh-required">Фактический остаток, {unitLabel(item.unit)}</span>
+          <input inputMode="decimal" value={actual} onChange={event => setActual(event.target.value)} onFocus={event => event.target.select()} data-initial-focus required aria-invalid={invalid} />
+        </label>
+        <div className="wh-quantity-result" aria-live="polite">
+          {invalid ? <p className="wh-invalid">Укажите остаток от нуля</p> :
+            Math.abs(difference) < STOCK_EPSILON ? "Совпадает с учётом" :
+              <span>{difference < 0 ? "Спишется" : "Добавится"} <b>{qty(Math.abs(difference))} {unitLabel(item.unit)}</b></span>}
+        </div>
+      </div>
+      <NoteField value={note} onChange={setNote} placeholder="Например, пересчёт после смены" />
     </WarehouseDialog>
   );
 }
@@ -142,14 +283,17 @@ export function WarehouseDeleteDialog({ item, busy, error, onSave, onClose }) {
   const [reason, setReason] = useState("Дубль / ошибочно добавили");
   const [note, setNote] = useState("");
   return (
-    <WarehouseDialog title="Удалить сырьё со склада?" section={item.name} busy={busy} error={error} onClose={onClose}>
-      <form onSubmit={(event) => { event.preventDefault(); if (!busy) onSave(item.id, { reason, note: note.trim() }); }}>
-        <p className="wh-help">Позиция уйдёт из активного учёта. Название, остаток и причина сохранятся в истории удалений. В рецептах ингредиент останется без привязки. Если он в резерве, сначала закройте заказ.</p>
-        <div className="wh-form-summary"><span>Остаток на момент удаления</span><strong>{qty(item.quantity)} {unitLabel(item.unit)}</strong></div>
-        <label className="wh-field">Причина удаления<Select value={reason} onChange={(event) => setReason(event.target.value)}>{["Дубль / ошибочно добавили", "Больше не используем", "Испорчено / списано полностью", "Перенесли в другой товар", "Другая причина"].map((value) => <option key={value}>{value}</option>)}</Select></label>
-        <label className="wh-field">Объяснение для истории <small>Необязательно</small><textarea value={note} onChange={(event) => setNote(event.target.value)} rows={2} /></label>
-        <Actions busy={busy} onClose={onClose} label="Удалить и сохранить в истории" danger />
-      </form>
+    <WarehouseDialog title="Удалить сырьё со склада?" section={item.name} busy={busy} error={error} onClose={onClose}
+      onSubmit={event => { event.preventDefault(); if (!busy) onSave(item.id, { reason, note: note.trim() }); }}
+      submitLabel="Удалить сырьё" danger>
+      <p className="wh-help">Сырьё исчезнет с активного склада. Название, остаток и причина сохранятся в истории удалений. В рецептах ингредиент останется без привязки. Если он в резерве, сначала закройте заказ.</p>
+      <div className="wh-form-summary"><span>Остаток</span><strong>{qty(item.quantity)} {unitLabel(item.unit)}</strong></div>
+      <label className="wh-field">Причина удаления
+        <Select value={reason} onChange={event => setReason(event.target.value)}>
+          {["Дубль / ошибочно добавили", "Больше не используем", "Испорчено / списано полностью", "Перенесли в другой товар", "Другая причина"].map(value => <option key={value}>{value}</option>)}
+        </Select>
+      </label>
+      <NoteField value={note} onChange={setNote} placeholder="Пояснение для истории удалений" />
     </WarehouseDialog>
   );
 }

@@ -1,4 +1,4 @@
-.pos-shell, .pos-ingredient-popup {
+.pos-shell {
   --pos-panel: var(--surface);
   --pos-canvas: var(--page-bg);
   --pos-field: var(--ui-field);
@@ -129,7 +129,7 @@ button.pos-seller { min-width: 9.25rem; }
 @container pos-category (max-width: 11.6rem) { .pos-category-card > svg { display: none; } }
 @container pos-category (max-width: 8.8rem) { .pos-category-icon { display: none; } }
 .pos-menu-heading .pos-icon-button { background: transparent; border-color: transparent; }
-.pos-menu-admin { flex-shrink: 0; padding: .8rem; margin-bottom: .8rem; border: 1px solid var(--pos-line); border-radius: var(--pos-radius-lg); background: var(--pos-panel); max-height: 10rem; overflow-y: auto; }
+.pos-menu-admin { display: flex; align-items: center; flex-shrink: 0; flex-wrap: wrap; gap: .5rem; margin-bottom: .65rem; }
 .pos-menu-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 1px 2px 1rem 1px; scrollbar-width: thin; }
 .pos-product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); gap: calc(var(--spacing) * 3); }
 .pos-product { display: flex; flex-direction: column; min-width: 0; padding: calc(var(--spacing) * 3.75); border: 1px solid var(--pos-rule); border-radius: var(--pos-radius-lg); background: var(--pos-panel); text-align: left; min-height: 7rem; }
@@ -443,13 +443,8 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
 }
 
 @media (max-width: 639px) {
-  .pos-menu-admin { padding: .4rem; margin-bottom: .45rem; }
-  .pos-menu-admin > div { gap: .35rem; }
-  .pos-menu-admin .pos-admin-button { flex: 1; padding-inline: .35rem; justify-content: center; gap: .25rem; min-height: 44px; }
-  .pos-menu-admin .pos-admin-button .pos-dialog-muted { display: none; }
-  .pos-menu-admin .pos-admin-button .text-sm { font-size: .77rem; }
-  .pos-menu-admin .pos-admin-form { min-width: 0; }
-  .pos-menu-admin .pos-admin-form .ui-select { flex: 1 1 10rem; }
+  .pos-menu-admin { gap: .35rem; margin-bottom: .45rem; }
+  .pos-shell .pos-menu-admin .pos-admin-button { flex: 1; min-height: 44px; padding-inline: .35rem; gap: .25rem; font-size: .77rem; }
   .pos-menu-controls { display: block; }
   .pos-mobile-checkout.has-items { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: .5rem; }
   .pos-mobile-checkout.has-items button { padding: .55rem .65rem; font-size: .85rem; gap: .45rem; }
@@ -518,7 +513,8 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
 @media (max-width: 360px) {
   .pos-shell { --pos-padding: .55rem; }
   .pos-header .pos-brand { gap: .4rem; }
-  .pos-menu-admin .pos-admin-icon { display: none; }
+  .pos-shell .pos-menu-admin .pos-admin-button { padding-inline: .15rem; }
+  .pos-menu-admin .pos-admin-button svg { width: .85rem; height: .85rem; }
   .pos-header h1 { font-size: 1rem; }
   .pos-category-grid .pos-category-icon, .pos-mobile-checkout.has-items svg { display: none; }
   .pos-payment-methods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -558,6 +554,5 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
   .pos-operations b { position: absolute; top: 0; left: calc(50% + .35rem); font-size: .63rem; min-width: 1.1rem; height: 1.1rem; background: var(--pos-action); color: var(--pos-action-ink); }
   .pos-mobile-checkout { padding-block: .25rem max(.25rem, env(safe-area-inset-bottom)); }
   .pos-menu:has(.pos-menu-admin) { overflow-y: auto; }
-  .pos-menu-admin { max-height: none; }
   .pos-category-card { min-height: 3.9rem; }
 }
