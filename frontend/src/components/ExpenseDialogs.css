@@ -1,0 +1,27 @@
+.expense-extras { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.expense-extras > :is(button, label), .money-group > .expense-fill-debt {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  min-height: 44px;
+  min-width: 0;
+  padding: .3rem;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius);
+  font-size: .8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.expense-extras > label { position: relative; }
+.expense-extras input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.expense-extras > label:focus-within { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+.expense-extras > button[aria-expanded="true"], .expense-extras > :is(label, button):hover, .money-group > .expense-fill-debt:hover { background: var(--surface-hover); }
+.expense-extras img { width: 1.8rem; height: 1.8rem; object-fit: cover; border-radius: var(--ui-radius); }
+.money-group > .expense-fill-debt { color: var(--ui-accent); margin-block: .2rem; }
+@media (max-width: 375px) {
+  .expense-source-choices { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.3fr); }
+  .expense-extras > :is(button, label) { gap: .2rem; padding-inline: .15rem; font-size: .75rem; }
+  .expense-extras > button[aria-expanded] > svg { display: none; }
+}

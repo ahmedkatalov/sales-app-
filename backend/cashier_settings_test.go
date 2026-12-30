@@ -10,6 +10,8 @@ import (
 func cashierSettingsAPI(t *testing.T) func(int, int, string, string, string, int) string {
 	t.Helper()
 	r := setupReceiptTest(t)
+	seedCheckoutShift(t, receiptTestA)
+	seedCheckoutShift(t, receiptTestB)
 	wsExec(t, db, `INSERT INTO users (id,account_id,owner_account_id,workspace_id,data_account_id,username,password,role)
 		VALUES (9,41,41,9,4100009,'second','','worker'),(10,41,41,9,4100009,'manager','','branch_admin'),
 		       (11,41,41,10,4100010,'other-point','','worker')`)

@@ -1,3 +1,5 @@
+import ShiftStart from "../components/ShiftStart";
+import useCashShift from "../hooks/useCashShift";
 import Select from "../components/Select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus, RefreshCw, Search, ReceiptText, Trash2, X } from "lucide-react";
@@ -17,6 +19,15 @@ export default function ShopPage() {
   const [employees, setEmployees] = useState([]);
   const [cards, setCards] = useState([]);
 
+  const registerShift = useCashShift();
+  const [requested, setRequested] = useState(false);
+  const requiresStart = requested && !registerShift.cashShift;
+  useEffect(() => {
+    if (requested && registerShift.cashShift) {
+      setRequested(false);
+      window.notify?.("Смена открыта. Проверьте сумму и подтвердите продажу.", "success");
+    }
+  }, [requested, registerShift.cashShift]);
   const [employeeId, setEmployeeId] = useState("");
   const [cart, setCart] = useState([]);
   const [paymentType, setPaymentType] = useState("cash");
@@ -32,15 +43,15 @@ export default function ShopPage() {
   const saleClientRef = useRef(null); // идемпотентность продажи: стабильный ключ попытки, сбрасывается после успеха
   const pageRef = useRef(null);
   const mobile = useMediaQuery("(max-width: 1000px)");
-  useDialogFocus(pageRef, mobile && cartOpen, ".shop-cart-sheet .shop-cart");
+  useDialogFocus(pageRef, mobile && cartOpen && !requiresStart, ".shop-cart-sheet .shop-cart");
   useEffect(() => {
-    if (!mobile || !cartOpen) return;
+    if (!mobile || !cartOpen || requiresStart) return;
     const closeOnEscape = event => {
       if (event.key === "Escape") setCartOpen(false);
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [mobile, cartOpen]);
+  }, [mobile, cartOpen, requiresStart]);
 
   // Safe array guards
   const safe_employees = Array.isArray(employees) ? employees : [];
@@ -191,9 +202,11 @@ export default function ShopPage() {
       return;
     }
 
+    if (!registerShift.cashShift) return setRequested(true);
     setSubmitting(true);
     try {
-      const completed = await saveCheckout(apiPost, saleClientRef, "/sales", {
+      const submit = (path, body) => apiPost(path, { ...body, shiftId: registerShift.cashShift.id }, { dataAccountId: registerShift.point });
+      const completed = await saveCheckout(submit, saleClientRef, "/sales", {
         employeeId: Number(employeeId),
         paymentType,
         cardId: paymentType === "transfer" ? Number(cardId) : 0,
@@ -211,7 +224,10 @@ export default function ShopPage() {
       setCartOpen(false);
       if (completed?.receipt) setPurchaseReceipt(completed.receipt);
     } catch (e) {
-      window.notify?.(e?.message || "Не удалось провести продажу", "error");
+      if (e.code === "shift_required") {
+        registerShift.loadCashShift(true);
+        setRequested(true);
+      } else window.notify?.(e?.message || "Не удалось провести продажу", "error");
     } finally {
       setSubmitting(false);
     }
@@ -433,6 +449,9 @@ export default function ShopPage() {
 
   return (
     <div className="shop-page" ref={pageRef}>
+      {requiresStart && <ShiftStart registerShift={registerShift} cashierName={currentEmployee?.name}
+        requireCashier={() => currentEmployee && { employeeId: Number(currentEmployee.id), employeeName: currentEmployee.name }}
+        onExit={() => setRequested(false)} />}
       <div className="shop-layout">
         <main className="shop-menu">
           <div className="shop-menu-header shrink-0 p-3.5 sm:p-5">

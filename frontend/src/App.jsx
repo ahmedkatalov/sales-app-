@@ -372,7 +372,7 @@ export default function App() {
           <Route path="/" element={<Navigate to={isWorker ? "/pos" : "/home"} replace />} />
           <Route path="/home" element={isWorker ? <Navigate to="/pos" replace /> : <HomePage />} />
           <Route path="/appearance" element={isWorker ? <Navigate to="/pos" replace /> : <AppearancePage />} />
-          <Route path="/pos" element={<POSPage currentProfile={profile} ownerName={isWorker ? profile?.name : isAdmin ? "Администратор" : "Владелец"} openProfile={openCashiers} onShiftClosed={() => setCurrentProfile(null)} isWorker={isWorker} employees={employees} onProfileChange={handleProfileChange} onExit={() => navigate(isWorker ? "/pending-payments" : "/home")} receiptSettingsPath={isWorker ? null : "/profile?section=printer"} />} />
+          <Route path="/pos" element={<POSPage canRecordExpense={canAccess("/expenses")} currentProfile={profile} ownerName={isWorker ? profile?.name : isAdmin ? "Администратор" : "Владелец"} openProfile={openCashiers} onShiftClosed={() => setCurrentProfile(null)} isWorker={isWorker} employees={employees} onProfileChange={handleProfileChange} onExit={() => navigate(isWorker ? "/pending-payments" : "/home")} receiptSettingsPath={isWorker ? null : "/profile?section=printer"} />} />
           <Route path="/expenses" element={<ExpensesPage currentProfile={profile} workerMode={isWorker} />} />
           <Route path="/pending-payments" element={<PendingPaymentsPage currentProfile={profile} isWorker={isWorker} openProfile={openCashiers} />} />
           <Route path="/debts" element={<DebtsPage />} />

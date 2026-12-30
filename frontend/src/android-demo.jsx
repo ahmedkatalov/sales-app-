@@ -5,7 +5,8 @@ import { applyTheme } from './theme';
 import { applyAppearance, PRESETS } from './theme/engine';
 import { setSession } from './api';
 import { businessISO, formatMoney } from './utils/format';
-import { posPreviewResponse } from './pos-preview-data';
+import { initPreviewShift, posPreviewResponse } from './pos-preview-data';
+import { expensesPreviewResponse } from './expenses-preview-data';
 import { workPreviewResponse } from './work-preview-data';
 import POSPage from './pages/POSPage';
 import './index.css';
@@ -21,21 +22,17 @@ const sales = new Map();
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status });
 const money = amount => Math.round(amount * 100) / 100;
 let nextId = 2;
-function startShift(openingCash) {
-  return { id: nextId++, openedBy: operator.name, openingCash, cashSales: 0, cashIn: 0, cashOut: 0, expectedCash: openingCash, status: 'open' };
-}
-let shift = startShift(3000);
+initPreviewShift();
 
 // No network fallback. Receipts, shift and pending orders live only in this page.
 window.fetch = async (url, options = {}) => {
   const request = new URL(url, location.origin);
   const path = request.pathname.replace(/^\/api\//, '/');
   const method = options.method || 'GET';
-  const body = options.body ? JSON.parse(options.body) : {};
+  if (method === 'POST' && /^\/global-expenses(?:\/\d+\/photo)?$/.test(path)) return expensesPreviewResponse(path, options);
   if (method === 'GET') {
     if (path === '/menu-products') return json(products);
     if (['/product-types', '/product-categories', '/warehouse/items'].includes(path)) return json(workPreviewResponse(path));
-    if (path === '/cash/shift/current') return json({ open: Boolean(shift), shift });
     if (path === '/cards') return json(cards);
     if (path === '/sales' || path === '/sales/stats') {
       const day = request.searchParams.get('from') || businessISO();
@@ -46,6 +43,7 @@ window.fetch = async (url, options = {}) => {
     }
   }
   if (method === 'POST' && path === '/cards') {
+    const body = JSON.parse(options.body || '{}');
     const card = { id: nextId++, name: body.name, owner: body.owner };
     cards.push(card);
     return json(card);
@@ -55,31 +53,11 @@ window.fetch = async (url, options = {}) => {
     if (index >= 0) cards.splice(index, 1);
     return json({ ok: true });
   }
-  if (method === 'POST' && path === '/cash/shift/open') {
-    shift = startShift(body.openingCash);
-    return json({ shift });
-  }
-  if (method === 'POST' && shift && path === '/cash/shift/close') {
-    const result = { ...shift, countedCash: body.countedCash, difference: money(body.countedCash - shift.expectedCash) };
-    shift = null;
-    return json(result);
-  }
-  if (method === 'POST' && shift && path === '/cash/movement') {
-    const field = body.type === 'in' ? 'cashIn' : 'cashOut';
-    shift[field] = money(shift[field] + body.amount);
-    shift.expectedCash = money(shift.openingCash + shift.cashSales + shift.cashIn - shift.cashOut);
-    return json({ shift });
-  }
   const closingSale = method === 'POST' && (path === '/sales' || /^\/pending-sales\/\d+\/confirm$/.test(path));
-  if (closingSale && !shift) return json({ error: 'Сначала откройте демо-смену.' }, 409);
   const response = posPreviewResponse(path, options);
   if (!response) return json({ error: 'Эта операция недоступна в демо-кассе.' }, 403);
   if (closingSale && response.ok) {
     const sale = await response.clone().json();
-    if (!sales.has(sale.id) && sale.paymentType === 'cash') {
-      shift.cashSales = money(shift.cashSales + sale.total);
-      shift.expectedCash = money(shift.expectedCash + sale.total);
-    }
     sales.set(sale.id, sale);
   }
   return response;

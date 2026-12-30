@@ -47,11 +47,11 @@ function BusinessDayForm({ settings, busy, onSave, onEdit }) {
           {example?.overnight && <p className="pr-inline-note">Закрытие в {closesAt} следующего дня.</p>}
         </div>
         <div>
-          <label className="pr-label">Сброс «Сегодня»
+          <label className="pr-label">Сброс кассового дня
             <input type="time" required step={60} value={start} onChange={event => edit({ start: event.target.value })} />
           </label>
           {example && <>
-            <p className="pr-inline-note">В {start} начнётся новый кассовый день. Чеки из «Сегодня» перейдут во «Вчера».</p>
+            <p className="pr-inline-note">В {start} смена закроется автоматически без пересчёта. Чеки перейдут во «Вчера». Для первой продажи нового дня кассиру нужно указать, сколько наличных в кассе. При смене сотрудника повторный ввод не нужен.</p>
             <table className="pr-hours-example" aria-label="Пример учёта чеков">
               <thead><tr><th scope="col">Пример чека</th><th scope="col">Дата в отчёте</th></tr></thead>
               <tbody>
@@ -125,7 +125,7 @@ export default function ProfileSettings({ dataAccountId, preview, onRotate }) {
   };
   return <div className="pr-settings-grid">
     <Panel className="pr-hours" title="График работы и кассовый день" icon={Clock}
-      desc="После закрытия можно продолжать продажи. График и сброс не закрывают смену."
+      desc="После окончания работы можно продолжать продажи до сброса кассового дня."
       action={<span className="pr-badge">{zone}</span>}>
       <Resource resource={business}>
         <BusinessDayForm settings={business.data} busy={busy || !business.ready}
@@ -144,7 +144,7 @@ export default function ProfileSettings({ dataAccountId, preview, onRotate }) {
               <Clock size={19} aria-hidden="true" />
               <div>
                 <strong>{resetTime ? `Каждый день в ${resetTime}` : 'Выберите время'}</strong>
-                <p>Приложение снова попросит выбрать кассира. Смена останется открытой, дата продаж не изменится.</p>
+                <p>Приложение попросит выбрать кассира. Время закрытия смены настраивается отдельно в поле «Сброс кассового дня».</p>
               </div>
             </div>
             <button type="submit" className="pr-primary" disabled={!resetTime || resetTime === cashier.data?.resetTime}>

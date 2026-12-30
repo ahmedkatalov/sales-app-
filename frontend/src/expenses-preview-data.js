@@ -1,4 +1,6 @@
 // Isolated demonstration API. No expense or finance request reaches the server.
+import { applyPreviewExpense } from './pos-preview-data';
+
 const dateAt = (offset, day = null) => {
   const date = new Date();
   date.setHours(12, 0, 0, 0);
@@ -69,6 +71,16 @@ export function expensesPreviewResponse(url, options = {}) {
   }
   if (path === "/global-expenses" && method === "POST") {
     if (!Number.isFinite(body.amount) || body.amount <= 0 || !body.name?.trim()) return json({ error: "Проверьте название и сумму" }, 400);
+    if (body.shiftId != null) {
+      body.paymentSource ||= "cash";
+      const saved = body.clientRef && expenses.find(expense => expense.clientRef === body.clientRef);
+      if (saved) {
+        const same = ["shiftId", "employeeId", "amount", "name", "category", "type", "comment", "paymentSource"].every(key => saved[key] === body[key]);
+        return same ? json(saved) : json({ code: "expense_changed", error: "Предыдущий расход уже сохранён. Проверьте журнал." }, 409);
+      }
+      const conflict = applyPreviewExpense(body);
+      if (conflict) return conflict;
+    }
     const expense = { ...body, id: ++nextId, employeeName: "Анна", createdAt: new Date().toISOString(), hasPhoto: false };
     expenses.unshift(expense);
     if (scenario === "refresh-error") failRefresh = true;

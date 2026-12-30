@@ -7,12 +7,13 @@ import {
   ChevronRight, Clock, CreditCard, Loader2, Plus, Receipt, RefreshCw, Search,
   Trash2, UserRound, X,
 } from "lucide-react";
-import { del, get, getCurrentProfile, getSession, post } from "../api";
+import { del, get, getCurrentProfile, getSession, post, workspaceAccountId } from "../api";
 import { businessISO, formatMoney, num, prettyName } from "../utils/format";
 import { pointClock } from "../utils/businessDay";
 import useBusinessDay from "../hooks/useBusinessDay";
 import { cashPayment, checkoutCashier } from "../utils/checkout";
 import Modal from "./Modal";
+import ShiftStart from "./ShiftStart";
 import PurchaseReceiptDialog from "./PurchaseReceiptDialog";
 import "./PendingPaymentsWorkspace.css";
 
@@ -42,7 +43,7 @@ const itemsOf = (sale) => Array.isArray(sale.items) ? sale.items : [];
 const quantityOf = (item) => num(item.qty ?? item.quantity ?? 1);
 const itemTotal = (item) => num(item.total ?? num(item.price) * quantityOf(item));
 const sellerOf = (sale) => sale.employeeName || sale.sellerName || sale.seller_name || "Продавец не указан";
-function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, onConfirm, onAddItems, onCancel, onBack, onClearError, cashierName, openProfile }) {
+function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, shiftNotice, onConfirm, onAddItems, onCancel, onBack, onClearError, cashierName, openProfile }) {
   const [method, setMethod] = useState("cash");
   const [cashGiven, setCashGiven] = useState("");
   const [cardId, setCardId] = useState("");
@@ -134,6 +135,7 @@ function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, on
             {cardsError ? <p className="pending-invalid" role="alert">{cardsError}</p> : !cards.length ? <p className="pending-help">Добавьте счёт в кассе через «Счета для перевода», затем обновите список.</p> : <p className="pending-help">Убедитесь, что перевод поступил на выбранный счёт.</p>}
           </div>
         )}
+        {shiftNotice && !validationError && !error && <div className="pending-success" role="status"><span>{shiftNotice}</span></div>}
         {(validationError || error) && <div className="pending-error" role="alert"><AlertTriangle size={16} /><span>{validationError || error}</span></div>}
         <button type="button" className="pending-primary" onClick={confirm} disabled={disabled || (method === "cash" && (!validAmount || insufficient)) || (method === "transfer" && !cards.length)}>
           {busy ? <><Loader2 size={17} className="animate-spin" />Сохраняем оплату…</> : <><Check size={18} />Принять {formatMoney(total)} ₽</>}
@@ -144,11 +146,15 @@ function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, on
   );
 }
 
-export default function PendingPaymentsWorkspace({ embedded = false, onCloseBlockedChange, onAddItems, initialSelectedId = null, initialMessage = "", currentProfile, isWorker, openProfile }) {
+export default function PendingPaymentsWorkspace({ embedded = false, onCloseBlockedChange, onAddItems, initialSelectedId = null, initialMessage = "", currentProfile, isWorker, openProfile, registerShift }) {
   const navigate = useNavigate();
   const session = getSession();
   const worker = isWorker || session?.role === "worker" || session?.role === "workspace";
   const accountName = session?.role === "branch_admin" ? "Администратор" : "Владелец";
+  const cashierName = currentProfile?.name || (worker ? "" : accountName);
+  const shiftId = registerShift.cashShift?.id;
+  const needsShift = !shiftId || registerShift.shiftUnavailable;
+  const [shiftRequest, setShiftRequest] = useState(null);
   const [list, setList] = useState([]);
   const [cards, setCards] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -230,6 +236,15 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
   const busy = busyId !== null;
   const stale = !!error;
 
+  // Открытие смены не является подтверждением платежа. Оставляем способ
+  // оплаты и введённую сумму на экране до следующего нажатия «Принять».
+  useEffect(() => {
+    if (shiftRequest !== null && !needsShift) {
+      setActionError({ id: shiftRequest, notice: "Смена открыта. Проверьте сумму и кассира, затем снова нажмите «Принять»." });
+      setShiftRequest(null);
+    }
+  }, [shiftRequest, needsShift]);
+
   useEffect(() => {
     onCloseBlockedChange?.(busy || cancelSale !== null || purchaseReceipt !== null);
     return () => onCloseBlockedChange?.(false);
@@ -271,23 +286,47 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
     setList((previous) => previous.filter((sale) => sale.id !== id));
     window.dispatchEvent(new Event("sales-pending-change"));
   };
-  const confirmPayment = async (sale, payment) => {
+  const requireCashier = () => {
     const active = isWorker || openProfile ? getCurrentProfile() : currentProfile;
     const cashier = checkoutCashier(currentProfile, active, worker, accountName);
     if (!cashier) {
-      setActionError({ id: sale.id, message: "Выберите кассира и подтвердите оплату ещё раз." });
+      setActionError({ id: selectedId, message: "Выберите кассира и подтвердите оплату ещё раз." });
       openProfile?.();
+    }
+    return cashier;
+  };
+  const confirmPayment = async (sale, payment) => {
+    if (operationRef.current || shiftRequest !== null || loading || stale) return;
+    if (needsShift) {
+      setActionError(null);
+      setShiftRequest(sale.id);
+      if (embedded) registerShift.loadCashShift(true);
       return;
     }
+    if (registerShift.point !== workspaceAccountId()) {
+      setActionError({ id: sale.id, message: "Точка изменилась. Обновите страницу перед оплатой." });
+      return;
+    }
+    const cashier = requireCashier();
+    if (!cashier) return;
     if (!beginOperation(sale.id)) return;
     let refresh = false;
     try {
-      const paid = await post(`/pending-sales/${sale.id}/confirm`, { ...payment, ...cashier, revision: sale.revision ?? 0 });
+      const paid = await post(`/pending-sales/${sale.id}/confirm`, {
+        ...payment, ...cashier, shiftId, revision: sale.revision ?? 0,
+      }, { dataAccountId: registerShift.point });
       if (!paid?.id || !Number.isFinite(paid.total)) throw new Error("Оплата не подтверждена. Проверьте чек в продажах.");
       removeFromQueue(sale.id);
+      if (!embedded) registerShift.loadCashShift();
       setSuccess(`Чек №${paid.id} оплачен · ${formatMoney(paid.total)} ₽ · ${payment.paymentType === "cash" ? "наличные" : "перевод"}${paid.employeeName ? " · Кассир " + paid.employeeName : ""}`);
       if (paid?.receipt) setPurchaseReceipt(paid.receipt);
     } catch (error) {
+      if (error?.code === "shift_required") {
+        const current = await registerShift.loadCashShift(true);
+        if (!current) setShiftRequest(sale.id);
+        setActionError({ id: sale.id, message: "Смена изменилась. Чек остался в ожидании. Проверьте смену и снова нажмите «Принять»." });
+        return;
+      }
       setActionError({ id: sale.id, message: error?.message || "Не удалось принять оплату. Обновите список и проверьте статус чека." });
       refresh = error?.status === 409 && error.code !== "cashier_required";
     } finally {
@@ -348,7 +387,7 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
         {embedded && refreshButton}
       </div>
       {error && <div className="pending-error" role="alert"><AlertTriangle size={18} /><span>{error}{hasLoaded ? " На экране последние загруженные данные." : ""}</span></div>}
-      {actionError && !activeSale && <div className="pending-error" role="alert"><AlertTriangle size={18} /><span>{actionError.message}</span></div>}
+      {actionError?.message && !activeSale && <div className="pending-error" role="alert"><AlertTriangle size={18} /><span>{actionError.message}</span></div>}
       {success && <div className="pending-success" role="status"><CheckCircle2 size={19} /><span>{success}</span><button type="button" onClick={() => setSuccess("")} aria-label="Скрыть сообщение"><X size={16} /></button></div>}
       <div className={`pending-body${activeSale ? " has-selection" : ""}`}>
         <section className="pending-queue" ref={queueRef} tabIndex={-1} aria-label="Очередь чеков">
@@ -423,7 +462,7 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
             <PaymentDetails
               key={`${activeSale.id}-${activeSale.revision ?? 0}`}
               sale={activeSale}
-              cashierName={currentProfile?.name || (worker ? "" : accountName)}
+              cashierName={cashierName}
               openProfile={openProfile}
               cards={cards}
               cardsError={cardsError}
@@ -431,6 +470,7 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
               busy={busy}
               blocked={stale || loading}
               error={actionError?.id === activeSale.id ? actionError.message : ""}
+              shiftNotice={actionError?.id === activeSale.id && !needsShift ? actionError.notice : ""}
               onConfirm={confirmPayment}
               onAddItems={addItems}
               onClearError={() => setActionError(null)}
@@ -440,6 +480,10 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
           ) : <div className="pending-detail-placeholder"><Receipt size={28} /><h3>Выберите чек</h3><p>Здесь откроется его состав и оплата.</p></div>}
         </section>
       </div>
+      {!embedded && shiftRequest !== null && needsShift && (
+        <ShiftStart registerShift={registerShift} requireCashier={requireCashier} cashierName={cashierName}
+          openProfile={openProfile} onExit={() => setShiftRequest(null)} />
+      )}
       {cancelSale && (
         <Modal title={`Отменить чек №${cancelSale.id}?`} legacyLight={false} zIndex={70} onClose={() => { if (!operationRef.current) setCancelSale(null); }}>
           <div className="pending-cancel-summary"><Receipt size={23} /><strong>{formatMoney(cancelSale.total)} ₽</strong><span>{sellerOf(cancelSale)}</span></div>

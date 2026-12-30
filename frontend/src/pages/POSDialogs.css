@@ -234,3 +234,19 @@
 .pos-shift-balance dl div { display: flex; justify-content: space-between; gap: .75rem; }
 .pos-shift-balance dt { color: var(--text-muted); }
 .pos-shift-balance dd { font-weight: 550; text-align: end; }
+.pos-cash-summary { overflow-wrap: anywhere; }
+.pos-cash-summary .text-4xl { font-size: clamp(1.7rem, 8vw, 2.4rem); line-height: 1.15; }
+.pos-cash-summary .text-2xl { font-size: clamp(1rem, 4vw, 1.3rem); }
+.pos-movements { font-size: .85rem; border-block: 1px solid var(--pos-rule); }
+.pos-movements summary { cursor: pointer; padding: .8rem 0; font-weight: 550; }
+.pos-movements li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-block: .6rem;
+  gap: .5rem;
+  border-top: 1px solid var(--pos-rule);
+}
+.pos-movements li span { display: block; font-size: .75rem; color: var(--text-muted); }
+.pos-movements li b { min-width: 35%; text-align: right; font-variant-numeric: tabular-nums; }
+.pos-movements li strong, .pos-movements li b { font-weight: 570; }

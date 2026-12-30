@@ -400,43 +400,56 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
 }
 @media (min-width: 1000px) {
   /* The operator's font scale changes how much space the controls need. */
-  .pos-command-bar { container: pos-bar / inline-size; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; margin-bottom: .7rem; }
-  .pos-brand, .pos-printer-tools { flex-shrink: 0; }
+  .pos-command-bar { container: pos-bar / inline-size; display: flex; align-items: center; gap: .75rem; margin-bottom: .7rem; }
+  .pos-header { display: contents; }
+  .pos-brand { flex-shrink: 0; }
+  .pos-header-tools { order: 2; margin-left: auto; justify-content: flex-end; }
   .pos-point { max-width: 8rem; }
   .pos-printer-button { max-width: 10.5rem; }
   .pos-seller strong { max-width: 10rem; }
+  .pos-header-cash { display: flex; }
   .pos-receipt-heading { padding-block: .4rem; }
   .pos-operation-detail { display: none; }
-  .pos-header { flex: 1 1 33rem; min-width: 0; gap: .7rem; padding-bottom: 0; }
-  .pos-operations { flex: 1 0 auto; justify-content: space-evenly; gap: .25rem; margin-bottom: 0; padding: .15rem 0 .15rem .6rem; border-block: 0; border-inline-start: 1px solid var(--pos-rule); }
-  .pos-operations button { min-height: 44px; padding-inline: .55rem; font-size: .77rem; }
+  .pos-operations { gap: .2rem; margin-bottom: 0; padding: .15rem 0 .15rem .6rem; border-inline-start: 1px solid var(--pos-rule); }
+  .pos-operations button { min-height: 44px; padding-inline: .5rem; }
   .pos-operations .pos-operation-shift { display: none; }
   .pos-receipt { --pos-cart-touch: 44px; }
 }
-@container pos-bar (min-width: 79rem) {
-  .pos-header { display: contents; }
-  .pos-header-tools { order: 2; margin-left: auto; flex: 1 1 27rem; justify-content: flex-end; }
-  .pos-printer-tools { flex-shrink: 1; }
-  .pos-header-cash { display: flex; }
-  .pos-operations { justify-content: flex-start; flex-grow: 0; }
+@container pos-bar (min-width: 96rem) {
   .pos-operations button { padding-inline: .8rem; font-size: .84rem; }
 }
-@container pos-bar (min-width: 79rem) and (max-width: 92rem) {
-  .pos-header-tools { gap: .4rem; }
-  .pos-header-cash { padding-inline: .4rem; gap: .4rem; }
-  .pos-operations button { padding-inline: .55rem; }
-}
-@container pos-bar (min-width: 87rem) {
+@container pos-bar (min-width: 104rem) {
   .pos-operation-detail { display: inline; }
 }
-@container pos-bar (max-width: 72rem) {
-  .pos-print-full { display: none; }
+@container pos-bar (max-width: 92rem) {
+  .pos-header-tools { gap: .4rem; }
+  .pos-header-cash { padding-inline: .4rem; gap: .4rem; }
+  .pos-operations button { font-size: .77rem; }
+}
+@container pos-bar (max-width: 86rem) {
+  .pos-shift-status, .pos-print-full { display: none; }
   .pos-print-short { display: inline; }
   .pos-point { max-width: 6rem; }
   .pos-printer-button { max-width: 8rem; padding-inline: .45rem; gap: .4rem; }
   button.pos-seller { min-width: 8.5rem; padding-inline: .45rem; gap: .4rem; }
   .pos-brand, .pos-header-tools { gap: .45rem; }
   .pos-operations button { padding-inline: .4rem; }
+}
+@container pos-bar (max-width: 75rem) {
+  .pos-operations { flex: 1; justify-content: space-evenly; overflow: visible; }
+  .pos-operations button { flex: 1; min-width: 44px; flex-direction: column; font-size: .73rem; padding: .15rem; gap: .24rem; }
+  .pos-operations b { position: absolute; top: 0; left: min(calc(50% + 5px), calc(100% - 23px)); font-size: 10px; min-width: 16px; height: 16px; padding-inline: 3px; background: var(--pos-action); color: var(--pos-action-ink); }
+  .pos-operation-pending { display: none; }
+  .pos-operation-queue { display: inline; }
+  .pos-header-cash { padding-inline: .25rem; }
+  .pos-seller strong { max-width: 6rem; }
+}
+@container pos-bar (max-width: 60rem) {
+  .pos-header-cash svg, .pos-printer-button > svg, .pos-seller > svg:first-child { display: none; }
+  .pos-printer-button { max-width: 5.5rem; }
+  button.pos-seller { min-width: 5.5rem; max-width: 6rem; }
+  .pos-operations { gap: .1rem; }
+  .pos-operations button { font-size: .66rem; }
 }
 @media (pointer: coarse) {
   .pos-receipt { --pos-cart-touch: 44px; }
@@ -464,12 +477,12 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
 }
 @media (max-width: 760px) {
   .pos-command-bar { padding-bottom: .35rem; margin-bottom: .65rem; }
-  .pos-operations { display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr 1fr; overflow: visible; }
+  .pos-operations { display: grid; overflow: visible; }
   .pos-operations button { flex-direction: column; gap: .3rem; padding-inline: .15rem; font-size: clamp(.65rem, 2.8vw, .76rem); white-space: normal; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; }
   .pos-operation-detail { display: none; }
   .pos-operation-short { display: inline; }
   .pos-operation-shift { margin-left: 0; }
-  .pos-operations b { position: absolute; top: 0; left: calc(50% + .35rem); font-size: .63rem; min-width: 1.1rem; height: 1.1rem; background: var(--pos-action); color: var(--pos-action-ink); }
+  .pos-operations b { position: absolute; top: 0; left: min(calc(50% + 5px), calc(100% - 23px)); font-size: 10px; min-width: 16px; height: 16px; padding-inline: 3px; background: var(--pos-action); color: var(--pos-action-ink); }
   .pos-search input, .pos-payment-form input:not([type="checkbox"]), .pos-payment-form .ui-select, .pos-discount input { font-size: max(16px, .87rem); }
   .pos-extras h3 { display: none; }
   .pos-menu-heading { padding-block: .2rem; }
@@ -484,7 +497,9 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
   .pos-header .pos-brand { flex: 1; min-width: 0; }
   .pos-point { max-width: none; }
   .pos-header-tools { max-width: 62%; }
-  button.pos-seller { min-width: 6.25rem; }
+  .pos-header-tools .pos-printer-tools { min-width: 44px; }
+  .pos-printer-tools { flex-shrink: 1; }
+  button.pos-seller { min-width: min(6.25rem, 100px); }
   .pos-seller { padding-inline: .25rem; gap: .2rem; }
   .pos-seller > svg:first-child { display: none; }
   .pos-printer-button { max-width: min(31vw, 7rem); }
@@ -496,7 +511,6 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
 @media (max-width: 420px) {
   .pos-operation-pending { display: none; }
   .pos-operation-queue { display: inline; }
-  .pos-operations { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .pos-operations button { font-size: clamp(10px, 2.9vw, .75rem); }
   .pos-header { gap: .45rem; }
   .pos-payment-actions { gap: .35rem; }
@@ -525,6 +539,7 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
   .pos-operation-detail { display: none; }
   .pos-operation-short { display: inline; }
   .pos-operations { justify-content: space-between; }
+  .pos-operations button { padding-inline: .35rem; gap: .3rem; font-size: min(.82rem, 1.7vw); }
   .pos-operation-shift { margin-left: 0; }
   .pos-header { padding-bottom: .3rem; }
 }
@@ -543,16 +558,59 @@ html:root .pos-shell .smart-modal-panel { background: var(--pos-panel) !importan
   .pos-cart-open .pos-checkout { max-height: 46dvh; overflow-y: auto; }
 }
 @media (orientation: landscape) and (max-height: 540px) and (max-width: 999px) {
-  .pos-command-bar:has(.pos-operations) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: .5rem; padding-bottom: .35rem; margin-bottom: .35rem; }
+  .pos-command-bar:has(.pos-operations) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(284px, 1fr); align-items: center; gap: .5rem; padding-bottom: .35rem; margin-bottom: .35rem; }
   .pos-header .pos-brand { gap: .4rem; }
   .pos-shift-status, .pos-operation-pending, .pos-operation-detail { display: none; }
   .pos-operation-queue, .pos-operation-short { display: inline; }
   .pos-header { min-width: 0; gap: .35rem; }
   .pos-printer-button { max-width: 5.5rem; padding-inline: .35rem; }
-  .pos-operations { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .15rem; overflow: visible; }
+  .pos-operations { display: grid; gap: .15rem; overflow: visible; }
   .pos-operations button { flex-direction: column; min-height: 44px; padding: .2rem 0; font-size: .69rem; gap: .2rem; line-height: 1.2; white-space: normal; }
-  .pos-operations b { position: absolute; top: 0; left: calc(50% + .35rem); font-size: .63rem; min-width: 1.1rem; height: 1.1rem; background: var(--pos-action); color: var(--pos-action-ink); }
+  .pos-operations b { position: absolute; top: 0; left: min(calc(50% + 5px), calc(100% - 23px)); font-size: 10px; min-width: 16px; height: 16px; padding-inline: 3px; background: var(--pos-action); color: var(--pos-action-ink); }
   .pos-mobile-checkout { padding-block: .25rem max(.25rem, env(safe-area-inset-bottom)); }
   .pos-menu:has(.pos-menu-admin) { overflow-y: auto; }
   .pos-category-card { min-height: 3.9rem; }
+}
+
+.pos-movement-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .35rem .7rem;
+  color: var(--text-muted);
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+}
+.pos-movement-summary b { color: var(--text); font-weight: 580; font-variant-numeric: tabular-nums; }
+.pos-shell .pos-shift-accounts { display: none; }
+@media (max-width: 559px), (orientation: landscape) and (max-height: 540px) and (max-width: 999px) {
+  .pos-operations .pos-operation-accounts { display: none; }
+  .pos-shell .pos-shift-accounts { display: flex; align-items: center; justify-content: center; gap: .45rem; }
+}
+@media (max-width: 760px), (orientation: landscape) and (max-height: 540px) and (max-width: 999px) {
+  .pos-operations { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .pos-operations button { min-width: 0; gap: .25rem; padding-inline: 0; font-size: clamp(10px, 2.85vw, 12px); white-space: normal; }
+  .pos-operation-pending { display: none; }
+  .pos-operation-queue { display: inline; }
+}
+@media (orientation: landscape) and (max-height: 540px) and (max-width: 660px) {
+  .pos-operations button { font-size: 10px; }
+  .pos-header .pos-printer-button { min-width: 44px; width: 44px; }
+  .pos-printer-button > span { display: none; }
+  .pos-printer-button > svg { display: block; }
+  button.pos-seller { min-width: 76px; }
+}
+@media (orientation: landscape) and (max-height: 540px) and (max-width: 555px) {
+  .pos-command-bar:has(.pos-operations) { display: block; }
+}
+.pos-shift-checking {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  background: var(--pos-canvas);
+  color: var(--text-muted);
+  font-size: .9rem;
 }

@@ -1,0 +1,24 @@
+.shift-context, .shift-context > div, .shift-cashier, .shift-cashier button {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shift-context, .shift-cashier {
+  color: var(--text-muted);
+  font-size: .83rem;
+  line-height: 1.4;
+}
+.shift-context { flex-wrap: wrap; justify-content: space-between; }
+.shift-context strong, .shift-cashier strong { color: var(--text); font-weight: 550; }
+.shift-start svg { flex: none; }
+.shift-cashier {
+  min-height: 46px;
+  padding-block: .2rem;
+  border-block: 1px solid var(--ui-rule);
+}
+.shift-cashier strong, .shift-cashier button { margin-left: auto; text-align: right; }
+.shift-cashier button { min-height: 44px; color: var(--ui-accent); font-weight: 550; }
+.shift-start .money-hint { margin-top: -.25rem; }
+.shift-start .money-input input::placeholder { font-size: 1rem; font-weight: 400; }

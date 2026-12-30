@@ -37,6 +37,7 @@ func cashTestAPI(t *testing.T) func(method, path, body string, status int, dest 
 	r.POST("/close", closeCashShift)
 	r.GET("/history", listCashShifts)
 	r.GET("/sales", getShiftSales)
+	r.GET("/movements", getShiftMovements)
 	r.GET("/customers", getDebtCustomers)
 	r.GET("/debts", getDebts)
 	r.POST("/debts/:id/close", closeDebt)
@@ -167,4 +168,20 @@ func TestCashEntryBusinessDay(t *testing.T) {
 	if err != nil || real.Before(now.Truncate(time.Second)) || real.After(time.Now()) {
 		t.Fatalf("today's timestamp %s is outside the current shift", stamp)
 	}
+}
+
+func TestShiftMovementDetails(t *testing.T) {
+	call := cashTestAPI(t)
+	call("POST", "/open", `{"openingCash":300}`, 200, nil)
+	call("POST", "/move", `{"type":"in","amount":230.5,"by":"Алия","note":"Размен"}`, 200, nil)
+	call("POST", "/move", `{"type":"out","amount":100,"by":"Тимур","note":"В сейф"}`, 200, nil)
+	wsExec(t, db, "INSERT INTO cash_movements(account_id,shift_id,type,amount) VALUES (102,1,'in',500),(101,2,'out',250)")
+	var result []shiftMovement
+	call("GET", "/movements?shiftId=1", "", 200, &result)
+	if len(result) != 2 || result[0].Type != "out" || result[0].By != "Тимур" || result[0].Note != "В сейф" || result[1].Amount != 230.5 {
+		t.Fatalf("unexpected movement list: %+v", result)
+	}
+	call("GET", "/movements?shiftId=2", "", 409, nil)
+	call("POST", "/close", `{"countedCash":430.5}`, 200, nil)
+	call("GET", "/movements?shiftId=1", "", 409, nil)
 }

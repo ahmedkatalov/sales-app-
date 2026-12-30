@@ -396,8 +396,8 @@ func (d *assistantData) balances(q string) (string, error) {
 }
 
 func (d *assistantData) shift(q string) (string, error) {
-	s, err := readOpenShift(db, d.access.account, time.Now().Format(time.RFC3339))
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	s, _, err := currentCashShift(d.access.account)
+	if err != nil {
 		return "", err
 	}
 	switch q {
@@ -414,9 +414,10 @@ func (d *assistantData) shift(q string) (string, error) {
 	d.facts["openShift"] = s
 	if containsAnyKw(q, "последн", "закрыт", "сверк", "расхожд", "недостач", "излишек") {
 		var last cashShiftView
-		err = db.QueryRow(`SELECT IFNULL(closed_at,''),expected_cash,counted_cash,difference FROM cash_shifts WHERE account_id=? AND status='closed' ORDER BY id DESC LIMIT 1`, d.access.account).Scan(&last.ClosedAt, &last.Expected, &last.Counted, &last.Difference)
+		var actual, difference *float64
+		err = db.QueryRow(`SELECT IFNULL(closed_at,''),expected_cash,counted_cash,difference FROM cash_shifts WHERE account_id=? AND status='closed' ORDER BY id DESC LIMIT 1`, d.access.account).Scan(&last.ClosedAt, &last.Expected, &actual, &difference)
 		if err == nil {
-			d.facts["lastClosedShift"] = map[string]any{"closed": last.ClosedAt, "expected": last.Expected, "actual": last.Counted, "difference": last.Difference}
+			d.facts["lastClosedShift"] = map[string]any{"closed": last.ClosedAt, "expected": last.Expected, "actual": actual, "difference": difference, "autoClosed": actual == nil}
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return "", err
 		}

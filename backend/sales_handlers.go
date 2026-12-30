@@ -257,11 +257,24 @@ func consumeRecipeFIFOForSaleItemTx(tx *sql.Tx, accID, saleID, productID int, sa
 	return totalCost, len(needs) > 0, nil
 }
 
+// Проверяем смену в транзакции оплаты, после проверки повторного чека.
+// Один момент времени определяет и кассовый день, и дату продажи.
+func checkSaleShift(c *gin.Context, tx *sql.Tx, account, shiftID int, at time.Time) bool {
+	err := requireCurrentCashShift(tx, account, shiftID, at)
+	if errors.Is(err, errCashShiftRequired) {
+		c.JSON(http.StatusConflict, gin.H{"code": "shift_required", "error": err.Error()})
+	} else if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось проверить кассовую смену"})
+	}
+	return err == nil
+}
+
 func createSale(c *gin.Context) {
 	// Отсутствие cashGiven означает точную оплату, явно переданный ноль —
 	// ноль рублей. Касса и раздел «К оплате» используют одно правило.
 	var input struct {
 		Sale
+		ShiftID  int      `json:"shiftId"`
 		Received *float64 `json:"cashGiven"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -317,7 +330,11 @@ func createSale(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	now := time.Now().Format(time.RFC3339)
+	at := time.Now()
+	if !checkSaleShift(c, tx, req.AccountID, input.ShiftID, at) {
+		return
+	}
+	now := at.Format(time.RFC3339)
 	if !claimOnlineOrder(c, tx, req, 0, now) {
 		return
 	}
@@ -656,6 +673,7 @@ func appendPendingSaleItems(c *gin.Context) {
 func confirmPendingSale(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	var payment struct {
+		ShiftID      int      `json:"shiftId"`
 		PaymentType  string   `json:"paymentType"`
 		EmployeeID   *int     `json:"employeeId"`
 		CardID       int      `json:"cardId"`
@@ -719,6 +737,11 @@ func confirmPendingSale(c *gin.Context) {
 		return
 	}
 
+	at := time.Now()
+	if !checkSaleShift(c, tx, accID, payment.ShiftID, at) {
+		return
+	}
+
 	// Идемпотентность: сначала «забираем» отложенный чек его удалением. Транзакции
 	// сериализуются на единственном коннекте, поэтому при двойном тапе/гонке только
 	// один запрос удалит строку (RowsAffected=1), второй увидит 0 → откат без дубля
@@ -739,7 +762,7 @@ func confirmPendingSale(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	now := time.Now().Format(time.RFC3339)
+	now := at.Format(time.RFC3339)
 	if err := finishPendingOnlineOrder(tx, accID, id, "done"); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось завершить заказ с сайта"})
 		return

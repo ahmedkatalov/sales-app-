@@ -6,6 +6,10 @@ import "./POSDialogs.css";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { del, get, getCurrentProfile, getSession, post, workspaceAccountId } from "../api";
+import useCashShift from "../hooks/useCashShift";
+import ShiftMovements from "../components/ShiftMovements";
+import ShiftStart from "../components/ShiftStart";
+import POSExpenseDialog from "../components/POSExpenseDialog";
 import Modal from "../components/Modal";
 import { MoneyActions, MoneyField } from "../components/MoneyFields";
 import PendingPaymentsModal from "../components/PendingPaymentsModal";
@@ -61,7 +65,7 @@ function ReceiptPeriod({ day, date = day.today }) {
       )}
       {date === day.today && outsideHours && (
         <p className="pos-dialog-review" role="status">
-          Сейчас вне графика. Можно продолжать продажи. В {resetAt} начнётся новый день чеков. Смена автоматически не закроется.
+          Сейчас вне графика. В {resetAt} смена закроется. Чтобы продолжить продажи после сброса, пересчитайте наличные и откройте новую смену.
         </p>
       )}
     </div>
@@ -130,13 +134,12 @@ export default function POSPage(props) {
 const shiftActions = {
   in: { title: "Внести в кассу", label: "Сумма внесения", action: "Внести" },
   out: { title: "Изъять из кассы", label: "Сумма изъятия", action: "Изъять" },
-  open: { title: "Открыть смену", label: "Размен на начало смены", action: "Открыть смену" },
   close: { title: "Закрыть смену", label: "Фактически в кассе", action: "Да, закрыть смену" },
 };
 
 function ShiftBalance({ shift }) {
   const rows = [
-    ["Размен", shift.openingCash],
+    ["При открытии", shift.openingCash],
     ["Продажи за наличные", shift.cashSales],
     ["Внесено", shift.cashIn],
     ["Изъято", -shift.cashOut],
@@ -367,7 +370,7 @@ function DebtCustomerField({ customers, value, onChange, disabled }) {
   );
 }
 
-function Register({ currentProfile, ownerName, openProfile, isWorker, employees = [], onProfileChange, readProfile = getCurrentProfile, onShiftClosed, onExit, routeOrderId, receiptSettingsPath }) {
+function Register({ canRecordExpense = true, currentProfile, ownerName, openProfile, isWorker, employees = [], onProfileChange, readProfile = getCurrentProfile, onShiftClosed, onExit, routeOrderId, receiptSettingsPath }) {
   const navigate = useNavigate();
   const session = getSession();
   const isWorkspaceUser =
@@ -428,8 +431,10 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [productModal, setProductModal] = useState(false);
   const [menuGroup, setMenuGroup] = useState(null);
   // Денежная смена (касса)
-  const [cashShift, setCashShift] = useState(null); // объект смены или null
-  const [shiftModal, setShiftModal] = useState(null); // 'open' | 'close' | 'in' | 'out'
+  const registerShift = useCashShift();
+  const { cashShift, shiftUnavailable, loadCashShift, setCashShift } = registerShift;
+  const [expenseCashier, setExpenseCashier] = useState(null);
+  const [shiftModal, setShiftModal] = useState(null);
   const [shiftInput, setShiftInput] = useState("");
   const [shiftNote, setShiftNote] = useState("");
   const [shiftResult, setShiftResult] = useState(null); // итог закрытия
@@ -457,22 +462,6 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
     await refreshCards(cards => cards.filter(card => card.id !== id));
   };
 
-  const [shiftUnavailable, setShiftUnavailable] = useState(false);
-  const shiftLoadSequence = useRef(0);
-  const loadCashShift = useCallback(async () => {
-    const sequence = ++shiftLoadSequence.current;
-    try {
-      const r = await get("/cash/shift/current", { cache: "no-store" });
-      if (sequence !== shiftLoadSequence.current) return;
-      if (typeof r?.open !== "boolean" || (r.open && !r.shift?.id)) throw new Error("Нет данных смены");
-      setCashShift(r.open ? r.shift : null);
-      setShiftUnavailable(false);
-    } catch {
-      if (sequence === shiftLoadSequence.current) setShiftUnavailable(true);
-    }
-  }, []);
-  useEffect(() => { loadCashShift(); }, [loadCashShift]);
-
   // Итоги рабочего дня и наличность за всю открытую смену считаются независимо.
   const loadCashCheck = useCallback(async (date) => {
     const [stats] = await Promise.all([
@@ -489,9 +478,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
     setCashCheckModal(true);
   };
 
-  // «Чеки»: работник видит, что пробил ЗА СЕГОДНЯ (по умолчанию), а если хочет —
-  // может переключиться на «Вчера». По дню, а не по смене: смена может тянуться
-  // с прошлого дня (если не закрыли) и мешать вчерашние чеки к сегодняшним.
+  // Чеки группируются по кассовому дню, включая вручную закрытые смены.
   const [receiptsModal, setReceiptsModal] = useState(false);
   const [receiptsDay, setReceiptsDay] = useState("today"); // 'today' | 'yesterday'
   const receiptsDate = receiptsDay === "yesterday" ? yesterday : today;
@@ -730,13 +717,51 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [shiftBusy, setShiftBusy] = useState(false);
   const [shiftError, setShiftError] = useState("");
   const shiftBusyRef = useRef(false);
+  const shiftDraft = useRef(null);
+  const needsStart = !cashShift && !shiftResult;
+  const shiftID = cashShift?.id;
+  useEffect(() => {
+    // Не переносим ввод выдачи, закрытия или оплаты на другую смену.
+    setShiftModal(null);
+    setShiftInput("");
+    setShiftNote("");
+    setShiftError("");
+    setExpenseCashier(null);
+    setCashCheckModal(false);
+    setPaymentModal(false);
+  }, [shiftID]);
+  const startShiftAction = (action) => {
+    const cashier = requireCashier();
+    if (!cashShift || !cashier) return;
+    setCashCheckModal(false);
+    setShiftError("");
+    setShiftInput("");
+    setShiftNote("");
+    shiftDraft.current = {
+      ...cashier, shiftId: cashShift.id, expectedCash: cashShift.expectedCash,
+      clientRef: action === "close" ? undefined : newClientRef(),
+    };
+    setShiftModal(action);
+  };
+  const openExpense = () => {
+    if (!canRecordExpense || !cashShift) return;
+    const cashier = requireCashier();
+    if (cashier) setExpenseCashier(cashier);
+  };
   const runShift = async (fn) => {
     if (shiftBusyRef.current) return;
+    if (pointId !== workspaceAccountId()) return setShiftError("Точка изменилась. Обновите страницу кассы.");
+    const cashier = requireCashier();
+    const draft = shiftDraft.current;
+    if (!cashier || !draft || draft.employeeId !== cashier.employeeId || draft.employeeName !== cashier.employeeName || draft.shiftId !== cashShift?.id) {
+      dismissShiftDialog();
+      window.notify?.("Кассир или смена изменились. Откройте операцию заново.", "warning");
+      return;
+    }
     shiftBusyRef.current = true;
-    shiftLoadSequence.current++;
     setShiftError("");
     setShiftBusy(true);
-    try { await fn(); }
+    try { await fn(draft); }
     catch (e) {
       if (e.status === 409) {
         // Другой кассир изменил или уже закрыл смену. Не переносим сумму в новую.
@@ -753,30 +778,23 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const shiftDifference = cashPayment(cashShift?.expectedCash, shiftInput).change;
   const addShiftMovement = async (type) => {
     if (!shiftAmountValid || shiftAmount <= 0 || !cashShift?.id) return;
-    const cashier = requireCashier();
-    if (!cashier) return;
-    await runShift(async () => {
-      const r = await post("/cash/movement", { type, shiftId: cashShift.id, expectedCash: cashShift.expectedCash, amount: shiftAmount, note: shiftNote, by: cashier.employeeName });
-      setCashShift(r?.shift || null);
-      setShiftModal(null); setShiftInput(""); setShiftNote("");
-    });
-  };
-  const openShift = async () => {
-    if (!shiftAmountValid) return;
-    const cashier = requireCashier();
-    if (!cashier) return;
-    await runShift(async () => {
-      const r = await post("/cash/shift/open", { openingCash: shiftAmount, openedBy: cashier.employeeName });
-      setCashShift(r?.shift || null);
+    await runShift(async draft => {
+      const r = await post("/cash/movement", {
+        ...draft, type, amount: shiftAmount, note: shiftNote, by: draft.employeeName,
+      }, { dataAccountId: pointId });
+      if (r?.shift?.id !== cashShift.id) throw new Error("Запись не подтверждена. Проверьте сумму в кассе.");
+      setCashShift(r.shift, r.businessDate);
+      window.notify?.(`${type === "out" ? "Изъято" : "Внесено"} ${formatMoney(shiftAmount)} ₽ · ${draft.employeeName}`, "success");
       setShiftModal(null); setShiftInput(""); setShiftNote("");
     });
   };
   const closeShift = async () => {
     if (!shiftAmountValid || !cashShift?.id) return;
-    const cashier = requireCashier();
-    if (!cashier) return;
-    await runShift(async () => {
-      const r = await post("/cash/shift/close", { shiftId: cashShift.id, expectedCash: cashShift.expectedCash, countedCash: shiftAmount, closedBy: cashier.employeeName, note: shiftNote });
+    await runShift(async draft => {
+      const r = await post("/cash/shift/close", {
+        ...draft, countedCash: shiftAmount, closedBy: draft.employeeName, note: shiftNote,
+      }, { dataAccountId: pointId });
+      if (r?.open !== false || !Number.isFinite(r.countedCash)) throw new Error("Закрытие не подтверждено. Проверьте смену.");
       setShiftResult(r);
       setCashShift(null);
       setShiftModal(null); setShiftInput(""); setShiftNote("");
@@ -787,6 +805,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const shiftAction = shiftActions[shiftModal];
   const shiftMovement = shiftModal === "in" || shiftModal === "out";
   const shiftAmountAllowed = shiftAmountValid && (!shiftMovement || shiftAmount > 0);
+  const cashAfter = shiftMovement && shiftAmountAllowed
+    ? num(cashShift?.expectedCash) + (shiftModal === "out" ? -shiftAmount : shiftAmount) : null;
   const shiftInputError = !shiftInput || shiftAmountAllowed ? "" : shiftAmountValid
     ? "Введите сумму больше нуля"
     : "Укажите сумму от 0 ₽ с точностью до копеек";
@@ -795,7 +815,6 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
     event.preventDefault();
     if (shiftBusy || !shiftAmountAllowed) return;
     if (shiftMovement) addShiftMovement(shiftModal);
-    else if (shiftModal === "open") openShift();
     else if (shiftModal === "close") closeShift();
   };
   const dismissShiftResult = () => {
@@ -1093,6 +1112,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   };
 
   const submitSale = async (mode) => {
+    if (!cashShift?.id) return;
+    if (pointId !== workspaceAccountId()) return setError("Точка изменилась. Обновите страницу кассы.");
     setError("");
 
     if (!safe_cart.length || !valid) return setError("Проверьте состав и скидку чека");
@@ -1116,7 +1137,10 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
         cashGiven: mode === "cash" ? received : 0,
         customerName: mode === "debt" ? debtName.trim() : "",
       });
-      const completed = await saveCheckout(post, saleClientRef, pending ? "/pending-sales" : "/sales", payload);
+      // Смена проверяется при записи. Повтор того же чека после сбоя связи
+      // сохраняет прежний clientRef даже после закрытия смены.
+      const submit = pending ? post : (path, body) => post(path, { ...body, shiftId: cashShift.id }, { dataAccountId: pointId });
+      const completed = await saveCheckout(submit, saleClientRef, pending ? "/pending-sales" : "/sales", payload);
 
       // Если пробили заказ с сайта — закрываем его (уходит из «Заказов»).
       if (activeOnlineOrderId) refreshOrders();
@@ -1125,7 +1149,11 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       const confirmation = pending ? "Чек отложен в раздел «К оплате»" : mode === "debt" ? "Долг сохранён" : "Продажа сохранена";
       window.notify?.(canSwitchCashier && completed.employeeName ? `${confirmation} · ${completed.employeeName}` : confirmation, "success");
     } catch (e) {
-      setError(e?.message || "Не удалось провести продажу. Попробуйте снова.");
+      if (e.code === "shift_required") {
+        setPaymentModal(false);
+        await loadCashShift(true);
+        window.notify?.("Смена изменилась. Корзина сохранена. Проверьте чек перед оплатой.", "warning");
+      } else setError(e?.message || "Не удалось провести продажу. Попробуйте снова.");
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -1133,7 +1161,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   };
 
   const drawerOpen = receiptDrawer && mobileCartOpen;
-  const drawerFocused = drawerOpen && !paymentModal && !customModal && !cardModal;
+  const drawerFocused = !needsStart && drawerOpen && !paymentModal && !customModal && !cardModal;
   useDialogFocus(receiptRef, drawerFocused);
   useEffect(() => {
     if (!drawerFocused) return;
@@ -1174,7 +1202,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
 
   return (
     <div className={`pos-shell${drawerOpen ? " pos-cart-open" : ""}`}>
-      <div className="pos-inner">
+      <div className="pos-inner" inert={needsStart}>
         <div className="pos-command-bar">
           <header className="pos-header">
             <div className="pos-brand">
@@ -1207,7 +1235,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                   </span>
                 </button>
               </div>
-              <button type="button" onClick={openCashCheck} className="pos-header-cash"><Wallet size={17} /><span>Наличные<strong>{shiftUnavailable ? "Обновить" : cashShift ? `${formatMoney(cashShift.expectedCash)} ₽` : "Открыть смену"}</strong></span></button>
+              <button type="button" onClick={openCashCheck} className="pos-header-cash" title="Проверить кассу и управлять сменой"><Wallet size={17} /><span>Наличные<strong>{shiftUnavailable ? "Обновить" : cashShift ? `${formatMoney(cashShift.expectedCash)} ₽` : "Открыть смену"}</strong></span></button>
               {canSwitchCashier ? (
                 <Select className="pos-seller" variant="cashier" aria-label="Сменить кассира"
                   title={`Сменить кассира · ${activeWorkerName}`} value={currentProfile?.id || ""}
@@ -1229,7 +1257,9 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             <button type="button" onClick={() => setPendingModal({})}><Clock3 size={17} /><span className="pos-operation-pending">Отложенные</span><span className="pos-operation-queue">К оплате</span>{pendingCount > 0 && <b>{pendingCount}</b>}</button>
             <button type="button" onClick={openOrders}><ClipboardList size={17} /><span>Заказы<span className="pos-operation-detail"> с сайта</span></span>{ordersCount > 0 && <b>{ordersCount}</b>}</button>
             <button type="button" onClick={openReceipts}><ReceiptText size={17} />Чеки</button>
-            <button type="button" onClick={() => setCardModal(true)}><CreditCard size={17} /><span>Счета<span className="pos-operation-detail"> для перевода</span></span></button>
+            {canRecordExpense && <button type="button" onClick={openExpense}><Banknote size={17} /><span>Расход</span></button>}
+            <button type="button" onClick={() => startShiftAction("out")} title="Взять деньги из кассы"><HandCoins size={17} /><span>Взять</span></button>
+            <button type="button" className="pos-operation-accounts" onClick={() => setCardModal(true)}><CreditCard size={17} /><span>Счета<span className="pos-operation-detail"> для перевода</span></span></button>
             <button type="button" onClick={openCashCheck} className="pos-operation-shift"><Wallet size={17} /><span className="pos-operation-detail">Управление сменой</span><span className="pos-operation-short">Смена</span></button>
           </nav>}
         </div>
@@ -1534,7 +1564,22 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
         </Modal>
       )}
 
-      {pendingModal && <PendingPaymentsModal
+      {expenseCashier && cashShift && canRecordExpense && (
+        <POSExpenseDialog shift={cashShift} cashier={expenseCashier} types={safe_sections}
+          isWorker={isWorkspaceUser} requireCashier={requireCashier} onClose={() => setExpenseCashier(null)}
+          onSaved={expense => {
+            setExpenseCashier(null);
+            loadCashShift();
+            window.notify?.(`Расход записан · ${formatMoney(expense.amount)} ₽`, "success");
+          }}
+          onConflict={message => {
+            setExpenseCashier(null);
+            loadCashShift(true);
+            window.notify?.(message, "warning");
+          }} />
+      )}
+
+      {pendingModal && <PendingPaymentsModal registerShift={registerShift}
         currentProfile={currentProfile} isWorker={isWorker} openProfile={openProfile}
         onClose={() => { setPendingModal(null); refreshPendingCount(); }}
         onAddItems={startAddition} selectedId={pendingModal.id} message={pendingModal.message}
@@ -1542,7 +1587,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
 
       {cashCheckModal && (
         <Modal title="Проверить кассу" section="Наличные" onClose={() => setCashCheckModal(false)} legacyLight={false}>
-          <div className="space-y-4">
+          <div className="space-y-4 pos-cash-summary">
             {shiftWarning && <p className="pos-error" role="alert">{shiftWarning}</p>}
             {businessDay.unavailable ? <ReceiptPeriod day={businessDay} /> : <div className="pos-dialog-surface p-4">
               <div className="mb-1.5 flex items-center justify-between">
@@ -1581,9 +1626,9 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             <div className="space-y-4">
               {/* Главное число: сколько наличных должно быть в кассе прямо сейчас */}
               <div className="pos-dialog-inset p-5 text-center sm:p-6">
-                <p className="text-xs font-semibold pos-dialog-muted">В кассе сейчас должно быть</p>
+                <p className="text-xs font-semibold pos-dialog-muted">Ожидаемый остаток</p>
                 <p className={`mt-1 text-4xl font-semibold tabular-nums sm:text-5xl ${num(cashShift.expectedCash) < 0 ? "pos-dialog-loss" : ""}`}>
-                  {formatMoney(cashShift.expectedCash)}
+                  {formatMoney(cashShift.expectedCash)} ₽
                 </p>
                 <p className="mt-2 text-xs font-medium pos-dialog-muted">
                   {shiftStartLabel(cashShift.openedAt)}{cashShift.openedBy ? ` · Кассир при открытии — ${cashShift.openedBy}` : ""}
@@ -1593,11 +1638,11 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
               {/* Из чего складывается — чисто касса, без прибыли и безнала */}
               <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
                 <div className="pos-dialog-surface px-4 py-3">
-                  <p className="text-xs font-semibold pos-dialog-muted">Размен</p>
+                  <p className="text-xs font-semibold pos-dialog-muted">При открытии</p>
                   <p className="mt-1 text-2xl font-semibold tabular-nums">{formatMoney(cashShift.openingCash)}</p>
                 </div>
                 <div className="pos-dialog-surface px-4 py-3">
-                  <p className="text-xs font-semibold pos-dialog-muted">Продажи налом</p>
+                  <p className="text-xs font-semibold pos-dialog-muted">Продажи наличными</p>
                   <p className="mt-1 text-2xl font-semibold tabular-nums">{formatMoney(cashShift.cashSales)}</p>
                 </div>
                 <div className="pos-dialog-surface px-4 py-3">
@@ -1625,53 +1670,37 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                 </p>
               )}
 
-              {/* Действия по смене — здесь, а не постоянной панелью в кассе. */}
+              {(cashShift.cashIn > 0 || cashShift.cashOut > 0) && (
+                <ShiftMovements key={cashShift.id} shift={cashShift} refresh={loadCashShift} />
+              )}
+
               <div className="grid grid-cols-2 gap-2">
                 <button type="button"
-                  onClick={() => { setCashCheckModal(false); setShiftInput(""); setShiftNote(""); setShiftModal("in"); }}
+                  onClick={() => startShiftAction("in")}
                   className="pos-dialog-button flex items-center justify-center gap-2 px-2 py-2.5"><Plus size={16} aria-hidden="true" />Внести</button>
                 <button type="button"
-                  onClick={() => { setCashCheckModal(false); setShiftInput(""); setShiftNote(""); setShiftModal("out"); }}
+                  onClick={() => startShiftAction("out")}
                   className="pos-dialog-button flex items-center justify-center gap-2 px-2 py-2.5"><Minus size={16} aria-hidden="true" />Изъять</button>
                 <button type="button"
-                  onClick={() => { setCashCheckModal(false); setShiftInput(""); setShiftNote(""); setShiftModal("close"); }}
+                  onClick={() => startShiftAction("close")}
                   className="pos-dialog-action col-span-2 min-h-11 px-2 py-2.5 text-sm leading-tight">Закрыть смену</button>
               </div>
 
+              <button type="button" onClick={() => { setCashCheckModal(false); setCardModal(true); }}
+                className="pos-dialog-button pos-shift-accounts w-full px-4 py-3 text-sm">
+                <CreditCard size={16} aria-hidden="true" /> Счета для перевода
+              </button>
               <button type="button" onClick={() => setCashCheckModal(false)}
                 className="pos-dialog-button w-full px-4 py-3 text-sm">
                 Закрыть
               </button>
             </div>
-          ) : (
-            <div className="flex flex-col items-center justify-center py-6 text-center">
-              <div className="pos-dialog-empty-icon mb-3">
-                <Wallet size={24} />
-              </div>
-              <p className="text-lg font-semibold">{cashCheckLoading ? "Проверяю кассу…" : "Смена не открыта"}</p>
-              {!cashCheckLoading && (
-                <p className="mt-1.5 max-w-xs text-sm font-medium pos-dialog-muted">
-                  Откройте смену с разменом — и касса начнёт считать наличные: продажи налом, внесения, погашения долгов.
-                </p>
-              )}
-              {!cashCheckLoading && (
-                <button type="button"
-                  onClick={() => { setCashCheckModal(false); setShiftInput(""); setShiftNote(""); setShiftModal("open"); }}
-                  className="pos-dialog-action mt-5 flex w-full items-center justify-center gap-2 px-4 py-3.5">
-                  <Wallet size={18} strokeWidth={1.7} /> Открыть смену
-                </button>
-              )}
-              <button type="button" onClick={() => setCashCheckModal(false)}
-                className="pos-dialog-button mt-2 w-full px-4 py-3 text-sm">
-                Закрыть
-              </button>
-            </div>
-          )}
+          ) : null}
           </div>
         </Modal>
       )}
 
-      {shiftAction && (shiftModal !== "close" || cashShift) && (
+      {shiftAction && cashShift && (
         <Modal title={shiftAction.title} section="Касса" legacyLight={false}
           onClose={shiftBusy ? undefined : dismissShiftDialog}
           footer={
@@ -1681,9 +1710,13 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             </form>
           }>
           <div className="money-form pos-shift-form" onChange={() => setShiftError("")}>
-            {shiftModal === "open" && (
-              <div className="pos-dialog-inset px-3 py-2.5"><ReceiptPeriod day={businessDay} /></div>
-            )}
+            {shiftMovement && <>
+              <div className="pos-movement-summary">
+                <span>Кассир · {activeWorkerName}</span>
+                <span>В кассе <b>{formatMoney(cashShift.expectedCash)} ₽</b></span>
+              </div>
+              {shiftModal === "out" && <p className="money-hint">Для выдачи денег или инкассации. Если оплатили покупку для точки, запишите только расход.</p>}
+            </>}
             {shiftModal === "close" && (
               <>
                 <p className="pos-shift-warning pos-dialog-review">
@@ -1695,10 +1728,12 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             )}
             {/* Только открытие смены можно подтвердить из поля по Enter. */}
             <MoneyField label={shiftAction.label} value={shiftInput} onChange={setShiftInput} large
-              form={shiftModal === "open" ? shiftFormId : undefined}
               data-initial-focus disabled={shiftBusy} error={shiftInputError} />
-            {shiftModal === "open" && (
-              <p className="money-hint">Если касса пуста, введите 0. Смену открывает {currentProfile?.name || activeWorkerName}.</p>
+            {cashAfter !== null && (
+              <div role="status">
+                <p className="pos-movement-summary">Останется в кассе <b>{formatMoney(cashAfter)} ₽</b></p>
+                {cashAfter < 0 && <p className="money-invalid">Остаток будет отрицательным. Проверьте сумму и внесения.</p>}
+              </div>
             )}
             {shiftMovement && (
               <label className="money-field">
@@ -1834,8 +1869,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       {shiftResult && (
         <Modal legacyLight={false} title="Смена закрыта" onClose={dismissShiftResult}>
           <div className="space-y-2">
-            <div className="flex justify-between pos-dialog-muted"><span>Размен</span><b>{formatMoney(shiftResult.openingCash)}</b></div>
-            <div className="flex justify-between pos-dialog-muted"><span>Продажи налом</span><b>{formatMoney(shiftResult.cashSales)}</b></div>
+            <div className="flex justify-between pos-dialog-muted"><span>При открытии</span><b>{formatMoney(shiftResult.openingCash)}</b></div>
+            <div className="flex justify-between pos-dialog-muted"><span>Продажи наличными</span><b>{formatMoney(shiftResult.cashSales)}</b></div>
             <div className="flex justify-between pos-dialog-muted"><span>Внесено</span><b>{formatMoney(shiftResult.cashIn)}</b></div>
             <div className="flex justify-between pos-dialog-muted"><span>Изъято</span><b>−{formatMoney(shiftResult.cashOut)}</b></div>
             {shiftResult.debtCash > 0 && <div className="flex justify-between pos-dialog-muted"><span>Погашения наличными</span><b>+{formatMoney(shiftResult.debtCash)}</b></div>}
@@ -1990,6 +2025,12 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
           onClose={() => setProductModal(false)} onSave={createProduct} />
       )}
       </div>
+      {needsStart && registerShift.checking && <div role="status" className="pos-shift-checking">Проверяем смену…</div>}
+      {needsStart && !registerShift.checking && (
+        <ShiftStart registerShift={registerShift} requireCashier={requireCashier} pointName={printer.pointName}
+          cashierName={activeWorkerName} openProfile={canSwitchCashier ? openProfile : undefined}
+          onExit={onExit || (() => navigate("/home"))} />
+      )}
     </div>
   );
 }

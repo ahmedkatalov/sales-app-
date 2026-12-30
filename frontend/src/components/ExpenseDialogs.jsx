@@ -7,17 +7,19 @@ import { fetchBlobUrl } from "../api";
 import { compressImageToDataURL } from "../utils/image";
 import { businessISO, formatMoney, num } from "../utils/format";
 import { BASE_PRODUCT_TYPE, HOUSEHOLD_TYPES, OPENING_FIELDS, OWNER_KINDS, parseExpenseAmount } from "../utils/expenses";
+import "./ExpenseDialogs.css";
 
 export function ExpenseError({ children }) {
   return children ? <div className="expense-error" role="alert"><AlertTriangle size={17} /><span>{children}</span></div> : null;
 }
 
-export function ExpenseForm({ productTypes, busy, error, onSave, onClose }) {
+export function ExpenseForm({ productTypes, busy, error, onSave, onClose, cashierName, expectedCash }) {
   const id = useId();
+  const defaultType = cashierName ? "Прочее" : HOUSEHOLD_TYPES[0];
   const nameInput = useRef(null);
   const commentInput = useRef(null);
   const [showComment, setShowComment] = useState(false);
-  const [form, setForm] = useState({ category: "household", type: "Уборка", name: "", amount: "", paymentSource: "cash", comment: "" });
+  const [form, setForm] = useState({ category: "household", type: defaultType, name: "", amount: "", paymentSource: "cash", comment: "" });
   const [photo, setPhoto] = useState(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState("");
@@ -49,8 +51,11 @@ export function ExpenseForm({ productTypes, busy, error, onSave, onClose }) {
     }
   };
   const invalid = !validAmount || !form.name.trim() || !form.type;
+  const cashHint = Number.isFinite(expectedCash) && validAmount
+    ? `Остаток в кассе после расхода · ${formatMoney((Math.round(expectedCash * 100) - Math.round(amount * 100)) / 100)} ₽`
+    : "Сумма спишется из наличных в кассе.";
   return (
-    <Modal title="Новый расход" section={`Рабочий день · ${businessISO().split("-").reverse().join(".")}`} legacyLight={false} onClose={close}
+    <Modal title="Новый расход" section={cashierName ? `Кассир · ${cashierName}` : `Рабочий день · ${businessISO().split("-").reverse().join(".")}`} legacyLight={false} onClose={close}
       footer={<MoneyActions formId={id} busy={locked} invalid={invalid} onClose={close} label="Добавить расход" error={error || photoError} />}>
       <form id={id} onSubmit={(event) => {
         event.preventDefault();
@@ -74,7 +79,7 @@ export function ExpenseForm({ productTypes, busy, error, onSave, onClose }) {
             <div className="money-choices" role="group" aria-label="Категория нового расхода">
               {[["household", "Бытовые"], ["products", "Продукты"]].map(([value, label]) => (
                 <button type="button" key={value} aria-pressed={form.category === value} onClick={() => {
-                  if (form.category !== value) setForm((old) => ({ ...old, category: value, type: value === "household" ? HOUSEHOLD_TYPES[0] : productTypes[0] || BASE_PRODUCT_TYPE }));
+                  if (form.category !== value) setForm((old) => ({ ...old, category: value, type: value === "household" ? defaultType : productTypes[0] || BASE_PRODUCT_TYPE }));
                 }}>{label}</button>
               ))}
             </div>
@@ -89,7 +94,7 @@ export function ExpenseForm({ productTypes, busy, error, onSave, onClose }) {
                 <button type="button" key={value} aria-pressed={form.paymentSource === value} onClick={() => change("paymentSource", value)}>{label}</button>
               ))}
             </div>
-            <p className="money-hint">{form.paymentSource === "cash" ? "Сумма спишется из наличных в кассе." : form.paymentSource === "card" ? "Карта или перевод. Наличные останутся в кассе." : "Владелец платит из своих денег. Долг перед ним увеличится."}</p>
+            <p className="money-hint">{form.paymentSource === "cash" ? cashHint : form.paymentSource === "card" ? "Карта или перевод. Наличные останутся в кассе." : "Владелец платит из своих денег. Долг перед ним увеличится."}</p>
           </div>
           <div className="expense-extras">
             <button type="button" aria-expanded={showComment} aria-controls={id + "-comment"} onClick={() => setShowComment((old) => !old)}>

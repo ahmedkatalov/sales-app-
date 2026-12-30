@@ -30,7 +30,7 @@ func voidFixture(t *testing.T) *gin.Engine {
 	wsExec(t, db, `INSERT INTO stock_batches(account_id,warehouse_item_id,quantity,remaining_quantity,unit_cost,created_at)
 		VALUES (?1,1,1,1,5,'2021-01-01'), (?1,1,9,9,8,'2021-01-02')`, receiptTestA)
 	wsExec(t, db, `INSERT INTO product_recipes(account_id,product_id,warehouse_item_id,quantity) VALUES (?,1,1,1)`, receiptTestA)
-	wsExec(t, db, `INSERT INTO cash_shifts(account_id, opening_cash, opened_at) VALUES (?,100,'2020-03-04T10:00:00Z')`, receiptTestA)
+	wsExec(t, db, `INSERT INTO cash_shifts(account_id, opening_cash, opened_at) VALUES (?,100,?)`, receiptTestA, time.Now().Format(time.RFC3339))
 	wsExec(t, db, `INSERT INTO receipt_settings(account_id,enabled) VALUES (?,1)`, receiptTestA)
 	return r
 }

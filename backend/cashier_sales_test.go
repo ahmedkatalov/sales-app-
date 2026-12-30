@@ -25,6 +25,7 @@ func cashierSaleRouter(t *testing.T) *gin.Engine {
 
 func TestCashierSaleAndReport(t *testing.T) {
 	r := cashierSaleRouter(t)
+	seedCheckoutShift(t, 101)
 	wsExec(t, db, `INSERT INTO online_orders(id, account_id, status) VALUES(3,101,'accepted')`)
 	const body = `{"clientRef":"first","onlineOrderId":3,"employeeId":%d,"employeeName":"Чужое имя","paymentType":"cash","items":[{"name":"Чай","qty":2,"price":90.05}]}`
 	for _, id := range []int{0, 9, 10} {
@@ -75,6 +76,7 @@ func TestCashierSaleAndReport(t *testing.T) {
 
 func TestCashierPendingPayment(t *testing.T) {
 	r := cashierSaleRouter(t)
+	seedCheckoutShift(t, 101)
 	wsExec(t, db, `INSERT INTO online_orders(id, account_id, status) VALUES (10,101,'new')`)
 	var order PendingSale
 	stockRequest(t, r, "POST", "/pending", `{"onlineOrderId":10,"employeeId":7,"employeeName":"Магомед","items":[{"name":"Чай","qty":1,"price":110}]}`, 200, &order)

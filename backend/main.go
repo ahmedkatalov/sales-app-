@@ -193,6 +193,7 @@ func buildRouter() *gin.Engine {
 	// Денежная касса (смена)
 	auth.GET("/cash/shift/current", getCurrentCashShift)
 	auth.GET("/cash/shift/sales", getShiftSales)
+	auth.GET("/cash/shift/movements", getShiftMovements)
 	auth.POST("/cash/shift/open", openCashShift)
 	auth.POST("/cash/shift/close", closeCashShift)
 	auth.POST("/cash/movement", addCashMovement)

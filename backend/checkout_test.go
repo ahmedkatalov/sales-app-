@@ -13,6 +13,7 @@ import (
 func checkoutFixture(t *testing.T) func(string, string, string, int, any) {
 	t.Helper()
 	r := setupReceiptTest(t)
+	seedCheckoutShift(t, receiptTestA)
 	r.POST("/sales", createSale)
 	r.GET("/sales", getSales)
 	r.GET("/sales/stats", getSalesStats)
@@ -150,6 +151,7 @@ func TestOnlineOrderAndPendingRetries(t *testing.T) {
 
 func TestConcurrentCheckoutRetry(t *testing.T) {
 	r := setupReceiptTest(t)
+	seedCheckoutShift(t, receiptTestA)
 	r.POST("/sales", createSale)
 	const body = `{"clientRef":"same","paymentType":"cash","cashGiven":200,"discountPercent":10,"items":[{"name":"Чай","qty":1,"price":180.05}]}`
 	responses := make([]*httptest.ResponseRecorder, 6)

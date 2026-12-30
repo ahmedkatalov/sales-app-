@@ -72,6 +72,7 @@ func TestMenuImportPortionsAndDuplicatePolicy(t *testing.T) {
 
 func TestMenuImportFIFO(t *testing.T) {
 	r := menuImportRouter(t)
+	seedCheckoutShift(t, 101)
 	wsExec(t, db, `INSERT INTO warehouse_items(id,account_id,name,unit,quantity,unit_cost,price)
 		VALUES (32,101,'Молоко','ml',1000,0.12,120),(33,101,'Зерно','g',1000,1.5,1500)`)
 	wsExec(t, db, `INSERT INTO stock_batches(account_id,warehouse_item_id,quantity,remaining_quantity,purchase_price,unit_cost,created_at)

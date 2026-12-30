@@ -25,6 +25,7 @@ func TestPendingSaleAdditions(t *testing.T) {
 		testDB.Close()
 	})
 	createTables()
+	seedCheckoutShift(t, 101)
 	wsExec(t, db, `INSERT INTO users(id, username, password, role, data_account_id)
 		VALUES (11, 'cashier', '', 'worker', 101), (12, 'other-cashier', '', 'worker', 102)`)
 	wsExec(t, db, `INSERT INTO employees(id, account_id, name) VALUES (7, 101, 'Анна')`)

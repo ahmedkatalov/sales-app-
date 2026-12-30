@@ -336,7 +336,7 @@ func getGlobalExpenses(c *gin.Context) {
 			g.id,
 			g.account_id,
 			IFNULL(g.employee_id, 0),
-			IFNULL(e.name, ''),
+			COALESCE(NULLIF(g.employee_name,''), e.name, ''),
 			g.category,
 			g.type,
 			g.name,
@@ -373,14 +373,23 @@ func getGlobalExpenses(c *gin.Context) {
 }
 
 func createGlobalExpense(c *gin.Context) {
-	var e GlobalExpense
-
-	if err := c.ShouldBindJSON(&e); err != nil {
+	var req struct {
+		GlobalExpense
+		ShiftID   *int   `json:"shiftId"`
+		ClientRef string `json:"clientRef"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
+	e := req.GlobalExpense
+	if req.ShiftID != nil {
+		createPOSExpense(c, e, *req.ShiftID, strings.TrimSpace(req.ClientRef))
+		return
+	}
 	e.AccountID = accountID(c)
+	e.EmployeeName = ""
 	e.Amount = roundMoney(e.Amount)
 	if e.Amount <= 0 || !validCashAmount(e.Amount) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Сумма расхода должна быть не меньше копейки"})
@@ -400,13 +409,19 @@ func createGlobalExpense(c *gin.Context) {
 	c.JSON(http.StatusOK, e)
 }
 
-func insertGlobalExpense(q interface {
+type expenseWriter interface {
 	Exec(string, ...any) (sql.Result, error)
-}, e *GlobalExpense) error {
+}
+
+func insertGlobalExpense(q expenseWriter, e *GlobalExpense) error {
+	return insertExpenseRecord(q, e, 0, "")
+}
+
+func insertExpenseRecord(q expenseWriter, e *GlobalExpense, shiftID int, clientRef string) error {
 	res, err := q.Exec(`
-		INSERT INTO global_expenses(account_id, employee_id, category, type, name, amount, comment, payment_source, purchase_ref, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, e.AccountID, e.EmployeeID, e.Category, e.Type, e.Name, e.Amount, e.Comment, e.PaymentSource, strings.TrimSpace(e.PurchaseRef), e.CreatedAt)
+		INSERT INTO global_expenses(account_id, employee_id, category, type, name, amount, comment, payment_source, purchase_ref, created_at, employee_name, shift_id, client_ref)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, e.AccountID, e.EmployeeID, e.Category, e.Type, e.Name, e.Amount, e.Comment, e.PaymentSource, strings.TrimSpace(e.PurchaseRef), e.CreatedAt, e.EmployeeName, shiftID, clientRef)
 
 	if err != nil {
 		return err

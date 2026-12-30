@@ -11,7 +11,7 @@ func TestDebtsPaymentCentsArchiveAndReversal(t *testing.T) {
 	wsExec(t, db, `INSERT INTO debt_customers(id,account_id,name) VALUES(5,101,'Мария'),(6,102,'Мария')`)
 	wsExec(t, db, `INSERT INTO debts(id,account_id,customer_id,amount,status) VALUES
 		(1,101,5,0.10,'open'),(2,101,5,0.20,'open'),(3,101,5,500,'paid'),(4,102,6,40,'open')`)
-	call("POST", "/open", `{}`, 200, nil)
+	call("POST", "/open", `{"openingCash":0}`, 200, nil)
 	checkBalance := func(want float64) {
 		t.Helper()
 		var customers []DebtCustomer

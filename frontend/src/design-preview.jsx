@@ -28,7 +28,7 @@ import WorkPage from './pages/WorkPage';
 import POSPage from './pages/POSPage';
 import ShopPage from './pages/ShopPage';
 import PendingPaymentsPage from './pages/PendingPaymentsPage';
-import { posPreviewResponse, setPendingPreviewScenario } from './pos-preview-data';
+import { initPreviewShift, posPreviewResponse, setPendingPreviewScenario } from './pos-preview-data';
 import { workPreviewResponse } from './work-preview-data';
 import { initAppearance, applyAppearance, getAppearance, PRESETS } from './theme/engine';
 import { applyTheme, getTheme } from './theme';
@@ -37,6 +37,7 @@ import './design-preview.css';
 
 applyTheme(getTheme());
 initAppearance();
+initPreviewShift(19250, 500);
 const stats = {
   totalRevenue: 48750, cleanProfit: 18240, salesCount: 76, cashTotal: 19250, transferTotal: 29500, totalDiscount: 1250,
   topProducts: [

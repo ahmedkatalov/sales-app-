@@ -53,7 +53,9 @@ func TestOperatorLocalQueries(t *testing.T) {
 	wsExec(t, db, `INSERT INTO debts(account_id,customer_id,amount) VALUES (101,99,777.25)`)
 	wsExec(t, db, `INSERT INTO debt_payments(account_id,customer_id,amount) VALUES (101,99,77),(202,99,10)`)
 	wsExec(t, db, `INSERT INTO pending_sales(account_id,total) VALUES (101,450),(101,100),(202,111)`)
-	wsExec(t, db, `INSERT INTO cash_shifts(account_id,opening_cash,opened_at) VALUES (101,100,'2020-01-01T10:00:00Z')`)
+	wsExec(t, db, `INSERT INTO cash_shifts(account_id,opening_cash,opened_at) VALUES (101,100,datetime('now'))`)
+	wsExec(t, db, `INSERT INTO cash_movements(account_id,shift_id,type,amount,created_at)
+		SELECT 101,id,'in',245,opened_at FROM cash_shifts WHERE account_id=101`)
 	wsExec(t, db, `INSERT INTO sales(account_id,total,payment_type,created_at) VALUES (101,245,'cash',datetime('now','-1 day')),(202,1000,'cash',datetime('now','-1 day'))`)
 	for _, tc := range [][2]string{
 		{"Привет", "Задайте"}, {"Что заканчивается?", "Молоко"}, {"Сколько молока на складе?", "450 мл"},

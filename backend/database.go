@@ -428,11 +428,22 @@ func createTables() {
 			  AND s.employee_id > 0 AND IFNULL(s.employee_name,'') = ''`,
 		`ALTER TABLE global_expenses ADD COLUMN account_id INTEGER DEFAULT 1`,
 		`ALTER TABLE global_expenses ADD COLUMN employee_id INTEGER DEFAULT 0`,
+		// Только расходы из кассы фиксируют смену, имя кассира и ключ повтора.
+		`ALTER TABLE global_expenses ADD COLUMN shift_id INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE global_expenses ADD COLUMN employee_name TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE global_expenses ADD COLUMN client_ref TEXT NOT NULL DEFAULT ''`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_global_expenses_client_ref ON global_expenses(account_id, client_ref) WHERE client_ref != ''`,
 		// Источник оплаты расхода: 'cash' (из кассы) | 'card' (с карты) | 'owner' (личные деньги владельца).
 		// 'owner' не трогает кассу, но создаёт долг бизнеса перед владельцем.
 		`ALTER TABLE global_expenses ADD COLUMN payment_source TEXT DEFAULT 'cash'`,
 		// Расходы из кассы за смену — фиксируем в истории смены (уменьшают ожидаемую наличность).
 		`ALTER TABLE cash_shifts ADD COLUMN cash_expenses REAL DEFAULT 0`,
+		`CREATE INDEX IF NOT EXISTS idx_cash_shift_open ON cash_shifts(account_id, id) WHERE status = 'open'`,
+		`CREATE INDEX IF NOT EXISTS idx_cash_movements_shift ON cash_movements(account_id, shift_id, id)`,
+		// Внесения и изъятия без ключа в старых версиях остаются независимыми.
+		`ALTER TABLE cash_movements ADD COLUMN employee_id INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE cash_movements ADD COLUMN client_ref TEXT NOT NULL DEFAULT ''`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_cash_movements_client_ref ON cash_movements(account_id, client_ref) WHERE client_ref != ''`,
 		// Движение владельца за смену (вклад +, возврат/изъятие −) — чтобы история сходилась.
 		`ALTER TABLE cash_shifts ADD COLUMN owner_cash REAL DEFAULT 0`,
 		// Леджер расчётов с владельцем: вклад в кассу (contribution: +касса, +долг),

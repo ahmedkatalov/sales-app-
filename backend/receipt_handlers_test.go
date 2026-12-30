@@ -209,6 +209,7 @@ func TestReceiptEndpointValidation(t *testing.T) {
 
 func TestPurchaseReceiptAppearsAfterPayment(t *testing.T) {
 	r := setupReceiptTest(t)
+	seedCheckoutShift(t, receiptTestA)
 	r.POST("/sales", createSale)
 	r.POST("/pending-sales", createPendingSale)
 	r.POST("/pending-sales/:id/confirm", confirmPendingSale)
