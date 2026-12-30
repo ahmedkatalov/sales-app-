@@ -25,16 +25,20 @@ func cashEntryTime(accID int, date string) (string, error) {
 	if err != nil {
 		return "", errors.New("Укажите дату в формате ГГГГ-ММ-ДД")
 	}
-	start := dayStartHour(accID)
+	settings, err := readBusinessDay(db, accID)
+	if err != nil {
+		return "", errors.New("Не удалось определить рабочий день точки")
+	}
 	now := time.Now()
-	today := now.Add(-time.Duration(start) * time.Hour).Format(time.DateOnly)
+	today := settings.date(now).Format(time.DateOnly)
 	if date > today {
 		return "", errors.New("Нельзя записать операцию за будущий рабочий день")
 	}
 	if date == today {
 		return now.Format(time.RFC3339), nil
 	}
-	return time.Date(d.Year(), d.Month(), d.Day(), max(start, 12), 0, 0, 0, time.Local).Format(time.RFC3339), nil
+	minutes := max(settings.startMinutes(), 12*60)
+	return time.Date(d.Year(), d.Month(), d.Day(), minutes/60, minutes%60, 0, 0, time.Local).Format(time.RFC3339), nil
 }
 
 func validCashAmount(amount float64) bool {
@@ -140,7 +144,11 @@ func getShiftSales(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"open": true, "scope": "shift", "openedAt": s.OpenedAt, "openedBy": s.OpenedBy, "sales": sales})
 		return
 	}
-	off := dayOffset(accID)
+	off, err := dayOffset(db, accID)
+	if err != nil {
+		financeReadFailed(c)
+		return
+	}
 	sales, err := querySalesWhere(
 		[]string{"s.account_id = ?", "date(s.created_at, 'localtime'" + off + ") = date('now', 'localtime'" + off + ")"},
 		[]any{accID},

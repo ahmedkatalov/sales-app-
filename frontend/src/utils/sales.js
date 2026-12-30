@@ -1,4 +1,5 @@
 import { businessISO, getDayStartHour, localISO, num } from "./format.js";
+import { getDayStartMinute, pointClock } from "./businessDay.js";
 
 const dateOf = (iso) => {
   const [year, month, day] = String(iso).split("-").map(Number);
@@ -37,11 +38,13 @@ export function salesPeriodLabel({ from, to }) {
 export function normalizeSale(sale) {
   const date = new Date(sale.createdAt);
   const validDate = Number.isFinite(date.getTime());
+  const clock = validDate ? pointClock(date) : null;
   return {
     ...sale, total: salesNumber(sale.total), items: Array.isArray(sale.items) ? sale.items : [],
-    day: validDate ? businessISO(date) : "", hour: validDate ? date.getHours() : null,
-    dateLabel: validDate ? date.toLocaleDateString("ru-RU", { day: "numeric", month: "short", year: "numeric" }) : "Дата не указана",
-    timeLabel: validDate ? date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : "",
+    day: validDate ? businessISO(date) : "", calendarDay: clock ? clock.toISOString().slice(0, 10) : "",
+    hour: clock?.getUTCHours() ?? null, minute: clock?.getUTCMinutes() ?? null,
+    dateLabel: clock ? clock.toLocaleDateString("ru-RU", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" }) : "Дата не указана",
+    timeLabel: clock ? clock.toISOString().slice(11, 16) : "",
     timestamp: validDate ? date.getTime() : 0,
   };
 }
@@ -57,9 +60,15 @@ export function salesMetrics(stats) {
   const other = Math.max(0, Math.round((revenue - paid - debt) * 100)) / 100;
   return { revenue, count, cost, profit, discount, cash, transfer, debt, other, paid, average: count ? revenue / count : 0, margin: revenue > 0 && profit != null ? profit / revenue * 100 : null, discountPercent: revenue + discount > 0 ? discount / (revenue + discount) * 100 : 0 };
 }
-export function salesHours(sales) {
-  const rows = Array.from({ length: 24 }, (_, hour) => ({ key: String(hour), label: `${String(hour).padStart(2, "0")}:00`, hour, revenue: 0, count: 0, average: null }));
-  sales.forEach((sale) => { if (sale.hour !== null) { rows[sale.hour].revenue += sale.total; rows[sale.hour].count++; } });
+export function salesHours(sales, minute = 0) {
+  const rows = Array.from({ length: 24 }, (_, hour) => ({ key: String(hour), label: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`, hour, revenue: 0, count: 0, average: null }));
+  for (const sale of sales) {
+    if (sale.hour == null) continue;
+    // At a 06:30 rollover the 06:29 receipt is in the last, not the first, hour.
+    const hour = (sale.hour + ((sale.minute ?? 0) < minute ? 23 : 0)) % 24;
+    rows[hour].revenue += sale.total;
+    rows[hour].count++;
+  }
   return rows.map((row) => ({ ...row, average: row.count ? row.revenue / row.count : null }));
 }
 function bucketStart(iso, mode) {
@@ -78,7 +87,7 @@ function nextBucket(iso, mode) {
 }
 export function salesSeries(sales, period) {
   if (period.from && period.from === period.to) {
-    const hours = salesHours(sales), start = getDayStartHour();
+    const hours = salesHours(sales, getDayStartMinute()), start = getDayStartHour();
     return { mode: "hour", label: "По часам рабочего дня", rows: [...hours.slice(start), ...hours.slice(0, start)] };
   }
   const days = sales.map((sale) => sale.day).filter(Boolean).sort();

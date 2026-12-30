@@ -191,9 +191,17 @@ func aiReport(accID int, question string, now time.Time) (facts map[string]any, 
 
 	// Use SQLite's localtime and the point's configured start of day, just
 	// like the sales, expenses and finance pages (including after midnight).
-	off := dayOffset(accID)
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, "", err
+	}
+	defer tx.Rollback()
+	off, err := dayOffset(tx, accID)
+	if err != nil {
+		return nil, "", err
+	}
 	var day string
-	if err := db.QueryRow(`SELECT date(?, 'localtime'`+off+`)`, now.Format(time.RFC3339)).Scan(&day); err != nil {
+	if err := tx.QueryRow(`SELECT date(?, 'localtime'`+off+`)`, now.Format(time.RFC3339)).Scan(&day); err != nil {
 		return nil, "", err
 	}
 	today, err := time.Parse(time.DateOnly, day)
@@ -205,11 +213,6 @@ func aiReport(accID int, question string, now time.Time) (facts map[string]any, 
 	if !ok {
 		return nil, "Уточните даты отчёта, например с 01.03.2026 по 15.03.2026.", nil
 	}
-	tx, err := db.Begin()
-	if err != nil {
-		return nil, "", err
-	}
-	defer tx.Rollback()
 	if !reportRelative.MatchString(subject) && !reportDate.MatchString(subject) {
 		return aiReadReport(tx, accID, off, p, reportIntro.ReplaceAllString(subject, ""))
 	}

@@ -1,3 +1,4 @@
+import Select from "./Select";
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Banknote, Camera, CreditCard, Loader2, Paperclip, User, X } from "lucide-react";
 import Modal from "./Modal";
@@ -60,10 +61,10 @@ export function ExpenseForm({ productTypes, busy, error, onSave, onClose }) {
             ))}
           </div>
           <label className="expense-field">Статья расхода
-            <select value={form.type} onChange={(event) => change("type", event.target.value)}>{options.map((type) => <option key={type}>{type}</option>)}</select>
+            <Select value={form.type} onChange={(event) => change("type", event.target.value)}>{options.map((type) => <option key={type}>{type}</option>)}</Select>
           </label>
           <label className="expense-field">За что заплатили
-            <input value={form.name} onChange={(event) => change("name", event.target.value)} placeholder="Например, молоко для кофейни" autoFocus required />
+            <input value={form.name} onChange={(event) => change("name", event.target.value)} placeholder="Например, молоко" autoFocus required />
           </label>
           <label className="expense-field">Сумма, ₽
             <input className="expense-large-input" value={form.amount} onChange={(event) => change("amount", event.target.value)} placeholder="0" inputMode="decimal" required />

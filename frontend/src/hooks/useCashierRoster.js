@@ -7,7 +7,7 @@ const EMPTY = [];
 
 // Refresh in place. A daily handover must not unmount the POS, clear its
 // cart or close the cash shift and change the amount in the drawer.
-export default function useCashierRoster(session, point, setProfile) {
+export default function useCashierRoster(session, point, setProfile, utcOffsetMinutes) {
   const [roster, setRoster] = useState(null);
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(n => n + 1), []);
@@ -70,7 +70,7 @@ export default function useCashierRoster(session, point, setProfile) {
       if (getSession()?.token !== token) return;
       setProfile(getCurrentProfile());
       const now = Date.now();
-      timer = setTimeout(sync, Math.max(1, cashierWindow(resetTime, now).end - now));
+      timer = setTimeout(sync, Math.max(1, cashierWindow(resetTime, now, utcOffsetMinutes).end - now));
     };
     const storage = e => {
       if (e.key === "sales_app_profile" || e.key === "sales_app_cashier_time_" + point) sync();
@@ -87,7 +87,7 @@ export default function useCashierRoster(session, point, setProfile) {
       window.removeEventListener("pageshow", sync);
       document.removeEventListener("visibilitychange", sync);
     };
-  }, [scope, point, token, resetTime, setProfile]);
+  }, [scope, point, token, resetTime, setProfile, utcOffsetMinutes]);
 
   return {
     items: current?.items || EMPTY, resetTime, refresh,

@@ -1,3 +1,4 @@
+import Select from "../components/Select";
 import WorkspaceHeading from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -60,7 +61,7 @@ function WarehouseMovements({ movements, loaded, loading, error }) {
   return (
     <section className="wh-panel wh-movements" aria-label="Движения склада">
       <div className="wh-section-heading"><div><h2>Движения склада <span>{loaded ? rows.length : "—"}</span></h2><p>Последние 300 приходов, продаж, списаний и корректировок.</p></div></div>
-      <div className="wh-search-toolbar"><label className="wh-search"><Search size={17} /><input aria-label="Поиск движений склада" placeholder="Сырьё, причина или комментарий…" value={search} onChange={(event) => setSearch(event.target.value)} /></label><select aria-label="Вид движения" value={type} onChange={(event) => setType(event.target.value)}><option value="all">Все операции</option>{types.map((value) => <option key={value} value={value}>{warehouseMovement({ movementType: value }).label}</option>)}</select></div>
+      <div className="wh-search-toolbar"><label className="wh-search"><Search size={17} /><input aria-label="Поиск движений склада" placeholder="Сырьё, причина или комментарий…" value={search} onChange={(event) => setSearch(event.target.value)} /></label><Select aria-label="Вид движения" value={type} onChange={(event) => setType(event.target.value)}><option value="all">Все операции</option>{types.map((value) => <option key={value} value={value}>{warehouseMovement({ movementType: value }).label}</option>)}</Select></div>
       {loading && !loaded ? <div className="wh-empty" role="status"><Loader2 size={25} className="animate-spin" /><p>Загружаем движения…</p></div> : !loaded && error ? <div className="wh-empty"><AlertTriangle size={28} /><h3>Движения пока недоступны</h3><p>Обновите данные склада.</p></div> : rows.length ? <div className="wh-movement-list">{rows.map((movement) => {
         const meta = warehouseMovement(movement);
         return <article key={movement.id}><span className={`wh-movement-icon ${meta.direction > 0 ? "is-positive" : meta.direction < 0 ? "is-negative" : ""}`}>{meta.direction > 0 ? <Plus size={16} /> : <History size={16} />}</span><div><h3>{movement.itemName || movement.item_name || "Сырьё"}</h3><p>{meta.label}{movement.reason ? ` · ${movement.reason}` : ""}</p>{movement.note && <p>{movement.note}</p>}</div><span className="wh-movement-date">{warehouseDate(movement.createdAt || movement.created_at, true)}</span><strong className={meta.direction > 0 ? "wh-positive" : meta.direction < 0 ? "wh-danger" : ""}>{meta.direction > 0 ? "+" : meta.direction < 0 ? "−" : ""}{qty(meta.quantity)}<small>{unitLabel(movement.unit)}</small></strong></article>;
@@ -210,8 +211,27 @@ export default function WarehousePage({ workspaceName }) {
       {view === "deleted" ? <WarehouseDeleted refreshKey={refreshKey} /> : view === "movements" ? <WarehouseMovements movements={data.movements} loaded={loaded} loading={loading} error={loadError} /> : (
         <div className={`wh-stock-layout${selected ? " has-selection" : ""}`}>
           <section className="wh-stock wh-panel" ref={listRef} tabIndex={-1} aria-label="Остатки сырья">
-            <div className="wh-section-heading"><div><h2>Остатки сырья <span>{loaded ? visible.length : "—"}</span></h2></div><select aria-label="Сортировка сырья" value={sort} onChange={(event) => setSort(event.target.value)}><option value="priority">По приоритету</option><option value="deficit">По дефициту</option><option value="value">По стоимости</option><option value="name">По названию</option></select></div>
-            <div className="wh-search-toolbar"><label className="wh-search"><Search size={18} /><input aria-label="Найти сырьё" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Найти сырьё" />{search && <button type="button" aria-label="Очистить поиск сырья" onClick={() => setSearch("")}><X size={15} /></button>}</label><select aria-label="Видимость сырья" value={visibility} onChange={(event) => setVisibility(event.target.value)}><option value="active">Активные</option><option value="all">Включая скрытые</option><option value="hidden">Только скрытые</option></select></div>
+            <div className="wh-section-heading">
+              <h2>Остатки сырья <span>{loaded ? visible.length : "—"}</span></h2>
+              <Select aria-label="Сортировка сырья" value={sort} onChange={(event) => setSort(event.target.value)}>
+                <option value="priority">Приоритет</option>
+                <option value="deficit">Дефицит</option>
+                <option value="value">Стоимость</option>
+                <option value="name">Название</option>
+              </Select>
+            </div>
+            <div className="wh-search-toolbar">
+              <label className="wh-search">
+                <Search size={18} />
+                <input aria-label="Найти сырьё" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Поиск" />
+                {search && <button type="button" aria-label="Очистить поиск сырья" onClick={() => setSearch("")}><X size={15} /></button>}
+              </label>
+              <Select aria-label="Видимость сырья" value={visibility} onChange={(event) => setVisibility(event.target.value)}>
+                <option value="active">Активные</option>
+                <option value="all">Всё сырьё</option>
+                <option value="hidden">Скрытые</option>
+              </Select>
+            </div>
             <div className="wh-stock-filters"><div role="group" aria-label="Статус остатка">{[["all", "Все"], ...Object.entries(STOCK_STATUSES)].map(([key, label]) => <button type="button" key={key} data-stock={key} aria-pressed={status === key} onClick={() => setStatus(key)}>{label}<span>{counts[key]}</span></button>)}</div></div>
             {hasFilters && <div className="wh-active-filters"><span>{status === "attention" ? "Требуют пополнения" : "Применены фильтры"}</span><button type="button" onClick={reset}>Сбросить всё<X size={12} /></button></div>}
             {loading && !loaded ? <div className="wh-empty" role="status"><Loader2 size={27} className="animate-spin" /><p>Загружаем остатки…</p></div> : visible.length ? <>

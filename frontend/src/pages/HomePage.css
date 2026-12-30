@@ -23,7 +23,7 @@
 .home-refresh { min-width: max(42px,2.65rem); min-height: max(42px,2.65rem); background: var(--surface); border: 1px solid var(--border); }
 .home-refresh:disabled svg { animation: home-refresh .7s linear infinite; }
 @keyframes home-refresh { to { transform: rotate(360deg); } }
-.home-panel-link { width: 2.25rem; height: 2.25rem; margin: -.38rem; }
+.home-panel-link { width: 2.75rem; height: 2.75rem; margin-block: -.5rem; }
 .home-panel-link:hover, .home-refresh:hover { background: var(--surface-hover); color: var(--text); }
 
 .home-summary, .home-main-grid, .home-detail-grid { display: grid; gap: var(--home-gap); }
@@ -195,7 +195,7 @@
 @container sales-chart (max-width: 27rem) {
   .home-history .home-panel-heading { align-items: flex-start; flex-direction: column; gap: .7rem; }
   .home-range { width: 100%; }
-  .home-range button { flex: 1; padding-inline: .2rem; min-height: 2.12rem; }
+  .home-range button { flex: 1; padding-inline: .2rem; min-height: 44px; }
   .home-plot-stats { gap: .2rem .7rem; }
   .home-plot-stats strong { font-size: 1.37rem; }
   .home-plot-stats > span { font-size: .71rem; }
@@ -225,6 +225,8 @@
 @container overview (max-width: 31rem) {
   .home-heading { gap: .6rem; }
   .home-actions { width: 100%; }
+  .home-actions > :is(button, a) { min-height: 44px; }
+  .home-refresh { min-width: 44px; }
   .home-actions .workspace-primary { flex: 1; }
   .home-heading > div:first-child { width: 100%; display: flex; gap: .5rem; flex-wrap: wrap; justify-content: space-between; align-items: center; }
   .home-heading p { margin: 0; }
@@ -233,7 +235,7 @@
   .home-stat h2 { font-size: .765rem; gap: .37rem; }
   .home-stat h2 svg { width: .9rem; }
   .home-stat > strong { margin-block: .5rem; font-size: clamp(1rem, 15cqi, 1.62rem); }
-  .home-comparison { font-size: .67rem; gap: .27rem; }
+  .home-comparison { font-size: .72rem; gap: .27rem; }
   .home-comparison span:first-of-type:not(:only-child) { padding-inline: .15rem; gap: 0; }
   .home-payment-content { gap: 1rem; }
   .home-payment dl > div { display: block; padding-block: .45rem; }

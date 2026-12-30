@@ -1,4 +1,5 @@
 import { formatMoney } from "./format.js";
+import { receiptTime } from "./businessDay.js";
 import { receiptBrand, titleFont } from "./receiptAppearance.js";
 import { pointTestReceipt, TEST_RECEIPT_NOTE, TEST_RECEIPT_TITLE } from "./testReceipt.js";
 
@@ -20,7 +21,6 @@ const TEST_FONT = {
 };
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 });
 const signature = { css: "400 16px Arial, sans-serif", height: 22 };
-const receiptDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
 const rubles = (value) => `${formatMoney(value)} руб.`;
 const tooLong = "Чек слишком длинный для прямой печати. Используйте системную печать или PDF.";
 
@@ -189,9 +189,8 @@ function renderPurchaseCanvases(receipt, options, testPaperLabel) {
     }
     text(testPaperLabel ? TEST_RECEIPT_TITLE : "Подтверждение покупки", font.title, "center");
     if (testPaperLabel && receipt.testPointName) text(`Точка · ${receipt.testPointName}`, font.regular, "center");
-    const date = new Date(receipt.createdAt);
-    const time = Number.isFinite(date.getTime()) ? ` · ${receiptDate.format(date)}` : "";
-    text(`№${receipt.saleId}${time}`, font.regular, "center");
+    const time = receiptTime(receipt.createdAt);
+    text(`№${receipt.saleId}${time && ` · ${time}`}`, font.regular, "center");
     if (receipt.employeeName) text(`Кассир · ${receipt.employeeName}`, font.regular, "center");
     if (testPaperLabel) text(`Формат бумаги · ${testPaperLabel}`, font.regular, "center");
     rule();

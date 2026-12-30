@@ -75,8 +75,11 @@
 
 @media (max-width: 760px) {
   .entry-header { min-height: 4.25rem; }
-  .entry-workspace-heading { flex-direction: column; align-items: flex-start; }
-  .entry-workspace-tools { flex-wrap: wrap; }
+  .entry-workspaces .entry-main { padding-top: 1.25rem; padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+  .entry-workspace-heading { flex-direction: column; align-items: flex-start; gap: .6rem; padding-block: 0 1rem; }
+  .entry-workspace-heading h1 { font-size: clamp(1.3rem, 6.3vw, 1.75rem); text-wrap: balance; }
+  .entry-workspace-tools { flex-wrap: wrap; padding-block: .9rem; gap: .6rem; }
+  .entry-account { max-width: 100%; }
   .entry-search { max-width: none; }
 }
 
@@ -90,5 +93,9 @@
   .entry-brand > div { font-size: 1.05rem; }
   .entry-brand > .brand-mark { width: 34px; height: 34px; }
   .entry-header .entry-secondary { min-width: 0; padding: .3rem .5rem; font-size: min(.84rem, 3.8vw); }
+  .entry-workspace-card { gap: .6rem; min-height: 4.35rem; padding: .65rem .7rem; }
+  .entry-workspace-icon { width: 2.1rem; height: 2.1rem; }
+  .entry-workspace-icon svg { width: 18px; }
+  .entry-workspace-card small { margin-top: .18rem; }
 }
 @media (prefers-reduced-motion: reduce) { .entry-page * { transition: none; } }

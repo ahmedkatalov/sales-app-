@@ -116,7 +116,8 @@
 .pr-ai-catalog-tools { display: flex; align-items: stretch; gap: .65rem; }
 .pr-ai-catalog-tools .pr-search { flex: 1; min-width: 0; margin: 0; }
 .pr-ai-catalog-tools > button { flex-shrink: 0; }
-.pr-ai-catalog-info select {
+.pr-ai-catalog-info .ui-select {
+  width: min(100%, 16rem);
   min-height: 2.45rem;
   padding-inline: .5rem;
   color: var(--text);
@@ -160,7 +161,15 @@
 .pr-ai-models code { display: block; color: var(--text-muted); font-size: .69rem; overflow-wrap: anywhere; margin-top: .22rem; }
 .pr-ai-models > button > span:last-child { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; }
 .pr-ai-models small { display: inline-flex; align-items: center; gap: .25rem; color: var(--text-muted); font-size: .67rem; }
+@media (pointer: coarse), (max-width: 760px) {
+  .pr-ai-link, .pr-ai-providers button, .pr-ai-photo-filter { min-height: 44px; }
+  .pr-ai-photo-filter input { flex: none; width: 1rem; height: 1rem; }
+}
 @media (max-width: 650px) {
+  .pr-ai-catalog { grid-template-columns: minmax(0, 1fr); gap: .55rem; }
+  .pr-ai-catalog-info .ui-select { width: 100%; }
+  .pr-ai-catalog-info { gap: .15rem .5rem; }
+  .pr-ai-photo-filter { font-size: .8rem; }
   .pr-ai-modes > button { flex: 1; }
   .pr-ai-modes > button, .pr-ai-key-status > button { min-height: 2.75rem; }
   .pr-ai-model-control { align-items: stretch; flex-direction: column; }

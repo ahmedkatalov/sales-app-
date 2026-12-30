@@ -1,0 +1,66 @@
+.pr-hours { grid-column: 1 / -1; }
+.pr-hours .pr-badge { flex: none; }
+.pr-hours .pr-panel-heading { flex-wrap: wrap; }
+.pr-hours .pr-panel-heading > div { flex: 1 1 17rem; }
+.pr-settings-grid fieldset { min-inline-size: 0; }
+.pr-settings-grid form + :is(.pr-feedback, .pr-field-error) { margin-block: .85rem 0; }
+.pr-hours-columns, .pr-hours-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.5rem), 1fr));
+  gap: var(--pr-gap);
+}
+.pr-hours-pair {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+  gap: .75rem;
+  margin-top: .8rem;
+}
+.pr-hours .pr-label { margin-bottom: 0; }
+.pr-settings-grid .pr-label input[type="time"] {
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+  padding-inline: .65rem;
+}
+.pr-hours .pr-inline-note:last-child { margin-bottom: 0; }
+.pr-hours-example {
+  width: 100%;
+  font-size: .79rem;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+.pr-hours-example th { color: var(--text-muted); font-weight: 500; }
+.pr-hours-example :is(th, td) { padding-block: .35rem; }
+.pr-hours-example :is(th, td):last-child { text-align: right; }
+.pr-hours-example tr { border-bottom: 1px solid var(--ui-rule); }
+.pr-hours-late, .pr-hours-warning {
+  margin-top: 1rem;
+  font-size: .8rem;
+  line-height: 1.6;
+  padding: .8rem 1rem;
+  background: var(--surface-2);
+  border-radius: var(--ui-radius);
+}
+.pr-hours-late strong { font-weight: 620; white-space: nowrap; }
+.pr-hours-warning {
+  display: flex;
+  gap: .6rem;
+  align-items: flex-start;
+  background: color-mix(in srgb, var(--color-amber-400) 10%, var(--surface));
+}
+.pr-hours-warning svg { flex: none; color: var(--color-amber-400); margin-top: .1rem; }
+.pr-hours-actions, .pr-hours-actions > div {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  flex-wrap: wrap;
+}
+.pr-hours-actions {
+  margin-top: 1.15rem;
+  justify-content: space-between;
+}
+.pr-hours-actions > div { margin-left: auto; }
+.pr-hours-actions button { min-height: 44px; }
+@media (max-width: 640px) {
+  .pr-hours .pr-panel-heading > div { flex-basis: auto; }
+  .pr-hours-actions > div, .pr-hours-actions button { width: 100%; }
+}

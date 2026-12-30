@@ -1,4 +1,5 @@
 import ReportPeriod from "../components/ReportPeriod";
+import { useBusinessPeriod } from "../hooks/useBusinessDay";
 import "../components/ReportUI.css";
 import WorkspaceHeading from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -13,8 +14,7 @@ import { financeExportRows, financeNumber, financePercent, financePeriodError, f
 import "./FinanceReportPage.css";
 
 function FinanceWorkspace({ workspace }) {
-  const [presets] = useState(() => financePresets());
-  const [period, setPeriod] = useState(() => ({ from: presets[0].from, to: presets[0].to }));
+  const { presets, period, preset, select } = useBusinessPeriod(financePresets, "this");
   const [view, setView] = useState("overview");
   const [snapshot, setSnapshot] = useState(null);
   const [failure, setFailure] = useState(null);
@@ -52,7 +52,7 @@ function FinanceWorkspace({ workspace }) {
       document.removeEventListener("visibilitychange", visible);
     };
   }, [load]);
-  const choosePeriod = (next) => { setPeriod({ from: next.from, to: next.to }); setActionError(""); setMessage(""); };
+  const choosePeriod = (next) => { select(next); setActionError(""); setMessage(""); };
   const exportCsv = () => {
     if (blocked) return;
     setActionError("");
@@ -82,7 +82,7 @@ function FinanceWorkspace({ workspace }) {
             <button type="button" className="fin-primary workspace-primary" disabled={blocked} onClick={exportCsv}><Download size={16} />Экспорт CSV</button>
         </>}
       />
-      <ReportPeriod subject="отчёта" presets={presets} period={period}
+      <ReportPeriod subject="отчёта" presets={presets} period={period} selected={preset}
         label={financePeriodLabel(period)} validate={financePeriodError} onChoose={choosePeriod}
         caption={loading ? "Обновляем отчёт…" : available ? `Обновлено ${snapshot.updatedAt}` : "Данные не загружены"} />
       {(error || actionError) && <div className="fin-error" role="alert"><AlertTriangle size={18} /><span>{error || actionError}{error && available ? " Показан последний загруженный отчёт за этот период." : ""}</span>{error && <button type="button" onClick={load} disabled={loading}>Повторить<RefreshCw size={14} /></button>}</div>}

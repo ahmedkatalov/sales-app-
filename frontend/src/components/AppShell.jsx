@@ -1,3 +1,4 @@
+import Select from './Select';
 import BrandMark from './BrandMark';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -33,7 +34,18 @@ export default function AppShell({ children, links = [], session, workspace, pro
     };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
   }, [immersive]);
-  const employeePicker = <label className="sh-profile-picker"><span><UserRound size={13} />Сейчас за кассой</span><select aria-label="Продавец за кассой" value={profile?.id || ''} onChange={e => { setDialog(null); onProfileChange?.(e.target.value); }} disabled={employeeLoading || !!employeeError || !employees.length}><option value="">{employeeLoading ? 'Загружаю продавцов…' : employeeError ? 'Продавцы недоступны' : employees.length ? 'Выберите продавца' : 'Нет доступных профилей'}</option>{employees.map(e => <option key={e.id} value={e.id}>{e.name}{e.hasPassword ? ' · с паролем' : ''}</option>)}</select>{employeeError && <small className="sh-profile-error" role="alert">{employeeError}<button type="button" onClick={onRetryEmployees}>Повторить</button></small>}</label>;
+  const employeePicker = (
+    <div className="sh-profile-picker">
+      <span><UserRound size={15} />Кассир</span>
+      <Select aria-label="Продавец за кассой" value={profile?.id || ''}
+        onChange={e => { setDialog(null); onProfileChange?.(e.target.value); }}
+        disabled={employeeLoading || !!employeeError || !employees.length}>
+        <option value="">{employeeLoading ? 'Загружаю продавцов…' : employeeError ? 'Продавцы недоступны' : employees.length ? 'Выберите продавца' : 'Нет доступных профилей'}</option>
+        {employees.map(e => <option key={e.id} value={e.id}>{e.name}{e.hasPassword ? ' · с паролем' : ''}</option>)}
+      </Select>
+      {employeeError && <small className="sh-profile-error" role="alert">{employeeError}<button type="button" onClick={onRetryEmployees}>Повторить</button></small>}
+    </div>
+  );
   const switcher = compact => <WorkspaceSwitcher key={workspace?.dataAccountId || 'current'} workspace={workspace} accountLabel={navigationRole(session?.role)} compact={compact} loadWorkspaces={loadWorkspaces} onSwitch={onSwitchWorkspace} />;
   const accountName = profile?.name || session?.ownerName || session?.username || 'Аккаунт';
   const initials = accountName.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
@@ -82,12 +94,12 @@ export default function AppShell({ children, links = [], session, workspace, pro
               {links.some(([path]) => path === '/profile') && <Link className="sh-icon-button sh-settings-link" to={resolvePath('/profile')} aria-label="Настройки аккаунта"><Settings size={18} /></Link>}
             </>}
           </div>
+          {worker && <div className="sh-mobile-profile">{employeePicker}</div>}
         </header>
       )}
-      {!immersive && worker && <div className="sh-mobile-profile">{employeePicker}</div>}
       <main ref={contentRef} tabIndex={-1} className="sh-content" id="app-content" key={workspace?.dataAccountId || 'current'}>{children}</main>
     </div>
-    {!immersive && <nav className={`sh-mobile-dock hide-on-modal ${keyboardVisible ? 'is-keyboard-visible' : ''}`} aria-label="Нижняя навигация">{mobile.primary.map(item => <NavigationItem key={item[0]} item={item} {...navProps} />)}<button type="button" className={mobile.more.some(([path]) => path === currentPath) ? 'is-active' : ''} onClick={openMenu} aria-label="Ещё разделы" aria-haspopup="dialog"><Menu size={21} /><span>Ещё</span></button></nav>}
+    {!immersive && <nav className={`sh-mobile-dock hide-on-modal ${keyboardVisible ? 'is-keyboard-visible' : ''}`} aria-label="Нижняя навигация">{mobile.primary.map(item => <NavigationItem key={item[0]} item={item} {...navProps} />)}<button type="button" className={mobile.more.some(([path]) => path === currentPath) ? 'is-active' : ''} onClick={openMenu} aria-label="Ещё разделы" aria-haspopup="dialog"><span className="sh-nav-icon"><Menu size={21} /></span><span className="sh-nav-label">Ещё</span></button></nav>}
     {!immersive && dialog === 'menu' && <NavigationDialog title="Все разделы" onClose={() => setDialog(null)}><label className="sh-search"><Search size={17} /><input data-initial-focus aria-label="Поиск по разделам" placeholder="Название раздела…" value={search} onChange={e => setSearch(e.target.value)} /></label>{worker && <div className="sh-dialog-profile">{employeePicker}</div>}<nav className="sh-menu-groups" aria-label="Все разделы приложения"><NavigationGroups links={links} query={search} {...navProps} onNavigate={() => setDialog(null)} /></nav>{!navigationGroups(links, search).length && <div className="sh-empty"><Search size={27} /><strong>{accessLoading ? 'Загружаю доступы…' : search.trim() ? 'Раздел не найден' : 'Нет доступных разделов'}</strong><p>{search.trim() ? 'Попробуйте другое название.' : accessLoading ? 'Доступные разделы появятся после загрузки прав.' : 'Доступ к разделам настраивает владелец аккаунта.'}</p></div>}<footer className="sh-dialog-footer"><span>{session?.username}<small>{navigationRole(session?.role)} · {workspace?.name}</small></span><button type="button" className="sh-button sh-logout" onClick={() => setDialog('logout')}><LogOut size={16} />Выйти</button></footer></NavigationDialog>}
     {!immersive && dialog === 'logout' && <NavigationDialog title="Выйти из аккаунта?" onClose={() => setDialog(null)}><p className="sh-dialog-copy">Сеанс на этом устройстве завершится. Для продолжения работы потребуется войти снова.</p><div className="sh-dialog-actions"><button type="button" className="sh-button" onClick={() => setDialog(null)}>Остаться</button><button type="button" className="sh-button sh-danger" onClick={() => { setDialog(null); onLogout(); }}><LogOut size={16} />Выйти из аккаунта</button></div></NavigationDialog>}
   </div>;

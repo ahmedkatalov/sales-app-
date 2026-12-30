@@ -21,9 +21,17 @@
 .assistant-header-actions { display: flex; align-items: center; gap: .5rem; min-width: 0; }
 .assistant-workspace-name, .assistant-workspace-selector { display: flex; align-items: center; gap: .4rem; min-width: 0; color: var(--text-muted); font-size: .8125rem; margin-right: .6rem; }
 .assistant-workspace-name { max-width: 15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.assistant-workspace-selector { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--ui-radius); padding-left: .7rem; }
-.assistant-workspace-selector > svg { color: var(--assistant-accent); }
-.assistant-workspace-selector > select { width: 100%; max-width: 13rem; min-width: 0; padding: 0 .45rem; height: 2.45rem; cursor: pointer; background: transparent; color: var(--text); font-size: .8125rem; font-weight: 550; border: 0; }
+.assistant-workspace-selector { position: relative; }
+.assistant-workspace-selector > svg { position: absolute; left: .8rem; pointer-events: none; color: var(--assistant-accent); }
+.assistant-workspace-selector > .ui-select {
+  --select-inset: 2.35rem;
+  width: 100%;
+  max-width: 17rem;
+  min-height: 2.65rem;
+  background-color: var(--surface-2);
+  font-size: .85rem;
+  font-weight: 550;
+}
 .assistant-arrow-forward { transform: rotate(180deg); }
 .assistant-layout { display: grid; grid-template-columns: 18.5rem minmax(0, 1fr); flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
 .assistant-context { display: flex; flex-direction: column; gap: 0; min-width: 0; min-height: 0; padding: var(--assistant-padding); background: var(--surface); border-right: 1px solid var(--ui-rule); overflow-y: auto; scrollbar-width: thin; }
@@ -249,9 +257,8 @@
   .assistant-brand { flex: 1; gap: .55rem; }
   .assistant-brand h1 { font-size: 1rem; }
   .assistant-header-actions { display: contents; }
-  .assistant-header .assistant-icon-button { width: 2.5rem; height: 2.5rem; }
   .assistant-workspace-selector { order: 5; flex-basis: 100%; margin-right: 0; }
-  .assistant-workspace-selector > select { max-width: none; }
+  .assistant-workspace-selector > .ui-select { max-width: none; }
   .assistant-workspace-name, .assistant-header-warehouse { display: none; }
   .assistant-conversation-heading { padding: .6rem 1rem .3rem; font-size: .75rem; }
   .assistant-thread-content { padding: 1rem; }
@@ -298,8 +305,7 @@
   .assistant-attach-button { padding-inline: .5rem; gap: .35rem; font-size: .75rem; }
   .assistant-purchase-actions .workspace-primary { flex: 1.8; padding-inline: .3rem; }
   .assistant-purchase-actions .assistant-button { padding-inline: .5rem; }
-  .assistant-header .assistant-icon-button { width: 2.2rem; height: 2.35rem; }
-  .assistant-brand h1 { font-size: .9rem; }
+  .assistant-brand h1 { font-size: min(.95rem, 5vw); }
   .assistant-starters { gap: .45rem; margin-top: .8rem; }
   .assistant-starters > button { padding: .6rem; gap: .55rem; }
   .assistant-starter-icon { width: 2rem; height: 2rem; }
@@ -330,7 +336,7 @@
 .assistant-action > strong { display: block; font-size: 1rem; line-height: 1.45; margin: .25rem 0; }
 .assistant-purchase-total { margin-top: .75rem; font-size: .875rem; font-variant-numeric: tabular-nums; font-weight: 600; }
 .assistant-payment-source { margin-top: .65rem; display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; justify-content: space-between; font-size: .8125rem; }
-.assistant-payment-source select { min-height: 2.45rem; max-width: 100%; background: var(--ui-field); color: var(--text); border-radius: var(--ui-radius); border: 1px solid var(--border); padding-inline: .5rem; }
+.assistant-payment-source .ui-select { min-height: 2.45rem; max-width: 100%; background: var(--ui-field); color: var(--text); border-radius: var(--ui-radius); border: 1px solid var(--border); padding-inline: .5rem; }
 .assistant-purchase-actions { background: var(--surface-opaque); }
 .assistant-composer-toolbar { justify-content: flex-start; }
 .assistant-send { margin-left: auto; }
@@ -341,4 +347,17 @@
 @media (max-width: 395px) {
   .assistant-import > span { display: none; }
   .assistant-import { min-width: 2.6rem; justify-content: center; }
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .assistant-icon-button { width: 44px; height: 44px; }
+  .assistant-attach-button, .assistant-send.workspace-primary { min-height: 44px; min-width: 44px; }
+  .assistant-payment-source .ui-select { width: 100%; }
+}
+@media (max-width: 375px) {
+  .assistant-header { padding-inline: 12px; }
+  .assistant-brand { gap: .4rem; }
+  .assistant-thread-content, .assistant-compose-shell { padding-inline: .75rem; }
+  .assistant-welcome > h2 { font-size: 1.4rem; }
+  .assistant-starters { margin-top: .65rem; }
+  .assistant-send.workspace-primary { padding-inline: .6rem; }
 }

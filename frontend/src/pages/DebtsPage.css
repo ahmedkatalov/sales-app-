@@ -27,7 +27,7 @@
 .debt-search input::placeholder { color: var(--text-muted); }
 .debt-search:focus-within { border-color: var(--ui-accent); }
 .debt-search button { padding: .3rem; color: var(--text-muted); }
-.debt-toolbar > select { background: var(--ui-field); color: var(--text); border: 1px solid var(--border); border-radius: var(--ui-radius); padding: .6rem; font-size: .74rem; min-width: 0; max-width: 42%; }
+.debt-toolbar > .ui-select { background: var(--ui-field); color: var(--text); border: 1px solid var(--border); border-radius: var(--ui-radius); padding: .6rem; font-size: .74rem; min-width: 0; max-width: 48%; }
 .debt-list-filters { display: flex; flex-wrap: wrap; gap: .35rem; margin: .7rem var(--debt-padding) 1rem; }
 .debt-list-filters button { display: flex; align-items: center; gap: .35rem; min-height: 2.3rem; padding: .4rem .6rem; border-radius: var(--ui-radius); font-size: .75rem; color: var(--text-muted); background: var(--ui-field); }
 .debt-list-filters button :is(span,b) { font-weight: 550; padding: .08rem .32rem; border-radius: var(--radius-md); background: var(--surface-hover); font-size: .68rem; }
@@ -191,11 +191,11 @@
   .debt-metrics strong, .debt-metrics .debt-age-value { font-size: 1.4rem; }
   .debt-metrics p { display: none; }
   .debt-toolbar { gap: .4rem; }
-  .debt-toolbar > select { width: 34%; padding-inline: .4rem; }
+  .debt-toolbar > .ui-select { flex: 0 0 8.8rem; max-width: none; }
   .debt-search { padding-inline: .55rem; gap: .35rem; }
   .debt-search input { font-size: max(.85rem, 16px); }
   .debt-list-filters { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); margin-bottom: .7rem; }
-  .debt-list-filters button { justify-content: center; min-height: 2.5rem; }
+  .debt-list-filters button { justify-content: center; min-height: 44px; }
   .debt-customer-name > span { font-size: .68rem; }
   .debts-page .workspace-heading-actions .debt-button:first-child > span { display: none; }
   .debts-page .workspace-heading-actions .debt-button:last-child { flex: 1; }
@@ -208,8 +208,20 @@
   .debt-customer-balance { max-width: 38%; }
   .debt-event-heading h4 { font-size: .78rem; }
   .debt-event-heading > strong { font-size: .75rem; }
-  .debt-event-payment > button { min-height: 2.5rem; font-size: .65rem; }
-  .debt-event-purchase summary { font-size: .68rem; }
+  .debt-event-payment > button, .debt-event-purchase summary { min-height: 44px; font-size: .76rem; }
+  .debt-event-purchase summary { padding-block: .7rem; }
+  .debt-event-purchase li, .debt-event-heading p, .debt-first-purchase,
+  .debt-balance-breakdown > span, .debt-event-payment > span { font-size: .72rem; }
+  .debt-history-tabs { flex-wrap: wrap; }
+  .debt-history-tabs button { flex: 1 0 auto; min-height: 44px; font-size: .72rem; padding-inline: .4rem; }
+  .debt-history-tabs button > span { font-size: .69rem; }
   .debt-modal-actions { flex-wrap: wrap; }
   .debt-modal-actions > button { min-width: 8rem; }
+}
+
+@media (max-width: 375px) {
+  .debt-toolbar { flex-direction: column; }
+  .debt-toolbar > .ui-select { flex-basis: auto; }
+  .debt-age-filter svg:first-child { display: none; }
+  .debt-list-filters button { padding-inline: .3rem; }
 }

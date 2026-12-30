@@ -1,3 +1,4 @@
+import Select from "./Select";
 import WorkspaceHeading from "./WorkspaceHeading";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
@@ -8,6 +9,8 @@ import {
 } from "lucide-react";
 import { del, get, getCurrentProfile, getSession, post } from "../api";
 import { businessISO, formatMoney, num, prettyName } from "../utils/format";
+import { pointClock } from "../utils/businessDay";
+import useBusinessDay from "../hooks/useBusinessDay";
 import { cashPayment, checkoutCashier } from "../utils/checkout";
 import Modal from "./Modal";
 import PurchaseReceiptDialog from "./PurchaseReceiptDialog";
@@ -33,7 +36,7 @@ const waitingLabel = (duration) => {
 const dateLabel = (sale) => {
   const timestamp = createdTime(sale);
   if (timestamp === null) return "Дата не указана";
-  return new Date(timestamp).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return pointClock(new Date(timestamp)).toLocaleString("ru-RU", { timeZone: "UTC", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 };
 const itemsOf = (sale) => Array.isArray(sale.items) ? sale.items : [];
 const quantityOf = (item) => num(item.qty ?? item.quantity ?? 1);
@@ -124,10 +127,10 @@ function PaymentDetails({ sale, cards, cardsError, now, busy, blocked, error, on
         ) : (
           <div className="pending-payment-fields">
             <label htmlFor={`pending-card-${sale.id}`}>Счёт для перевода</label>
-            <select id={`pending-card-${sale.id}`} value={cardId} onChange={(event) => { setCardId(event.target.value); clearError(); }} disabled={disabled || !cards.length}>
+            <Select id={`pending-card-${sale.id}`} value={cardId} onChange={(event) => { setCardId(event.target.value); clearError(); }} disabled={disabled || !cards.length}>
               <option value="">Выберите карту или счёт</option>
               {cards.map((card) => <option key={card.id} value={card.id}>{card.name}{card.owner ? ` · ${card.owner}` : ""}</option>)}
-            </select>
+            </Select>
             {cardsError ? <p className="pending-invalid" role="alert">{cardsError}</p> : !cards.length ? <p className="pending-help">Добавьте счёт в кассе через «Счета для перевода», затем обновите список.</p> : <p className="pending-help">Убедитесь, что перевод поступил на выбранный счёт.</p>}
           </div>
         )}
@@ -205,24 +208,24 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
     };
   }, [load]);
 
-  const today = businessISO(new Date(now));
+  const day = useBusinessDay();
   const queue = useMemo(() => [...list].sort((a, b) => (createdTime(a) ?? Infinity) - (createdTime(b) ?? Infinity) || num(a.id) - num(b.id)), [list]);
   const olderCount = queue.filter((sale) => waitingMs(sale, now) >= 30 * 60000).length;
-  const todayCount = queue.filter((sale) => createdTime(sale) !== null && businessISO(new Date(createdTime(sale))) === today).length;
+  const todayCount = queue.filter((sale) => createdTime(sale) !== null && businessISO(new Date(createdTime(sale))) === day.today).length;
   const oldest = queue.find((sale) => createdTime(sale) !== null);
   const totalWaiting = queue.reduce((sum, sale) => sum + num(sale.total), 0);
   const visible = useMemo(() => {
     const search = query.trim().toLowerCase();
     const filtered = queue.filter((sale) => {
       if (filter === "long" && !(waitingMs(sale, now) >= 30 * 60000)) return false;
-      if (filter === "today" && (createdTime(sale) === null || businessISO(new Date(createdTime(sale))) !== today)) return false;
+      if (filter === "today" && (createdTime(sale) === null || businessISO(new Date(createdTime(sale))) !== day.today)) return false;
       const terms = [String(sale.id), `#${sale.id}`, sellerOf(sale), ...itemsOf(sale).map((item) => item.name || item.productName || "")];
       return !search || terms.some((term) => term.toLowerCase().includes(search));
     });
     if (sort === "newest") return filtered.sort((a, b) => (createdTime(b) ?? -Infinity) - (createdTime(a) ?? -Infinity) || num(b.id) - num(a.id));
     if (sort === "amount") return filtered.sort((a, b) => num(b.total) - num(a.total));
     return filtered;
-  }, [query, filter, queue, sort, now, today]);
+  }, [query, filter, queue, sort, now, day]);
   const activeSale = visible.find((sale) => sale.id === selectedId) || null;
   const busy = busyId !== null;
   const stale = !!error;
@@ -353,13 +356,13 @@ export default function PendingPaymentsWorkspace({ embedded = false, onCloseBloc
             <h2>Очередь <small>{visible.length}</small></h2>
             <div className="pending-queue-toolbar">
               <label className="pending-search"><Search size={17} /><input aria-label="Поиск отложенного чека" placeholder="Поиск чека…" title="По номеру, товару или продавцу" value={query} onChange={(event) => setQuery(event.target.value)} disabled={busy} />{query && <button type="button" onClick={() => setQuery("")} disabled={busy} aria-label="Очистить поиск"><X size={16} /></button>}</label>
-              <select aria-label="Сортировка чеков" value={sort} onChange={(event) => setSort(event.target.value)} disabled={busy}><option value="oldest">Сначала старые</option><option value="newest">Сначала новые</option><option value="amount">По сумме</option></select>
+              <Select aria-label="Сортировка чеков" value={sort} onChange={(event) => setSort(event.target.value)} disabled={busy}><option value="oldest">Сначала старые</option><option value="newest">Сначала новые</option><option value="amount">По сумме</option></Select>
             </div>
           </div>
           <div className="pending-queue-filters" role="group" aria-label="Фильтр ожидания">
             <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")} disabled={busy}>Все <span>{queue.length}</span></button>
-            <button type="button" aria-pressed={filter === "today"} onClick={() => setFilter("today")} disabled={busy}>За сегодня <span>{todayCount}</span></button>
-            <button type="button" aria-pressed={filter === "long"} onClick={() => setFilter("long")} disabled={busy}>30 мин и дольше <span>{olderCount}</span></button>
+            <button type="button" aria-pressed={filter === "today"} onClick={() => setFilter("today")} disabled={busy || day.unavailable}>За сегодня <span>{day.unavailable ? "—" : todayCount}</span></button>
+            <button type="button" aria-pressed={filter === "long"} onClick={() => setFilter("long")} disabled={busy}>От 30 мин <span>{olderCount}</span></button>
           </div>
           {loading && !hasLoaded ? (
             <div className="pending-queue-list" role="status" aria-label="Загрузка чеков">{Array.from({ length: 3 }, (_, index) => <div key={index} className="pending-skeleton animate-pulse" />)}</div>

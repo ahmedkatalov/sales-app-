@@ -1,3 +1,4 @@
+import Select from "../components/Select";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { RefreshCw, FileUp, X, Send, FileDown, Paperclip, ImagePlus, Trash2, Warehouse, Pencil, Check, Camera, Images, MessageSquare, MapPin, ArrowLeft, PanelLeft, AlertTriangle, Loader2 } from "lucide-react";
@@ -207,9 +208,9 @@ function PaymentSource({ value, onChange, disabled }) {
   return (
     <label className="assistant-payment-source">
       <span>Источник оплаты</span>
-      <select value={value} onChange={event => onChange(event.target.value)} disabled={disabled}>
+      <Select value={value} onChange={event => onChange(event.target.value)} disabled={disabled}>
         {Object.entries(SOURCE_LABELS).map(([id, label]) => <option value={id} key={id}>{label}</option>)}
-      </select>
+      </Select>
     </label>
   );
 }
@@ -977,9 +978,9 @@ function AssistantSession({ point, targetName, storageKey, initialChat, points, 
         </div>
         <div className="assistant-header-actions">
           {hasMultiPoints ? (
-            <label className="assistant-workspace-selector"><MapPin size={16} /><select aria-label="Точка помощника" value={point || ""} disabled={loading || photoParsing || contextLoading} onChange={(event) => { const point = points.find((point) => String(point.dataAccountId || point.id) === event.target.value); if (point) switchTargetPoint(point); }}>
+            <label className="assistant-workspace-selector"><MapPin size={16} /><Select aria-label="Точка помощника" value={point || ""} disabled={loading || photoParsing || contextLoading} onChange={(event) => { const point = points.find((point) => String(point.dataAccountId || point.id) === event.target.value); if (point) switchTargetPoint(point); }}>
               {points.map((point) => <option key={point.dataAccountId || point.id} value={point.dataAccountId || point.id}>{point.name}</option>)}
-            </select></label>
+            </Select></label>
           ) : <span className="assistant-workspace-name"><MapPin size={14} />{targetName || "Текущая точка"}</span>}
           {warehouseAccess && <button type="button" className="assistant-icon-button assistant-context-toggle" title="Данные точки" aria-label="Данные точки" aria-expanded={contextOpen} onClick={() => setContextOpen((previous) => !previous)}><PanelLeft size={18} /></button>}
           <button type="button" className="assistant-icon-button" title="Обновить данные точки" aria-label="Обновить данные точки" disabled={loading || photoParsing || contextLoading} onClick={load}><RefreshCw size={17} className={contextLoading ? "animate-spin" : ""} /></button>

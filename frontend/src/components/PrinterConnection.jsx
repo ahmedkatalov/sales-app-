@@ -1,3 +1,4 @@
+import Select from "./Select";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Bluetooth, Check, ChevronRight, CircleAlert, Download, MapPin, Network, Printer, Share, Unlink, Usb } from "lucide-react";
@@ -206,9 +207,9 @@ function PointPrinterConnection({ printer, issuance }) {
   const deviceName = epson ? settings.epsonHost : settings.deviceName;
   const paper = <label className="printer-connection-paper">
     {station ? "Бумага для PDF" : "Формат бумаги"}
-    <select value={paperFormat} disabled={busy} onChange={changePaper}>
+    <Select value={paperFormat} disabled={busy} onChange={changePaper}>
       {availableFormats.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-    </select>
+    </Select>
   </label>;
 
   return <div className="printer-connection">
@@ -280,9 +281,9 @@ function PointPrinterConnection({ printer, issuance }) {
         onKeyDown={event => { if (event.key === "Enter") checkNetwork(); }} />
     </label>}
     {serial && <label className="printer-connection-paper">Скорость порта, бит/с
-      <select value={settings.baudRate} disabled={busy} onChange={event => changeMode({ ...mode, baudRate: Number(event.target.value) })}>
+      <Select value={settings.baudRate} disabled={busy} onChange={event => changeMode({ ...mode, baudRate: Number(event.target.value) })}>
         {SERIAL_RATES.map(rate => <option key={rate}>{rate}</option>)}
-      </select>
+      </Select>
     </label>}
     {(station || epson || serial || systemPrint && !canDetect) && <p className="printer-connection-note">{guidance(printer)}</p>}
     {epson && connected && network.message && <p className="printer-connection-note">{network.message}</p>}
@@ -328,14 +329,14 @@ function PointPrinterConnection({ printer, issuance }) {
       <div className="printer-connection-manual">
         <label className="printer-connection-paper">
           Разрешение принтера
-          <select value={settings.p83Dpi} disabled={busy} onChange={event => {
+          <Select value={settings.p83Dpi} disabled={busy} onChange={event => {
             setReceiptExportSettings({ ...settings, p83Dpi: Number(event.target.value) });
             setFeedback(null);
           }}>
             <option value="0">Авто · {p83BluetoothDpi(active.deviceName || settings.deviceName)} dpi</option>
             <option value="203">203 dpi</option>
             <option value="300">300 dpi</option>
-          </select>
+          </Select>
         </label>
         <p className="printer-connection-note">Если текст смещён или обрезается, выберите разрешение, указанное на принтере.</p>
         <PrinterToggle label="Режим совместимости" checked={settings.p83Compatible} disabled={busy}
@@ -349,9 +350,9 @@ function PointPrinterConnection({ printer, issuance }) {
         <div className="printer-connection-fields">
           <label className="printer-connection-paper">
             Режим печати
-            <select value={mode.value} disabled={busy} onChange={event => changeMode(RECEIPT_PRINTER_MODES.find(m => m.value === event.target.value))}>
+            <Select value={mode.value} disabled={busy} onChange={event => changeMode(RECEIPT_PRINTER_MODES.find(m => m.value === event.target.value))}>
               {RECEIPT_PRINTER_MODES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-            </select>
+            </Select>
           </label>
           {(systemPrint || station) && paper}
         </div>

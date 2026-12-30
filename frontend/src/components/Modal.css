@@ -13,6 +13,7 @@ html:root .smart-modal-panel {
   border: 1px solid var(--border);
   border-radius: var(--ui-radius-lg);
   isolation: isolate;
+  outline: none;
   animation: modal-rise .2s cubic-bezier(.18,.76,.28,1);
 }
 @keyframes modal-rise { from { transform: translateY(.5rem); } to { transform: none; } }
@@ -59,7 +60,7 @@ html:root .smart-modal-panel {
 .smart-modal-panel ::-webkit-scrollbar { width: 7px; height: 7px; }
 .smart-modal-panel ::-webkit-scrollbar-thumb { background: color-mix(in srgb,var(--text-muted) 45%,transparent); border-radius: 1rem; }
 /* Older form utilities use the same surface and foreground tokens in both modes. */
-.smart-modal-panel.legacy-light :is(.bg-white, .bg-slate-50, .bg-slate-100, thead) { background: var(--ui-field) !important; }
+.smart-modal-panel.legacy-light :is(.bg-white, .bg-slate-50, .bg-slate-100, thead) { background-color: var(--ui-field) !important; }
 .smart-modal-panel.legacy-light :is(.text-slate-950, .text-slate-900, .text-slate-800) { color: var(--text) !important; }
 .smart-modal-panel.legacy-light :is(.text-slate-700, .text-slate-600, .text-slate-500, .text-slate-400) { color: var(--text-muted) !important; }
 .smart-modal-panel.legacy-light :is(.border, .border-t, .border-b, .border-y, .border-slate-100, .border-slate-200) { border-color: var(--border) !important; }
@@ -72,14 +73,14 @@ html:root .smart-modal-panel {
 .smart-modal-panel.legacy-light :is(.text-blue-700, .text-blue-600, [class~="text-blue-900/70"]) { color: var(--ui-accent) !important; }
 .smart-modal-panel.legacy-light :is(.text-red-800, .text-red-600) { color: var(--color-rose-400) !important; }
 .smart-modal-panel.legacy-light .text-yellow-800 { color: var(--color-amber-400) !important; }
-.smart-modal-panel.legacy-light :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea, .input, .btn-white) {
-  background: var(--ui-field) !important;
+.smart-modal-panel.legacy-light :is(input:not([type="checkbox"], [type="radio"], [type="range"]), .ui-select, textarea, .input, .btn-white) {
+  background-color: var(--ui-field) !important;
   color: var(--text) !important;
   border: 1px solid var(--border) !important;
   box-shadow: none !important;
 }
 .smart-modal-panel.legacy-light :is(input, textarea)::placeholder { color: var(--text-muted) !important; }
-.smart-modal-panel.legacy-light :is(input, select, textarea, .input):focus {
+.smart-modal-panel.legacy-light :is(input, .ui-select, textarea, .input):focus {
   border-color: var(--ui-focus) !important;
   outline: 1px solid var(--ui-focus);
   outline-offset: -2px;
@@ -87,10 +88,20 @@ html:root .smart-modal-panel {
 .smart-modal-panel.legacy-light .btn-white:hover { background: var(--surface-hover) !important; }
 .smart-modal-panel.legacy-light .btn-blue { background: var(--ui-primary-bg) !important; color: var(--ui-primary-ink) !important; }
 @media(max-width:639px) {
-  .app-modal-overlay { --modal-edge: .75rem; padding: .75rem .75rem max(.75rem,env(safe-area-inset-bottom)); }
+  .app-modal-overlay {
+    --modal-edge: .75rem;
+    padding: max(.75rem,env(safe-area-inset-top)) max(.75rem,env(safe-area-inset-right)) max(.75rem,env(safe-area-inset-bottom)) max(.75rem,env(safe-area-inset-left));
+  }
   .app-modal-align { align-items: flex-end; }
-  html:root .smart-modal-panel { max-height: calc(100dvh - .75rem - max(.75rem,env(safe-area-inset-bottom))); }
+  html:root .smart-modal-panel { max-height: calc(100dvh - max(.75rem,env(safe-area-inset-top)) - max(.75rem,env(safe-area-inset-bottom))); }
   .app-modal-heading, .app-modal-body, .app-modal-footer { padding-inline: calc(var(--spacing) * 4); }
   .app-modal-close { min-width: 44px; min-height: 44px; }
   .app-modal-body :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea) { font-size: max(16px, .85rem); }
+}
+@media(max-height:500px) {
+  .app-modal-overlay { --modal-edge: .5rem; padding-block: max(.5rem,env(safe-area-inset-top)) max(.5rem,env(safe-area-inset-bottom)); }
+  html:root .smart-modal-panel { max-height: calc(100dvh - max(.5rem,env(safe-area-inset-top)) - max(.5rem,env(safe-area-inset-bottom))); }
+  .app-modal-heading { min-height: 48px; padding-block: .2rem; }
+  .app-modal-body, .app-modal-footer { padding-block: .55rem; }
+  .app-modal-heading h2 { font-size: 1.05rem; }
 }

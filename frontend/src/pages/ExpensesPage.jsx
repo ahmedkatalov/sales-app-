@@ -1,16 +1,19 @@
+import Select from "../components/Select";
+import { ReportPeriodRow } from "../components/ReportPeriod";
 import WorkspaceHeading from "../components/WorkspaceHeading";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ArrowDownLeft, ArrowRight, Banknote, CalendarDays, CheckCircle2,
   ChevronDown, CreditCard, FileText, Loader2, Paperclip, Plus, ReceiptText,
   RefreshCw, Search, Settings2, SlidersHorizontal, Trash2, User, Wallet, X,
 } from "lucide-react";
 import { del, get, post, put } from "../api";
+import { useBusinessPeriod } from "../hooks/useBusinessDay";
 import Modal from "../components/Modal";
 import { ExpenseError, ExpenseForm, ExpensePhotoViewer, OpeningBalancesForm, OwnerEntryForm } from "../components/ExpenseDialogs";
 import { formatMoney, num } from "../utils/format";
 import {
-  BASE_PRODUCT_TYPE, expenseDay, expensePeriod, expenseSource, filterExpenses,
+  BASE_PRODUCT_TYPE, expenseDay, expensePresets, expenseSource, filterExpenses,
   HOUSEHOLD_TYPES, OWNER_KINDS, SOURCE_LABELS, summarizeExpenses,
 } from "../utils/expenses";
 import "./ExpensesPage.css";
@@ -29,27 +32,17 @@ const recordCount = (count) => {
   return `${count} ${unit}`;
 };
 
-function ExpensePeriodPicker({ period, customDates, busy, onChange, onCustomDates }) {
+function ExpensePeriodPicker({ period, presets, preset, customDates, busy, onChange, onCustomDates }) {
+  const id = useId();
   const changeDate = (key, value) => onChange({ ...period, [key]: value });
   return (
-    <section className="expense-period" aria-label="Период расходов">
-      <div className="expense-period-presets workspace-period">
-        {[["month", "Этот месяц"], ["today", "Сегодня"], ["previous", "Прошлый месяц"], ["all", "Всё время"]].map(([key, label]) => {
-          const dates = expensePeriod(key);
-          return (
-            <button
-              type="button" key={key} disabled={busy}
-              aria-pressed={period.from === dates.from && period.to === dates.to}
-              onClick={() => { onChange(dates); onCustomDates(false); }}
-            >{label}</button>
-          );
-        })}
-      </div>
-      <button type="button" className="expense-button expense-period-custom" disabled={busy} aria-expanded={customDates} onClick={() => onCustomDates(!customDates)}>
-        <CalendarDays size={16} />{periodLabel(period)}<ChevronDown size={14} />
-      </button>
+    <section className="report-period" aria-label="Период расходов">
+      <ReportPeriodRow subject="расходов" presets={presets} period={period} selected={preset}
+        label={periodLabel(period)} id={id} disabled={busy}
+        open={customDates} onOpen={onCustomDates}
+        onChoose={dates => { onChange(dates); onCustomDates(false); }} />
       {customDates && (
-        <div className="expense-date-range">
+        <div className="expense-date-range" id={id}>
           {[["from", "С даты"], ["to", "По дату"]].map(([key, label]) => (
             <label key={key}>{label}
               <input
@@ -198,7 +191,7 @@ export default function ExpensesPage({ currentProfile, workerMode = false }) {
   const [loadError, setLoadError] = useState("");
   const [financeError, setFinanceError] = useState("");
   const [tab, setTab] = useState("journal");
-  const [period, setPeriod] = useState(() => expensePeriod("month"));
+  const { period, presets, preset, select: setPeriod } = useBusinessPeriod(expensePresets, "month");
   const [customDates, setCustomDates] = useState(false);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
@@ -339,14 +332,14 @@ export default function ExpensesPage({ currentProfile, workerMode = false }) {
       {photoWarning && <div className="expense-warning" role="alert"><Paperclip size={18} /><span>{photoWarning}</span><button type="button" className="expense-button" disabled={busy} onClick={retryPhoto}>Повторить загрузку фото</button></div>}
       {!dialog && <ExpenseError>{operationError}</ExpenseError>}
       {!workerMode && <nav className="expense-view-tabs" aria-label="Раздел расходов">
-        <button type="button" aria-pressed={tab === "journal"} onClick={() => setTab("journal")}><ReceiptText size={17} />Журнал расходов</button>
+        <button type="button" aria-pressed={tab === "journal"} onClick={() => setTab("journal")}><ReceiptText size={17} />Журнал <span>расходов</span></button>
         <button type="button" aria-pressed={tab === "owner"} onClick={() => setTab("owner")}><User size={17} />Расчёты с владельцем</button>
       </nav>}
       {tab === "owner" && !workerMode ? (
         <OwnerWorkspace owner={data.owner} opening={data.opening} loading={loading} error={financeError || loadError} blocked={financeBlocked} onEntry={(kind) => open({ kind: "owner", entryKind: kind })} onOpening={() => open({ kind: "opening" })} onDelete={(entry) => open({ kind: "delete-owner", entry })} onRefresh={() => load()} />
       ) : (
         <>
-          <ExpensePeriodPicker period={period} customDates={customDates} busy={busy} onChange={setPeriod} onCustomDates={setCustomDates} />
+          <ExpensePeriodPicker period={period} presets={presets} preset={preset} customDates={customDates} busy={busy} onChange={setPeriod} onCustomDates={setCustomDates} />
           <ExpenseError>{rangeInvalid && "Дата начала позже даты окончания. Исправьте диапазон."}</ExpenseError>
           <ExpenseOverview summary={summary} available={loaded && !rangeInvalid} source={source} busy={busy} onSource={setSource} />
           <div className={`expense-journal-layout ${workerMode ? "is-worker" : ""}`}>
@@ -359,15 +352,15 @@ export default function ExpensesPage({ currentProfile, workerMode = false }) {
               </div>
               <div className="expense-search-toolbar">
                 <label className="expense-search"><Search size={17} /><input aria-label="Найти расход" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Поиск" disabled={busy} />{query && <button type="button" aria-label="Очистить поиск расходов" onClick={() => setQuery("")}><X size={15} /></button>}</label>
-                <select aria-label="Сортировка расходов" value={sort} disabled={busy} onChange={(event) => setSort(event.target.value)}><option value="date">По дате</option><option value="amount">По сумме</option></select>
+                <Select aria-label="Сортировка расходов" value={sort} disabled={busy} onChange={(event) => setSort(event.target.value)}><option value="date">По дате</option><option value="amount">По сумме</option></Select>
                 <button type="button" className="expense-icon-button expense-more-filters" aria-controls="expense-filters" aria-expanded={filtersOpen}
                   aria-label="Фильтры расходов" onClick={() => setFiltersOpen(open => !open)}>
-                  <SlidersHorizontal size={17} />
+                  <SlidersHorizontal size={17} /><span>Фильтры</span>
                 </button>
               </div>
               <div id="expense-filters" className={`expense-journal-filters${filtersOpen ? " is-open" : ""}`}>
                 <div className="expense-segments" role="group" aria-label="Категории расходов">{[["all", "Все"], ["household", "Бытовые"], ["products", "Продукты"]].map(([key, label]) => <button type="button" key={key} aria-pressed={category === key} disabled={busy} onClick={() => { setCategory(key); setType("all"); }}>{label}</button>)}</div>
-                <select aria-label="Статья расхода в журнале" value={type} disabled={busy} onChange={(event) => setType(event.target.value)}><option value="all">Все статьи</option>{filterTypes.map((value) => <option key={value}>{value}</option>)}</select>
+                <Select aria-label="Статья расхода в журнале" value={type} disabled={busy} onChange={(event) => setType(event.target.value)}><option value="all">Все статьи</option>{filterTypes.map((value) => <option key={value}>{value}</option>)}</Select>
                 <button type="button" className="expense-photo-filter" aria-pressed={withPhoto} disabled={busy} onClick={() => setWithPhoto((old) => !old)}><Paperclip size={14} />С фото</button>
               </div>
               {hasFilters && <div className="expense-active-filters"><SlidersHorizontal size={13} /><span>{source !== "all" ? `Источник: ${SOURCE_LABELS[source]}` : "Фильтры включены"}</span><button type="button" disabled={busy} onClick={resetFilters}>Сбросить всё<X size={12} /></button></div>}

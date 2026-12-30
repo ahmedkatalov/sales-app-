@@ -34,9 +34,66 @@ export function validateProfileList(value) {
   if (!Array.isArray(value) || value.some(row => !row || !row.id)) throw new Error('Сервер вернул неполный список. Обновите данные.');
   return value;
 }
+
+const isClockTime = time => typeof time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
+const hhmm = (hour, minute) => [hour, minute].map(n => String(n).padStart(2, '0')).join(':');
+
+export function pointTimeLabel(offset) {
+  if (!Number.isInteger(offset)) return 'Время точки';
+  return `Время точки · UTC${offset < 0 ? '-' : '+'}${hhmm(Math.floor(Math.abs(offset) / 60), Math.abs(offset) % 60)}`;
+}
+
+export function businessDayForm(settings) {
+  const { dayStartHour, dayStartMinute, opensAt, closesAt } = settings;
+  const mode = !opensAt ? 'none' : opensAt === closesAt ? 'always' : 'daily';
+  return { mode, opensAt, closesAt, start: hhmm(dayStartHour, dayStartMinute) };
+}
+
+export function businessDayPayload({ start, opensAt, closesAt, mode }) {
+  if (!isClockTime(start)) return null;
+  const [dayStartHour, dayStartMinute] = start.split(':').map(Number);
+  if (mode === 'none') return { dayStartHour, dayStartMinute, opensAt: '', closesAt: '' };
+  if (mode === 'always') {
+    const time = opensAt === closesAt && isClockTime(opensAt) ? opensAt : '00:00';
+    return { dayStartHour, dayStartMinute, opensAt: time, closesAt: time };
+  }
+  if (!isClockTime(opensAt) || !isClockTime(closesAt)) return null;
+  return { dayStartHour, dayStartMinute, opensAt, closesAt };
+}
+
+export function businessDayExample({ start, opensAt, closesAt, mode }) {
+  if (!isClockTime(start)) return null;
+  const [hour, minute] = start.split(':').map(Number);
+  const before = hhmm(minute ? hour : (hour + 23) % 24, (minute + 59) % 60);
+  const daily = mode === 'daily' && isClockTime(opensAt) && isClockTime(closesAt) && opensAt !== closesAt;
+  const overnight = daily && closesAt < opensAt;
+  const duringWork = daily && (overnight ? start >= opensAt || start < closesAt : start >= opensAt && start < closesAt);
+  const warning = daily && start === closesAt
+    ? 'Сброс совпадает с закрытием. Поздние чеки попадут в новый день. Оставьте запас после закрытия.'
+    : duringWork ? 'Сброс приходится на часы работы. Продажи до и после сброса попадут в разные дни.' : '';
+  // Show a real example one hour after an overnight closing, including partial hours.
+  const lateTime = overnight && closesAt < '23:00' ? hhmm(Number(closesAt.slice(0, 2)) + 1, closesAt.slice(3)) : '';
+  return { before, overnight, warning, lateTime, lateDay: lateTime && lateTime < start ? '10 мая' : '11 мая' };
+}
+
+export function confirmBusinessDay(result, requested) {
+  if (result?.ok !== true || !Number.isInteger(result.utcOffsetMinutes) ||
+      Object.keys(requested).some(key => result[key] !== requested[key])) {
+    throw new Error('Сервер не подтвердил график и время сброса. Обновите страницу и проверьте настройки.');
+  }
+  return validateProfileSetting('/settings/business-day', result);
+}
+
 export function validateProfileSetting(path, value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Настройки не удалось прочитать.');
-  if (path === '/settings/business-day' && (!Number.isInteger(value.dayStartHour) || value.dayStartHour < 0 || value.dayStartHour > 23)) throw new Error('Не удалось прочитать начало рабочего дня.');
+  if (path === '/settings/business-day') {
+    const { dayStartHour, dayStartMinute = 0, opensAt = '', closesAt = '', utcOffsetMinutes } = value;
+    if (!Number.isInteger(dayStartHour) || dayStartHour < 0 || dayStartHour > 23 ||
+        !Number.isInteger(dayStartMinute) || dayStartMinute < 0 || dayStartMinute > 59) throw new Error('Не удалось прочитать начало кассового дня.');
+    if ((opensAt !== '' || closesAt !== '') && (!isClockTime(opensAt) || !isClockTime(closesAt))) throw new Error('Не удалось прочитать график работы.');
+    if (utcOffsetMinutes !== undefined && (!Number.isInteger(utcOffsetMinutes) || Math.abs(utcOffsetMinutes) > 840)) throw new Error('Не удалось прочитать часовой пояс точки.');
+    return { ...value, dayStartMinute, opensAt, closesAt };
+  }
   if (path === '/settings/cashier' && cashierTime(value.resetTime) !== value.resetTime) throw new Error('Не удалось прочитать время выбора кассы.');
   if (path === '/online-orders/key' && (typeof value.key !== 'string' || !value.key)) throw new Error('Ключ не получен. Повторите загрузку.');
   if (path === '/settings/ai' && (typeof value.model !== 'string' || typeof value.baseUrl !== 'string' || typeof value.hasKey !== 'boolean')) throw new Error('Получены неполные настройки ИИ.');

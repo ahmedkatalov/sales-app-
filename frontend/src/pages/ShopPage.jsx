@@ -1,3 +1,4 @@
+import Select from "../components/Select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus, RefreshCw, Search, ReceiptText, Trash2, X } from "lucide-react";
 import { apiGet, apiPost, getSession } from "../api";
@@ -221,6 +222,7 @@ export default function ShopPage() {
     <aside
       className="shop-cart"
       role={mobile ? "dialog" : undefined}
+      tabIndex={mobile ? -1 : undefined}
       aria-modal={mobile || undefined}
       aria-label="Корзина"
     >
@@ -315,8 +317,8 @@ export default function ShopPage() {
         )}
       </div>
 
-      <div className="shop-checkout space-y-2 p-3.5">
-        <select
+      <div className="shop-checkout p-3.5">
+        <Select
           value={employeeId}
           onChange={(e) => setEmployeeId(e.target.value)}
           aria-label="Сотрудник"
@@ -328,32 +330,44 @@ export default function ShopPage() {
               {e.name}
             </option>
           ))}
-        </select>
+        </Select>
 
-        <select
+        <Select
           value={paymentType}
           aria-label="Способ оплаты"
           onChange={(e) => setPaymentType(e.target.value)}
-          className="ui-control w-full"
+          className="shop-payment-method ui-control w-full"
         >
           <option value="cash">Наличные</option>
           <option value="transfer">Перевод</option>
-        </select>
+        </Select>
+
+        <Select
+          value={discount}
+          aria-label="Скидка"
+          onChange={(e) => setDiscount(Number(e.target.value))}
+          className="shop-discount ui-control w-full"
+        >
+          <option value={0}>Без скидки</option>
+          <option value={5}>Скидка 5%</option>
+          <option value={10}>Скидка 10%</option>
+          <option value={15}>Скидка 15%</option>
+        </Select>
 
         {paymentType === "transfer" && (
-          <select
+          <Select
             value={cardId}
             aria-label="Счёт для перевода"
             onChange={(e) => setCardId(e.target.value)}
             className="ui-control w-full"
           >
-            <option value="">Карта</option>
+            <option value="">Выберите счёт</option>
             {safe_cards.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name} / {c.owner}
               </option>
             ))}
-          </select>
+          </Select>
         )}
 
         {paymentType === "cash" && (
@@ -368,35 +382,24 @@ export default function ShopPage() {
           />
         )}
 
-        <select
-          value={discount}
-          aria-label="Скидка"
-          onChange={(e) => setDiscount(Number(e.target.value))}
-          className="ui-control w-full"
-        >
-          <option value={0}>Без скидки</option>
-          <option value={5}>Скидка 5%</option>
-          <option value={10}>Скидка 10%</option>
-          <option value={15}>Скидка 15%</option>
-        </select>
-
         <div className="shop-checkout-amounts">
-          <div className="flex justify-between text-sm text-[var(--text-muted)]">
-            <span>Сумма</span>
-            <span>{formatMoney(subtotal)}</span>
-          </div>
-
           {discountAmount > 0 && (
-            <div className="mt-1 flex justify-between text-sm text-[var(--text-muted)]">
-              <span>Скидка</span>
-              <span>-{formatMoney(discountAmount)}</span>
-            </div>
+            <>
+              <div className="flex justify-between text-sm text-[var(--text-muted)]">
+                <span>До скидки</span>
+                <span>{formatMoney(subtotal)} ₽</span>
+              </div>
+              <div className="mt-1 flex justify-between text-sm text-[var(--text-muted)]">
+                <span>Скидка</span>
+                <span>−{formatMoney(discountAmount)} ₽</span>
+              </div>
+            </>
           )}
 
           <div className="flex items-baseline justify-between gap-3">
             <span className="font-semibold">Итого</span>
             <span className="text-3xl font-semibold tabular-nums tracking-tight">
-              {formatMoney(total)}
+              {formatMoney(total)} ₽
             </span>
           </div>
 
@@ -404,14 +407,14 @@ export default function ShopPage() {
           {paymentType === "cash" && hasCash && cashNum >= total && (
             <div className="shop-change">
               <span>Сдача</span>
-              <span>{formatMoney(Math.max(0, changeAmount))}</span>
+              <span>{formatMoney(Math.max(0, changeAmount))} ₽</span>
             </div>
           )}
 
           {paymentType === "cash" && hasCash && cashNum < total && (
             <div className="shop-change is-short">
               <span>Не хватает</span>
-              <span>{formatMoney(total - cashNum)}</span>
+              <span>{formatMoney(total - cashNum)} ₽</span>
             </div>
           )}
         </div>
@@ -439,7 +442,7 @@ export default function ShopPage() {
               </div>
 
               <div className="shop-menu-actions">
-                <select
+                <Select
                   value={employeeId}
                   onChange={(e) => setEmployeeId(e.target.value)}
                   aria-label="Сотрудник"
@@ -451,7 +454,7 @@ export default function ShopPage() {
                       {e.name}
                     </option>
                   ))}
-                </select>
+                </Select>
 
                 <button
                   type="button"
@@ -535,7 +538,7 @@ export default function ShopPage() {
           </div>
         </main>
 
-        <div className="shop-desktop-cart">{renderCart()}</div>
+        {!mobile && <div className="shop-desktop-cart">{renderCart()}</div>}
       </div>
 
       {mobile && (

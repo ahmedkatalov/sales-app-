@@ -29,7 +29,11 @@ export function setProfilePreviewScenario(value) {
   cards = { 900101: [{ id: 31, name: 'Сбер · Основная', owner: 'Анна Миронова' }, { id: 32, name: 'Т-Банк · Закупки', owner: 'Noor Coffee' }], 900102: [], 900103: [] };
   access = [{ id: 41, userId: 11, username: 'center.admin', workspaceId: 2, workspaceName: points[1].name, role: 'branch_admin' }];
   permissions = [{ id: 51, userId: 12, workspaceId: 1, pages: JSON.stringify(['/pos', '/pending-payments', '/debts', '/expenses']) }, { id: 52, userId: 13, workspaceId: 2, pages: JSON.stringify(['/pos', '/pending-payments', '/warehouse']) }];
-  hours = { 900101: 6, 900102: 9, 900103: 8 }; key = 'demo_order_key_not_a_real_credential';
+  hours = {
+    900101: { dayStartHour: 6, dayStartMinute: 0, opensAt: '08:00', closesAt: '01:00' },
+    900102: { dayStartHour: 9, dayStartMinute: 15, opensAt: '10:00', closesAt: '21:00' },
+    900103: { dayStartHour: 8, dayStartMinute: 0, opensAt: '', closesAt: '' },
+  }; key = 'demo_order_key_not_a_real_credential';
   aiLimits = { dailyRub: 0, monthlyRub: 0 };
   ai = {
     provider: 'aitunnel', model: 'claude-sonnet-4.6', baseUrl: 'https://api.aitunnel.ru/v1',
@@ -65,7 +69,7 @@ export function profilePreviewResponse(url, options = {}) {
     if (path === '/workspace-access') return json(access);
     if (path === '/user-permissions') return json(permissions);
     if (path === '/cards') return json(cards[dataId] || []);
-    if (path === '/settings/business-day') return json({ dayStartHour: hours[dataId] || 0 });
+    if (path === '/settings/business-day') return json({ dayStartHour: 0, dayStartMinute: 0, opensAt: '', closesAt: '', ...hours[dataId], utcOffsetMinutes: 180 });
     if (path === '/settings/receipts') return json(getProfilePreviewReceiptSettings(dataId));
     if (path === '/online-orders/key') return json({ key });
     if (path === '/settings/ai') return json(ai);
@@ -112,7 +116,11 @@ export function profilePreviewResponse(url, options = {}) {
     employee.userId = body.userId;
     return json({ ok: true, userId: body.userId });
   }
-  if (method === 'PUT' && path === '/settings/business-day') { hours[dataId] = body.dayStartHour; return json({ ok: true, dayStartHour: body.dayStartHour }); }
+  if (method === 'PUT' && path === '/settings/business-day') {
+    const { dayStartHour, dayStartMinute, opensAt, closesAt } = body;
+    hours[dataId] = { dayStartHour, dayStartMinute, opensAt, closesAt };
+    return json({ ok: true, ...hours[dataId], utcOffsetMinutes: 180 });
+  }
   if (method === 'PUT' && path === '/settings/receipts') {
     const saved = getProfilePreviewReceiptSettings(dataId);
     const endpoint = String(body.endpoint || '');

@@ -173,13 +173,17 @@ func getOwnerFinance(c *gin.Context) {
 		return
 	}
 	accID := accountID(c)
-	off := dayOffset(accID)
 	tx, err := db.Begin()
 	if err != nil {
 		financeReadFailed(c)
 		return
 	}
 	defer tx.Rollback()
+	off, err := dayOffset(tx, accID)
+	if err != nil {
+		financeReadFailed(c)
+		return
+	}
 	op, err := readOpeningBalances(tx, accID)
 	if err != nil {
 		financeReadFailed(c)
@@ -239,13 +243,17 @@ func getFinanceReport(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Проверьте даты отчёта"})
 		return
 	}
-	off := dayOffset(accID)
 	tx, err := db.Begin()
 	if err != nil {
 		financeReadFailed(c)
 		return
 	}
 	defer tx.Rollback()
+	off, err := dayOffset(tx, accID)
+	if err != nil {
+		financeReadFailed(c)
+		return
+	}
 	op, err := readOpeningBalances(tx, accID)
 	if err != nil {
 		financeReadFailed(c)
@@ -418,13 +426,17 @@ func createOwnerEntry(c *gin.Context) {
 	}
 	// Два кассира могут одновременно открыть форму на весь остаток. Повторяем
 	// проверку внутри транзакции. Изъятия прибыли долг не затрагивают.
-	off := dayOffset(accID)
 	tx, err := db.Begin()
 	if err != nil {
 		financeReadFailed(c)
 		return
 	}
 	defer tx.Rollback()
+	off, err := dayOffset(tx, accID)
+	if err != nil {
+		financeReadFailed(c)
+		return
+	}
 	if req.Kind == "reimbursement" {
 		op, err := readOpeningBalances(tx, accID)
 		if err != nil {

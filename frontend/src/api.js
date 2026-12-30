@@ -1,4 +1,5 @@
 import { cashierTime, validCashierProfile } from "./utils/cashierClock.js";
+import { cachedBusinessDay } from "./utils/businessDay.js";
 
 // На проде frontend ходит через Nginx:
 // https://okvionsales.ru/api
@@ -93,7 +94,10 @@ export function getCurrentProfile() {
     const p = JSON.parse(localStorage.getItem("sales_app_profile") || "null");
     if (!p) return null;
     const point = workspaceAccountId();
-    if (!validCashierProfile(p, { point, user: getSession()?.id, resetTime: getCashierTime(point) })) {
+    if (!validCashierProfile(p, {
+      point, user: getSession()?.id, resetTime: getCashierTime(point),
+      utcOffsetMinutes: cachedBusinessDay(point)?.utcOffsetMinutes,
+    })) {
       localStorage.removeItem("sales_app_profile");
       return null;
     }

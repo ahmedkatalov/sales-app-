@@ -41,7 +41,7 @@ import {
   setCurrentWorkspace,
   setSession,
 } from "./api";
-import { setDayStartHour } from "./utils/format";
+import { BusinessDayContext, usePointClock } from "./hooks/useBusinessDay";
 import { usePrinterService } from "./utils/printerService";
 
 const adminLinks = ownerLinks;
@@ -66,7 +66,8 @@ export default function App() {
   const [profile, setProfile] = useState(getCurrentProfile);
   const [pickerOpen, setPickerOpen] = useState(false);
   const dayAccount = workspace?.dataAccountId || session?.dataAccountId || session?.accountId;
-  const roster = useCashierRoster(session, dayAccount, setProfile);
+  const day = usePointClock(dayAccount, session?.token);
+  const roster = useCashierRoster(session, dayAccount, setProfile, day?.utcOffsetMinutes);
   const employees = roster.items;
   // Запрос пароля при выборе продавца за кассой (на общем устройстве)
   const [pwPrompt, setPwPrompt] = useState(null); // выбранный employee
@@ -171,21 +172,6 @@ export default function App() {
       .then((r) => { if (r && r.appearance) hydrateAppearance(r.appearance); })
       .catch(() => {});
   }, [session]);
-
-  // Отчёты инициализируют диапазон дат при первом рендере. Сначала
-  // загружаем настройки выбранной точки, отбрасывая ответы от предыдущей.
-  const [dayReady, setDayReady] = useState(null);
-  useEffect(() => {
-    setDayStartHour(0);
-    setDayReady(null);
-    if (!dayAccount) return;
-    let active = true;
-    get("/settings/business-day", { dataAccountId: dayAccount })
-      .then(result => { if (active) setDayStartHour(result.dayStartHour); })
-      .catch(() => { if (active) window.notify?.("Не удалось загрузить начало рабочего дня. Даты считаются с полуночи.", "warning"); })
-      .finally(() => { if (active) setDayReady(dayAccount); });
-    return () => { active = false; };
-  }, [dayAccount]);
 
   useEffect(() => {
     if (!session) return;
@@ -339,6 +325,7 @@ export default function App() {
     roster.refresh();
   };
   const cancelPassword = () => { setPwPrompt(null); setPwInput(""); setPwError(""); };
+  const needsDay = ["/home", "/work", "/finance", "/analytics", "/sales-analytics", "/team", "/expenses", "/debts"].includes(location.pathname);
   const passwordFields = pwPrompt && (
     <>
           <p className="mb-4 text-sm text-(--text-muted)">
@@ -374,8 +361,13 @@ export default function App() {
             </div>
           </div>
         }>
-        {dayAccount && dayReady !== dayAccount && ["/home", "/work", "/finance", "/analytics", "/sales-analytics", "/team", "/expenses", "/debts"].includes(location.pathname)
+        <BusinessDayContext.Provider value={day}>
+        {dayAccount && !day && (needsDay || isPosRoute || location.pathname === "/pending-payments")
           ? <div className="sh-access-loading" role="status">Загружаю настройки точки…</div>
+          : needsDay && day?.unavailable
+          ? <div className="sh-access-loading" role="alert">Не удалось определить кассовый день.
+              <button type="button" className="sh-button" onClick={day.retry}>Повторить</button>
+            </div>
           : <Routes key={dayAccount}>
           <Route path="/" element={<Navigate to={isWorker ? "/pos" : "/home"} replace />} />
           <Route path="/home" element={isWorker ? <Navigate to="/pos" replace /> : <HomePage />} />
@@ -397,6 +389,7 @@ export default function App() {
           <Route path="/cards" element={<Navigate to="/profile" replace />} />
           <Route path="*" element={<Navigate to={isWorker ? "/pos" : "/home"} replace />} />
         </Routes>}
+        </BusinessDayContext.Provider>
         </Suspense>
       </AppShell>
 

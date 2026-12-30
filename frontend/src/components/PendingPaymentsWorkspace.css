@@ -67,13 +67,13 @@
 .pending-queue-header h2 small { color: var(--ui-accent); padding: .18rem .48rem; background: var(--brand-soft); border-radius: var(--ui-radius); font-size: .75rem; font-weight: 620; font-variant-numeric: tabular-nums; }
 .pending-queue-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; }
 .pending-search { display: flex; align-items: center; flex: 1 1 10rem; min-width: 0; gap: .55rem; padding-inline: .7rem; }
-.pending-search, .pending-queue-toolbar select { min-height: max(44px, 2.65rem); border: 1px solid var(--border); border-radius: var(--ui-radius); background: var(--ui-field); color: var(--text-muted); }
+.pending-search, .pending-queue-toolbar .ui-select { min-height: max(44px, 2.65rem); border: 1px solid var(--border); border-radius: var(--ui-radius); background: var(--ui-field); color: var(--text-muted); }
 .pending-search input { flex: 1; width: 100%; min-width: 0; background: transparent; color: var(--text); padding-block: .55rem; font-size: .79rem; }
 .pending-search input::placeholder { color: var(--text-muted); }
 .pending-search input:focus-visible { outline: none; }
 .pending-search:focus-within { border-color: var(--ui-accent); }
 .pending-search button { display: grid; place-items: center; min-width: 2rem; min-height: 2rem; }
-.pending-queue-toolbar select { min-width: 0; padding-inline: .6rem; font-size: .74rem; }
+.pending-queue-toolbar .ui-select { flex: 0 0 10.4rem; min-width: 0; color: var(--text); font-size: .82rem; }
 .pending-queue-filters { display: flex; flex-wrap: wrap; gap: .1rem .7rem; padding-inline: var(--pending-padding); border-bottom: 1px solid var(--ui-rule); }
 .pending-queue-filters button { display: inline-flex; align-items: center; gap: .35rem; min-height: 44px; padding: .3rem .2rem; border-bottom: 2px solid transparent; color: var(--text-muted); font-size: .75rem; }
 .pending-queue-filters button:hover:not(:disabled), .pending-queue-filters button[aria-pressed="true"] { color: var(--text); }
@@ -165,7 +165,7 @@
 .pending-payment-fields { margin-block: .85rem; }
 .pending-payment-fields > label { display: block; color: var(--text-muted); font-size: .74rem; margin-bottom: .4rem; }
 .pending-cash-input { display: flex; align-items: center; color: var(--text-muted); padding-inline-end: .75rem; }
-.pending-cash-input, .pending-payment-fields > select { border: 1px solid var(--border); border-radius: var(--ui-radius); background: var(--ui-field); }
+.pending-cash-input, .pending-payment-fields > .ui-select { border: 1px solid var(--border); border-radius: var(--ui-radius); background: var(--ui-field); }
 .pending-cash-input input { width: 100%; min-width: 0; padding: .55rem .75rem; border: 0; background: transparent; font-size: 1.35rem; font-weight: 570; color: var(--text); font-variant-numeric: tabular-nums; }
 .pending-cash-input input::placeholder { color: var(--text-muted); }
 .pending-workspace .pending-cash-input > input:focus { outline: none; box-shadow: none; }
@@ -173,7 +173,7 @@
 .pending-cash-presets { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .55rem; }
 .pending-cash-presets button { flex: 1 0 auto; font-weight: 550; min-height: 2.75rem; padding: .5rem .6rem; border: 1px solid var(--border); border-radius: var(--ui-radius); font-size: .78rem; }
 .pending-cash-presets button:hover:not(:disabled) { background: var(--surface-hover); }
-.pending-payment-fields > select { width: 100%; min-height: 44px; color: var(--text); padding: .55rem; font-size: .8rem; }
+.pending-payment-fields > .ui-select { width: 100%; min-height: 44px; color: var(--text); padding: .55rem; font-size: .8rem; }
 .pending-help, .pending-invalid { font-size: .77rem; line-height: 1.45; margin-top: .5rem; }
 .pending-help { color: var(--text-muted); }
 .pending-invalid { color: var(--pending-danger); }
@@ -235,27 +235,45 @@ html:root :is(.pending-workspace, .pending-modal-scope) .app-modal-heading { bac
   .pending-details { position: static; max-height: none; overflow: visible; }
   .pending-back { display: inline-flex; }
   .pending-detail-placeholder { display: none; }
+  .pending-detail-heading { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .6rem; }
+  .pending-detail-heading > div { display: contents; }
+  .pending-detail-heading .pending-back { grid-column: 1; grid-row: 1; }
+  .pending-detail-heading h2 { grid-column: 2; grid-row: 1; overflow-wrap: anywhere; }
+  .pending-detail-heading .pending-status { grid-column: 3; grid-row: 1; }
+  .pending-detail-heading .pending-receipt-meta { grid-column: 1 / -1; margin: 0; justify-content: space-between; }
 }
 @media (max-width: 600px) {
-  .pending-workspace { --pending-padding: calc(var(--spacing) * 3.25); }
+  .pending-workspace { --pending-padding: calc(var(--spacing) * 3.25); --pending-gap: .75rem; }
+  .pending-workspace .workspace-heading-actions .pending-new-sale { flex: 1; }
   .pending-metrics dt { font-size: .69rem; }
   .pending-metrics dt svg, .pending-ticket-seller span { display: none; }
   .pending-metrics { grid-template-columns: minmax(0, .9fr) minmax(0, 1.25fr) minmax(0, 1fr); }
   .pending-metrics > div { padding: .75rem .55rem; display: flex; flex-direction: column; justify-content: space-between; }
   .pending-metrics dd { font-size: clamp(.95rem, 4vw, 1.25rem); }
   .pending-workspace.is-embedded .pending-metrics dd { font-size: clamp(.8rem, 3.9vw, 1.12rem); }
-  .pending-status { max-width: 9rem; }
+  .pending-status { max-width: 6rem; }
+  .pending-detail-heading h2 { font-size: 1rem; }
   .pending-cash-presets button { padding-inline: .4rem; font-size: .72rem; }
   .pending-metrics dd small { font-size: .62rem; }
   .pending-overview { gap: .45rem; }
   .pending-queue-header h2 { font-size: 1rem; }
-  .pending-queue-toolbar select { flex: 1 1 auto; }
+  .pending-queue-toolbar .ui-select { flex: 1 1 10.4rem; }
+  .pending-queue-toolbar .pending-search { flex-basis: 9.5rem; }
   .pending-queue-filters { gap: .05rem .45rem; }
   .pending-queue-filters button { font-size: .72rem; }
   .pending-queue-card { gap: .4rem; }
   .pending-ticket-money strong { font-size: 1rem; }
-  .pending-search input, .pending-cash-input input, .pending-payment-fields > select { font-size: max(16px, 1rem); }
+  .pending-search input, .pending-cash-input input, .pending-payment-fields > .ui-select { font-size: max(16px, 1rem); }
   .pending-add-items { font-size: .73rem !important; }
+}
+@media (max-width: 360px) {
+  .pending-workspace.is-embedded .pending-overview { align-items: stretch; }
+  .pending-workspace.is-embedded .pending-metrics > div { padding: .55rem .3rem; }
+  .pending-workspace.is-embedded .pending-metrics dt { font-size: .66rem; overflow-wrap: anywhere; }
+  .pending-detail-heading { gap: .4rem; }
+  .pending-detail-heading .pending-status svg { display: none; }
+  .pending-detail-heading .pending-status { max-width: 5rem; }
+  .pending-cash-presets button { flex-basis: calc(50% - .35rem); }
 }
 @media (prefers-reduced-motion: reduce) {
   .pending-workspace .animate-spin, .pending-workspace .animate-pulse { animation: none; }

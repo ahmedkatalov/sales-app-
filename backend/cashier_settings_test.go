@@ -26,6 +26,7 @@ func cashierSettingsAPI(t *testing.T) func(int, int, string, string, string, int
 	r.DELETE("/employees/:id", deleteEmployee)
 	r.GET("/settings/cashier", getCashierSettings)
 	r.PUT("/settings/cashier", setCashierSettings)
+	r.GET("/settings/business-day", getBusinessDaySettings)
 	r.PUT("/settings/business-day", setBusinessDaySettings)
 	r.POST("/sales", createSale)
 	return func(user, point int, method, path, body string, status int) string {
@@ -210,7 +211,7 @@ func TestCashierResetIndependentOfBusinessDay(t *testing.T) {
 	createTables()
 	check(8, a, "06:35")
 	check(7, b, "07:00")
-	if dayStartHour(a) != 9 {
+	if d, err := readBusinessDay(db, a); err != nil || d.startMinutes() != 9*60 {
 		t.Fatal("cashier settings changed the reporting period")
 	}
 }

@@ -1,3 +1,4 @@
+import Select from './Select';
 import { useMemo, useRef, useState } from 'react';
 import { Check, FileUp, FileText, Loader2, Search, Download, TriangleAlert } from 'lucide-react';
 import { get, post, getCurrentWorkspace, getSession } from '../api';
@@ -208,9 +209,9 @@ export default function MenuImportModal({ onClose, onImported, selectedType, sel
           <p>Совпадение по разделу, папке и названию. Существующий состав сохраняется. Сырьё связывается по названию и совместимым единицам.</p>
           <div className="mi-tools">
             <label><Search size={16} /><input type="search" aria-label="Найти в файле" placeholder="Товар или папка" value={query} onChange={e=>{setQuery(e.target.value);setLimit(pageSize);}} /></label>
-            <select aria-label="Фильтр строк" value={filter} onChange={e=>{setFilter(e.target.value);setLimit(pageSize);}}>
+            <Select aria-label="Фильтр строк" value={filter} onChange={e=>{setFilter(e.target.value);setLimit(pageSize);}}>
               {filters.map(([id,label])=><option key={id} value={id}>{label}</option>)}
-            </select>
+            </Select>
           </div>
           <div className="mi-select"><span>Найдено {shown.length} из {rows.length}</span>
             <button type="button" onClick={()=>selectShown(true)}>Выбрать</button>

@@ -1,20 +1,24 @@
+import Select from "../components/Select";
 import "./POSPage.css";
+import "../components/RecipeFields.css";
 import "./POSDialogs.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { del, get, getCurrentProfile, getSession, post } from "../api";
+import { del, get, getCurrentProfile, getSession, post, workspaceAccountId } from "../api";
 import Modal from "../components/Modal";
 import PendingPaymentsModal from "../components/PendingPaymentsModal";
 import PrinterConnection from "../components/PrinterConnection";
 import PurchaseReceiptDialog from "../components/PurchaseReceiptDialog";
 import DeleteSaleDialog, { DeleteSaleButton } from "../components/DeleteSaleDialog";
-import { asArray, formatMoney, num, businessISO, prettyName } from "../utils/format";
+import { asArray, formatMoney, num, prettyName } from "../utils/format";
+import { pointClock } from "../utils/businessDay";
 import { normalizeSale, salePaymentLabel } from "../utils/sales";
 import { canReplaceCart, cashPayment, checkoutCashier, checkoutTotals, lineTotal, newClientRef, onlineCartItems, parseCash, saveCheckout } from "../utils/checkout";
 import { UNIT_LABELS, getWarehouseUnitCost } from "../utils/menu";
 import { matchSuggestedIngredient, useIngredientSuggest, useMenuSuggestion } from "../hooks/useIngredientSuggest";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import useBusinessDay from "../hooks/useBusinessDay";
 import useDialogFocus from "../utils/useDialogFocus";
 import { useReceiptPrinter } from "../utils/receiptPrinter";
 import {
@@ -24,9 +28,73 @@ import {
   Pizza, Salad, Sandwich, Soup, Utensils, Wallet, X,
 } from "lucide-react";
 
-// Бизнес-дата на N дней назад (0 = сегодня) с учётом времени открытия точки.
-// Вне компонента — eslint (react-hooks/purity) не любит Date.now/new Date в теле.
-const businessDayISO = (daysAgo = 0) => businessISO(new Date(Date.now() - daysAgo * 86400000));
+const dayLabel = (iso) => iso.split("-").reverse().join(".");
+
+function shiftStartLabel(openedAt) {
+  const date = new Date(openedAt || "");
+  if (!Number.isFinite(date.getTime())) return "За всю открытую смену";
+  const clock = pointClock(date).toISOString();
+  return `Смена открыта ${dayLabel(clock.slice(0, 10))} в ${clock.slice(11, 16)}`;
+}
+
+function ReceiptPeriod({ day, date = day.today }) {
+  if (day.unavailable) return (
+    <div role="alert" className="space-y-2 text-sm">
+      <p>Не удалось определить кассовый день. Проверьте соединение.</p>
+      <button type="button" className="pos-dialog-button px-3" onClick={day.retry}>Загрузить настройки</button>
+    </div>
+  );
+  const { opensAt, closesAt, resetAt, outsideHours } = day;
+  const next = new Date(date + "T00:00:00Z");
+  next.setUTCDate(next.getUTCDate() + 1);
+  const until = next.toISOString().slice(0, 10);
+  return (
+    <div className="space-y-1 text-xs leading-relaxed tabular-nums">
+      <p className="flex flex-wrap items-center gap-x-1.5 font-semibold">
+        <Clock3 size={14} className="pos-dialog-muted" aria-hidden="true" />
+        <span>Чеки с <time dateTime={`${date}T${resetAt}`}>{resetAt} {dayLabel(date)}</time></span>
+        <span>до <time dateTime={`${until}T${resetAt}`}>{resetAt} {dayLabel(until)}</time></span>
+      </p>
+      {opensAt && closesAt && (
+        <p className="pos-dialog-muted">
+          График точки · {opensAt === closesAt ? "Круглосуточно" : `${opensAt}–${closesAt}${closesAt < opensAt ? " следующего дня" : ""}`}
+        </p>
+      )}
+      {date === day.today && outsideHours && (
+        <p className="pos-dialog-review" role="status">
+          Сейчас вне графика. Можно продолжать продажи. В {resetAt} начнётся новый день чеков. Смена автоматически не закроется.
+        </p>
+      )}
+    </div>
+  );
+}
+
+// Дата и граница дня могут меняться, пока окно открыто. Скрываем прошлый
+// результат до первой отрисовки нового периода и игнорируем запоздалые ответы.
+function useDayReport(open, date, scope, load) {
+  const [report, setReport] = useState(null);
+  const [revision, setRevision] = useState(0);
+  useLayoutEffect(() => {
+    setReport(null);
+    if (!open) return;
+    let active = true;
+    load(date).then(
+      data => { if (active) setReport({ data }); },
+      error => { if (active) setReport({ error }); },
+    );
+    return () => { active = false; };
+  }, [open, date, scope, load, revision]);
+  return { ...report, loading: !report, refresh: () => setRevision(n => n + 1) };
+}
+
+async function loadDayReceipts(date) {
+  const sales = await get(`/sales?from=${date}&to=${date}`, { cache: "no-store" });
+  if (!Array.isArray(sales)) throw new Error("Не удалось прочитать список чеков.");
+  return sales.map(sale => normalizeSale({
+    ...sale, createdAt: sale.createdAt || sale.created_at, paymentType: sale.paymentType || sale.payment_type,
+  }));
+}
+
 const receiptDrawerQuery = "(max-width: 900px), (max-width: 1100px) and (orientation: portrait)";
 const lineKey = item => item.lineKey ?? item.productId;
 const categoryIcons = [
@@ -321,7 +389,10 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const [shiftNote, setShiftNote] = useState("");
   const [shiftResult, setShiftResult] = useState(null); // итог закрытия
   const [cashCheckModal, setCashCheckModal] = useState(false); // «Проверить кассу» — просмотр текущей наличности
-  const [cashCheckLoading, setCashCheckLoading] = useState(false);
+  const businessDay = useBusinessDay();
+  const { today, yesterday, opensAt, closesAt, resetAt, utcOffsetMinutes } = businessDay;
+  const pointId = workspaceAccountId();
+  const dayScope = [pointId, today, opensAt, closesAt, resetAt, utcOffsetMinutes].join("|");
 
   // Карты (счета для оплаты переводом): добавление прямо из кассы.
   const [cardModal, setCardModal] = useState(false);
@@ -364,10 +435,10 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
 
   const [shiftUnavailable, setShiftUnavailable] = useState(false);
   const shiftLoadSequence = useRef(0);
-  const loadCashShift = async () => {
+  const loadCashShift = useCallback(async () => {
     const sequence = ++shiftLoadSequence.current;
     try {
-      const r = await get("/cash/shift/current");
+      const r = await get("/cash/shift/current", { cache: "no-store" });
       if (sequence !== shiftLoadSequence.current) return;
       if (typeof r?.open !== "boolean" || (r.open && !r.shift?.id)) throw new Error("Нет данных смены");
       setCashShift(r.open ? r.shift : null);
@@ -375,39 +446,34 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
     } catch {
       if (sequence === shiftLoadSequence.current) setShiftUnavailable(true);
     }
-  };
-  useEffect(() => { loadCashShift(); }, []);
+  }, []);
+  useEffect(() => { loadCashShift(); }, [loadCashShift]);
 
-  // Итоги за сегодня (рабочий день): продаж, выручка, сколько нала принесли продажи.
-  const [todayStats, setTodayStats] = useState(null);
-
-  // «Проверить кассу»: обновляем цифры и открываем окно (актуально даже если
-  // продажи шли на другом устройстве — не доверяем устаревшему состоянию).
-  // Заодно тянем «за сегодня» — сколько работник наработал за день.
+  // Итоги рабочего дня и наличность за всю открытую смену считаются независимо.
+  const loadCashCheck = useCallback(async (date) => {
+    const [stats] = await Promise.all([
+      date ? get(`/sales/stats?from=${date}&to=${date}`, { cache: "no-store" }).catch(() => null) : null,
+      loadCashShift(),
+    ]);
+    return stats;
+  }, [loadCashShift]);
+  const { data: todayStats, loading: cashCheckLoading, refresh: refreshCashCheck } =
+    useDayReport(cashCheckModal, today, dayScope, loadCashCheck);
   const [shiftWarning, setShiftWarning] = useState("");
-  const openCashCheck = async (warning = "") => {
+  const openCashCheck = (warning = "") => {
     setShiftWarning(typeof warning === "string" ? warning : "");
     setCashCheckModal(true);
-    setCashCheckLoading(true);
-    setTodayStats(null);
-    const today = businessISO();
-    const statsPromise = get(`/sales/stats?from=${today}&to=${today}`).catch(() => null);
-    try {
-      await loadCashShift();
-      setTodayStats(await statsPromise);
-    } finally { setCashCheckLoading(false); }
   };
 
   // «Чеки»: работник видит, что пробил ЗА СЕГОДНЯ (по умолчанию), а если хочет —
   // может переключиться на «Вчера». По дню, а не по смене: смена может тянуться
   // с прошлого дня (если не закрыли) и мешать вчерашние чеки к сегодняшним.
   const [receiptsModal, setReceiptsModal] = useState(false);
-  const [receiptsLoading, setReceiptsLoading] = useState(false);
   const [receiptsDay, setReceiptsDay] = useState("today"); // 'today' | 'yesterday'
-  const [receiptsSales, setReceiptsSales] = useState([]);
+  const receiptsDate = receiptsDay === "yesterday" ? yesterday : today;
+  const { data: receiptsSales, loading: receiptsLoading, error: receiptsError, refresh: refreshReceipts } =
+    useDayReport(receiptsModal && !!receiptsDate, receiptsDate, dayScope, loadDayReceipts);
   const [saleToDelete, setSaleToDelete] = useState(null);
-  const [receiptsError, setReceiptsError] = useState("");
-  const receiptsSeq = useRef(0);
   const [printerModal, setPrinterModal] = useState(false);
   const printer = useReceiptPrinter();
   const canConnectPrinter = Boolean(printer.driver && !printer.connected && !printer.connecting);
@@ -419,37 +485,27 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
   const printerInfo = [printer.pointName, printerTitle, printer.systemPrint ? "Выбор при печати" : printer.error || printer.stateLabel].join(" · ");
   const [receiptIssuing, setReceiptIssuing] = useState(false);
   const [purchaseReceipt, setPurchaseReceipt] = useState(null);
-  const loadReceipts = async (day) => {
-    const seq = ++receiptsSeq.current;
-    setReceiptsLoading(true);
-    setReceiptsError("");
-    try {
-      const iso = businessDayISO(day === "yesterday" ? 1 : 0);
-      const r = await get(`/sales?from=${iso}&to=${iso}`);
-      if (!Array.isArray(r)) throw new Error("Не удалось прочитать список чеков.");
-      if (seq === receiptsSeq.current) setReceiptsSales(r.map(sale => normalizeSale({
-        ...sale, createdAt: sale.createdAt || sale.created_at, paymentType: sale.paymentType || sale.payment_type,
-      })));
-    } catch (failure) {
-      if (seq === receiptsSeq.current) setReceiptsError(failure.message || "Не удалось обновить чеки.");
-    } finally {
-      if (seq === receiptsSeq.current) setReceiptsLoading(false);
-    }
-  };
-  const afterSaleDeleted = (id) => {
-    setReceiptsSales(current => current.filter(sale => sale.id !== id));
-    loadReceipts(receiptsDay);
+  const afterSaleDeleted = () => {
+    refreshReceipts();
     loadCashShift();
   };
   const openReceipts = () => {
     setReceiptsModal(true);
     setReceiptsDay("today");
-    setReceiptsSales([]);
-    setReceiptIssuing(false);
-    loadReceipts("today");
-    get("/receipts/status").then((result) => setReceiptIssuing(result?.enabled === true)).catch(() => {});
   };
-  const switchReceiptsDay = (day) => { setReceiptsDay(day); loadReceipts(day); };
+  const switchReceiptsDay = (day) => {
+    if (day === receiptsDay) refreshReceipts();
+    else setReceiptsDay(day);
+  };
+  useEffect(() => {
+    if (!receiptsModal) return;
+    let active = true;
+    setReceiptIssuing(false);
+    get("/receipts/status").then((result) => {
+      if (active) setReceiptIssuing(result?.enabled === true);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [receiptsModal, pointId]);
 
   // «К оплате» прямо из кассы: счётчик отложенных чеков + модалка приёма оплаты.
   const [pendingModal, setPendingModal] = useState(null);
@@ -465,7 +521,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
     const onChange = () => { refreshPendingCount(); loadCashShift(); };
     window.addEventListener("sales-pending-change", onChange);
     return () => window.removeEventListener("sales-pending-change", onChange);
-  }, [refreshPendingCount]);
+  }, [refreshPendingCount, loadCashShift]);
 
   useEffect(() => {
     if (routeOrderId === null) return;
@@ -662,7 +718,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
         setShiftModal(null);
         setShiftInput("");
         setShiftNote("");
-        await openCashCheck(e.message);
+        openCashCheck(e.message);
       } else setError(e.message);
     }
     finally { shiftBusyRef.current = false; setShiftBusy(false); }
@@ -1271,7 +1327,10 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                   aria-haspopup="dialog">
                   <Printer size={18} aria-hidden="true" />
                   <span aria-live="polite">
-                    <strong className="pos-printer-name"><Printer size={12} aria-hidden="true" />{printerTitle}</strong>
+                    <strong className="pos-printer-name">
+                      <Printer size={12} aria-hidden="true" />
+                      {printer.systemPrint ? <><span className="pos-print-full">{printerTitle}</span><span className="pos-print-short">Печать</span></> : printerTitle}
+                    </strong>
                     <span className="pos-printer-status">{!printer.systemPrint && <i aria-hidden="true" />}{printerLabel}</span>
                   </span>
                 </button>
@@ -1285,11 +1344,11 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                 </div>
                 {canSwitchCashier && <>
                   <ChevronDown size={15} aria-hidden="true" />
-                  <select aria-label="Сменить кассира" title={activeWorkerName} value={currentProfile?.id || ""}
+                  <Select aria-label="Сменить кассира" title={activeWorkerName} value={currentProfile?.id || ""}
                     disabled={submitting || shiftBusy} onChange={(e) => onProfileChange(e.target.value)}>
                     <option value="" disabled={isWorkspaceUser}>{isWorkspaceUser ? "Выбрать кассира" : accountName}</option>
                     {employees.map(employee => <option key={employee.id} value={employee.id}>{employee.displayName || employee.name}</option>)}
-                  </select>
+                  </Select>
                 </>}
               </div>
             </div>}
@@ -1367,13 +1426,14 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                     <div className="pos-admin-form">
                       <span className="pos-dialog-muted text-sm font-semibold shrink-0">Категория:</span>
                       {safe_sections.length > 0 && (
-                        <select
+                        <Select
+                          aria-label="Раздел для категории"
                           value={newCategory.sectionId}
                           onChange={(e) => setNewCategory(p => ({ ...p, sectionId: e.target.value }))}
                           className="pos-dialog-input max-w-full px-2 py-1 text-sm">
                           <option value="">Выберите раздел…</option>
                           {safe_sections.map(s => <option key={s.id} value={s.id}>{prettyName(s.name)}</option>)}
-                        </select>
+                        </Select>
                       )}
                       <input
                         value={newCategory.name}
@@ -1688,13 +1748,13 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
         <Modal title="Проверить кассу" section="Наличные" onClose={() => setCashCheckModal(false)} legacyLight={false}>
           <div className="space-y-4">
             {shiftWarning && <p className="pos-error" role="alert">{shiftWarning}</p>}
-            {/* Работа за сегодня: продаж, выручка, сколько нала принесли продажи за день */}
-            <div className="pos-dialog-surface p-4">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold pos-dialog-muted">Работа за сегодня</p>
+            {businessDay.unavailable ? <ReceiptPeriod day={businessDay} /> : <div className="pos-dialog-surface p-4">
+              <div className="mb-1.5 flex items-center justify-between">
+                <p className="text-sm font-semibold">Рабочий день · {dayLabel(today)}</p>
                 {cashCheckLoading && <span className="pos-dialog-spinner" />}
               </div>
-              <div className="pos-dialog-dividers mt-2.5 grid grid-cols-3">
+              <ReceiptPeriod day={businessDay} />
+              <div className="pos-dialog-dividers pos-dialog-rule mt-3 grid grid-cols-3 border-t pt-2">
                 <div className="min-w-0 px-2 py-1.5">
                   <p className="text-xs font-medium pos-dialog-muted">Продаж</p>
                   <p className="pos-dialog-metric mt-0.5">{todayStats ? num(todayStats.salesCount) : "—"}</p>
@@ -1708,13 +1768,18 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                   <p className="pos-dialog-metric mt-0.5">{todayStats ? formatMoney(todayStats.cashTotal) : "—"}</p>
                 </div>
               </div>
-              {!cashCheckLoading && !todayStats && <p className="pos-dialog-loss mt-2 text-sm" role="alert">Итоги дня недоступны. Откройте проверку кассы ещё раз.</p>}
-            </div>
+              {!cashCheckLoading && !todayStats && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <p className="pos-dialog-loss" role="alert">Итоги дня недоступны.</p>
+                  {!shiftUnavailable && <button type="button" className="pos-dialog-button px-3" onClick={refreshCashCheck}>Повторить</button>}
+                </div>
+              )}
+            </div>}
 
           {cashCheckLoading ? <p role="status">Проверяю кассу…</p> : shiftUnavailable ? (
             <div className="space-y-3">
               <p className="pos-dialog-loss" role="alert">Не удалось проверить смену. Проверьте соединение.</p>
-              <button type="button" className="pos-dialog-button w-full" onClick={openCashCheck}>Повторить</button>
+              <button type="button" className="pos-dialog-button w-full" onClick={refreshCashCheck}>Повторить</button>
             </div>
           ) : cashShift ? (
             <div className="space-y-4">
@@ -1725,7 +1790,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                   {formatMoney(cashShift.expectedCash)}
                 </p>
                 <p className="mt-2 text-xs font-medium pos-dialog-muted">
-                  Смена открыта{cashShift.openedBy ? ` · ${cashShift.openedBy}` : ""}
+                  {shiftStartLabel(cashShift.openedAt)}{cashShift.openedBy ? ` · Кассир при открытии — ${cashShift.openedBy}` : ""}
                 </p>
               </div>
 
@@ -1813,6 +1878,9 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       {shiftModal === "open" && (
         <Modal title="Открыть смену" section="Касса" onClose={() => setShiftModal(null)} legacyLight={false}>
           {error && <div className="pos-error" role="alert"><AlertTriangle size={17} /><span>{error}</span></div>}
+          <div className="pos-dialog-inset mb-4 px-3 py-2.5">
+            <ReceiptPeriod day={businessDay} />
+          </div>
           <p className="mb-4 text-sm pos-dialog-muted">
             Пересчитайте наличные перед открытием смены. Если касса пуста, введите 0.
           </p>
@@ -1905,22 +1973,24 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
       )}
 
       {receiptsModal && (
-        <Modal title="Чеки" section={receiptsDay === "yesterday" ? "За вчера" : "За сегодня"} onClose={() => setReceiptsModal(false)} legacyLight={false}>
-          <div className="space-y-3">
+        <Modal title="Чеки" section="Рабочий день" onClose={() => setReceiptsModal(false)} legacyLight={false}>
+          {businessDay.unavailable ? <ReceiptPeriod day={businessDay} /> : <div className="space-y-3">
             <div className="flex gap-1.5 pos-dialog-inset p-1">
-              {[["today", "Сегодня"], ["yesterday", "Вчера"]].map(([k, label]) => (
+              {[["today", "Сегодня", today], ["yesterday", "Вчера", yesterday]].map(([k, label, date]) => (
                 <button key={k} type="button" onClick={() => switchReceiptsDay(k)} disabled={receiptsLoading && receiptsDay === k}
-                  aria-pressed={receiptsDay === k} className="pos-dialog-choice flex-1 px-3 py-2 text-sm">
+                  aria-pressed={receiptsDay === k} className="pos-dialog-choice flex-1 px-2 py-2 text-sm">
                   {label}
+                  <time className="pos-dialog-muted block text-xs font-medium tabular-nums" dateTime={date}>{dayLabel(date)}</time>
                 </button>
               ))}
             </div>
+            <ReceiptPeriod day={businessDay} date={receiptsDate} />
             {receiptsLoading ? (
-              <div className="py-10 text-center text-sm font-medium pos-dialog-muted">Загружаю чеки…</div>
+              <div className="py-10 text-center text-sm font-medium pos-dialog-muted" role="status">Загружаю чеки…</div>
             ) : receiptsError ? (
               <div role="alert" className="space-y-3">
-                <p className="pos-dialog-loss">{receiptsError}</p>
-                <button type="button" className="pos-dialog-button w-full" onClick={() => loadReceipts(receiptsDay)}>Обновить чеки</button>
+                <p className="pos-dialog-loss">{receiptsError.message || "Не удалось обновить чеки."}</p>
+                <button type="button" className="pos-dialog-button w-full" onClick={refreshReceipts}>Обновить чеки</button>
               </div>
             ) : (() => {
               const sales = receiptsSales;
@@ -1947,13 +2017,16 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                 ) : (
                   <div className="space-y-2">
                     {sales.map((s) => {
-                      const { items, paymentType, timeLabel } = s;
+                      const { items, paymentType, calendarDay, timeLabel } = s;
                       return (
                         <div key={s.id} className="pos-dialog-surface px-3.5 py-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <span className="shrink-0 px-2 py-1 text-xs font-semibold pos-dialog-muted">{timeLabel || "—"}</span>
-                              <span className="pos-dialog-muted min-w-0 truncate text-xs font-semibold">{salePaymentLabel(s)}</span>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold">
+                              <span className="tabular-nums leading-6">
+                                {timeLabel || "—"} {calendarDay && <time dateTime={calendarDay} className="pos-dialog-muted">{dayLabel(calendarDay)}</time>}
+                              </span>
+                              {calendarDay > receiptsDate && <span className="pos-dialog-accent">После полуночи</span>}
+                              <span className="pos-dialog-muted">{salePaymentLabel(s)}</span>
                             </div>
                             <span className="shrink-0 text-base font-semibold">{formatMoney(s.total)} ₽</span>
                           </div>
@@ -1992,7 +2065,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
               );
             })()}
             <button type="button" onClick={() => setReceiptsModal(false)} className="pos-dialog-button w-full px-4 py-3 text-sm">Закрыть</button>
-          </div>
+          </div>}
         </Modal>
       )}
       {purchaseReceipt && <PurchaseReceiptDialog {...purchaseReceipt} onClose={() => setPurchaseReceipt(null)} />}
@@ -2214,7 +2287,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
               {paymentType === "transfer" && (
                 <div className="pos-payment-fields">
                   <label htmlFor="pos-transfer-card">Счёт для перевода</label>
-                  <select
+                  <Select
                     id="pos-transfer-card"
                     value={cardId}
                     onChange={(e) => { setCardId(e.target.value); setError(""); }}
@@ -2222,7 +2295,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                   >
                     <option value="">Выберите карту или счёт</option>
                     {safe_cards.map((card) => <option key={card.id} value={card.id}>{card.name}{card.owner ? ` · ${card.owner}` : ""}</option>)}
-                  </select>
+                  </Select>
                   <button type="button" className="pos-add-card" onClick={openCardModal} disabled={submitting}><Plus size={16} />Добавить счёт</button>
                   <p className="pos-payment-help">Проверьте поступление перевода перед подтверждением.</p>
                 </div>
@@ -2258,7 +2331,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
         <Modal legacyLight={false} title="Новая позиция меню" wide onClose={() => { setProductModal(false); setRecipe([]); }}>
           {error && <div className="pos-error" role="alert"><AlertTriangle size={17} /><span>{error}</span></div>}
           <div className="grid gap-3 sm:grid-cols-2">
-            <select
+            <Select
+              aria-label="Категория товара"
               value={newProduct.categoryId}
               onChange={(e) =>
                 setNewProduct((p) => ({
@@ -2274,7 +2348,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                   {prettyName(c.typeName || c.type)} / {prettyName(c.name)}
                 </option>
               ))}
-            </select>
+            </Select>
 
             <div className="sm:col-span-2 flex flex-col gap-2">
               {/* AI советник — переключатель отдельной строкой над полем */}
@@ -2381,7 +2455,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
             />
           </div>
 
-          <div className="mt-6 pos-dialog-surface p-4">
+          <div className="menu-recipe-form mt-6 pos-dialog-surface p-4">
             <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
                 <h3 className="text-xl font-semibold">Состав / рецепт</h3>
@@ -2392,7 +2466,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
 
               <div className="pos-dialog-surface px-4 py-3 text-right">
                 <p className="text-xs font-medium pos-dialog-muted">
-                  Авто себестоимость
+                  Себестоимость по составу
                 </p>
                 <p className="font-semibold">
                   {formatMoney(recipeCost)}
@@ -2410,7 +2484,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                 return (
                   <div key={index} className="flex flex-col gap-2 pos-dialog-inset p-3">
                     {/* Переключатель режима */}
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="menu-recipe-mode">
                       <button type="button"
                         onClick={() => updateRecipeRow(index, "mode", "warehouse")}
                         aria-pressed={!isManual} className="pos-dialog-choice inline-flex items-center gap-1.5 px-3 py-2 text-xs">
@@ -2428,7 +2502,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                       </button>
                     </div>
 
-                    <div className="grid gap-2 sm:grid-cols-[1fr_130px_120px]">
+                    <div className="menu-recipe-fields">
                       {isManual ? (
                         <SmartIngredientInputPOS
                           value={row.ingredientName || ""}
@@ -2443,7 +2517,8 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                           }}
                         />
                       ) : (
-                        <select
+                        <Select
+                          aria-label="Сырьё со склада"
                           value={row.warehouseItemId}
                           onChange={(e) => {
                             const item = safe_warehouseItems.find((w) => String(w.id) === String(e.target.value));
@@ -2452,28 +2527,28 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
                           }}
                           className="pos-dialog-input px-4 py-3"
                         >
-                          <option value="">Выберите сырьё со склада</option>
+                          <option value="">Выберите сырьё</option>
                           {safe_warehouseItems.map((item) => (
                             <option key={item.id} value={item.id}>
                               {item.name} — остаток {item.quantity} {UNIT_LABELS[item.unit] || item.unit}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       )}
 
-                      <input type="number" value={row.quantity}
+                      <input type="number" aria-label="Количество ингредиента" inputMode="decimal" value={row.quantity}
                         onChange={(e) => updateRecipeRow(index, "quantity", e.target.value)}
                         placeholder="Кол-во"
                         className="pos-dialog-input px-4 py-3"
                       />
 
-                      <select value={row.quantityUnit || selected?.unit || "pcs"}
+                      <Select aria-label="Единица измерения" value={row.quantityUnit || selected?.unit || "pcs"}
                         onChange={(e) => updateRecipeRow(index, "quantityUnit", e.target.value)}
                         className="pos-dialog-input px-4 py-3">
                         {RECIPE_UNITS.map(([value, label]) => (
                           <option key={value} value={value}>{label}</option>
                         ))}
-                      </select>
+                      </Select>
                     </div>
 
                     {isManual && row.ingredientName && !row.warehouseItemId && (
@@ -2504,7 +2579,7 @@ function Register({ currentProfile, ownerName, openProfile, isWorker, employees 
               )}
             </div>
 
-            <div className="mt-3 flex gap-2">
+            <div className="menu-recipe-add mt-3 flex gap-2">
               <button type="button"
                 onClick={() => addRecipeRow("warehouse")}
                 className="pos-dialog-button inline-flex flex-1 items-center justify-center gap-1.5 px-4 py-3">

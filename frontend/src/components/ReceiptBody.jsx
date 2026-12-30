@@ -1,13 +1,13 @@
 import { formatMoney } from "../utils/format";
+import { receiptTime } from "../utils/businessDay";
 import { receiptBrand, titleFont } from "../utils/receiptAppearance";
 import { TEST_RECEIPT_NOTE, TEST_RECEIPT_TITLE } from "../utils/testReceipt";
 
 const rubles = (value) => `${formatMoney(value)} ₽`;
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 });
-const receiptDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
 
 export default function ReceiptBody({ receipt, printable = false, testPaperLabel }) {
-  const date = new Date(receipt.createdAt);
+  const time = receiptTime(receipt.createdAt);
   const cash = receipt.paymentType === "cash";
   const hasCashGiven = cash && receipt.cashGiven > 0;
   return <article className={`purchase-receipt${testPaperLabel ? " purchase-receipt-test" : ""}`}>
@@ -17,7 +17,7 @@ export default function ReceiptBody({ receipt, printable = false, testPaperLabel
         ? <p className="purchase-receipt-test-title">{TEST_RECEIPT_TITLE}</p>
         : printable && <p>Подтверждение покупки</p>}
       {testPaperLabel && receipt.testPointName && <p>Точка · {receipt.testPointName}</p>}
-      <p>№{receipt.saleId}{Number.isFinite(date.getTime()) ? ` · ${receiptDate.format(date)}` : ""}</p>
+      <p>№{receipt.saleId}{time && ` · ${time}`}</p>
       {receipt.employeeName && <p>Кассир · {receipt.employeeName}</p>}
       {testPaperLabel && <p>Формат бумаги · {testPaperLabel}</p>}
     </header>

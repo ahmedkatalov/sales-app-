@@ -52,6 +52,7 @@
 .workspace-heading.is-embedded .workspace-heading-copy h2 { font-size: clamp(1.15rem, 1rem + .6vw, 1.6rem); }
 .workspace-heading-copy > p { margin-top: .4rem; color: var(--text-muted); font-size: .84rem; line-height: 1.45; }
 .workspace-heading-context {
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -163,7 +164,7 @@
 }
 .workspace-metrics.workspace-metrics > :is(article, div, button) > strong > small {
   margin-left: .2em;
-  font-size: .55em;
+  font-size: max(.72rem, .55em);
 }
 .workspace-metrics > :is(article, div, button) > p {
   font-size: .76rem;
@@ -187,6 +188,7 @@
   .workspace-heading-icon svg { width: 1.18rem; height: 1.18rem; }
   .workspace-heading-copy > p { font-size: .79rem; }
   .workspace-heading-actions { width: 100%; }
+  .workspace-heading-actions > :is(a, button) { min-height: max(44px, 2.75rem); }
   .workspace-heading-actions:has(> .workspace-primary) > .workspace-primary { flex: 1; }
   .workspace-metrics.workspace-metrics { gap: .55rem; }
   .workspace-metrics.workspace-metrics > :is(article, div, button) { padding: calc(var(--spacing) * 3); }
@@ -195,4 +197,27 @@
 }
 @media (max-width: 600px) {
   .pending-metrics.workspace-metrics > div:last-child { display: grid; }
+}
+
+/* Синхронизируем строки подписей и чисел внутри каждой пары показателей.
+   Перенос названия в одной карточке не сдвигает её сумму ниже соседней. */
+@supports (grid-template-rows: subgrid) {
+  :is(.report-ui, .debts-page) .workspace-metrics > :is(article, div) {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+    align-items: start;
+  }
+  @media (max-width: 600px) {
+    .expenses-page .workspace-metrics > :is(button, div) {
+      display: grid;
+      grid-row: span 2;
+      grid-template-rows: subgrid;
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: 0;
+      align-items: start;
+    }
+  }
 }

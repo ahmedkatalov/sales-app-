@@ -579,11 +579,12 @@ func createTables() {
 		// Мягкое удаление карт: скрываем из выбора, но прошлые продажи по карте
 		// сохраняют её название (JOIN по card_id продолжает находить строку).
 		`ALTER TABLE cards ADD COLUMN archived INTEGER DEFAULT 0`,
-		// Начало рабочего дня точки (во сколько открывается кофейня, 0..23). Смещает
-		// «день» в отчётах: продажа в 00:30 у точки, работающей с 09:00, относится к
-		// вчерашнему рабочему дню. 0 = обычный календарный день (поведение по умолчанию).
+		// Время выбора кассира, граница дня чеков и график работы независимы.
 		`ALTER TABLE account_settings ADD COLUMN cashier_reset_time TEXT NOT NULL DEFAULT '07:00'`,
 		`ALTER TABLE account_settings ADD COLUMN day_start_hour INTEGER DEFAULT 0`,
+		`ALTER TABLE account_settings ADD COLUMN day_start_minute INTEGER NOT NULL DEFAULT 0 CHECK(day_start_minute BETWEEN 0 AND 59)`,
+		`ALTER TABLE account_settings ADD COLUMN opens_at TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE account_settings ADD COLUMN closes_at TEXT NOT NULL DEFAULT ''`,
 		// Фото накладной/чека к расходу: храним ПУТЬ к файлу на диске (data/uploads/…),
 		// не сам блоб — при SetMaxOpenConns(1) блоб в БД тормозил бы всё.
 		`ALTER TABLE global_expenses ADD COLUMN photo_path TEXT DEFAULT ''`,

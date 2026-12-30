@@ -12,8 +12,9 @@ export default function useDialogFocus(rootRef, active, selector, isActiveLayer)
     if ((!isActiveLayer || isActiveLayer()) && !panel.contains(document.activeElement)) {
       const elements = focusable();
       // На телефоне поиск не должен открывать клавиатуру поверх списка.
-      const preferred = window.matchMedia?.("(pointer: fine)").matches &&
-        elements.find(element => element.hasAttribute("data-initial-focus"));
+      const preferred = window.matchMedia?.("(pointer: fine)").matches
+        ? elements.find(element => element.hasAttribute("data-initial-focus"))
+        : panel.hasAttribute("tabindex") && panel;
       (preferred || elements[0] || panel).focus({ preventScroll: true });
     }
     const onKey = (event) => {
@@ -21,7 +22,7 @@ export default function useDialogFocus(rootRef, active, selector, isActiveLayer)
       const elements = focusable();
       const first = elements[0], last = elements[elements.length - 1];
       if (!first) { event.preventDefault(); return; }
-      if (event.shiftKey && (document.activeElement === first || !panel.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === panel || !panel.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && (document.activeElement === last || !panel.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
     };
     document.addEventListener("keydown", onKey);

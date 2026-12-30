@@ -83,14 +83,14 @@
 .printer-connection-state[data-state="error"] { color: var(--color-rose-400); }
 .printer-connection-note { color: var(--text-muted); font-size: .82rem; line-height: 1.5; }
 .printer-connection-help { font-size: .82rem; color: var(--text); }
-.printer-connection-help summary { cursor: pointer; padding: .7rem 0; font-weight: 540; }
+.printer-connection-help summary { cursor: pointer; padding: .7rem 0; min-height: 44px; font-weight: 540; }
 .printer-connection-help + .printer-connection-help { margin-top: -.85rem; }
 .printer-connection-help ul { display: grid; gap: .45rem; padding-left: 1.1rem; list-style: disc; }
 .purchase-receipt + .printer-connection-note { margin-top: .85rem; }
-.printer-connection-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(8.7rem, .5fr); gap: .65rem; }
+.printer-connection-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(10rem, .6fr); gap: .75rem; }
 .printer-connection-paper { display: grid; gap: .35rem; min-width: 0; font-size: .82rem; }
 .printer-connection-paper input,
-.printer-connection-paper select {
+.printer-connection-paper .ui-select {
   appearance: none;
   -webkit-appearance: none;
   width: 100%;
@@ -101,20 +101,6 @@
   border-radius: var(--ui-radius);
   color: var(--text);
   background: var(--surface-opaque);
-}
-.printer-connection-paper:has(select) { position: relative; }
-.printer-connection-paper select { padding-right: 1.65rem; text-overflow: ellipsis; }
-.printer-connection-paper:has(select)::after {
-  content: "";
-  width: .43rem;
-  height: .43rem;
-  position: absolute;
-  right: .8rem;
-  bottom: max(20px, 1.25rem);
-  border: solid var(--text-muted);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-  pointer-events: none;
 }
 @media (pointer: coarse) {
   .printer-connection-paper input { font-size: max(16px, 1rem); }
@@ -184,7 +170,7 @@
   .printer-connection-device { gap: .55rem; padding: .65rem; }
   .printer-connection-device:has(.printer-system-test) { flex-wrap: wrap; }
   .printer-system-test { width: 100%; }
-  .printer-connection-fields { grid-template-columns: 1fr; }
+  .printer-connection-fields { grid-template-columns: minmax(0, 1fr); }
   .printer-connection-actions > * { width: 100%; }
   .printer-connection-choices button { min-height: 4rem; padding: .62rem .8rem; }
 }

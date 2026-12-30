@@ -1,4 +1,5 @@
 import { businessISO, formatMoney, getDayStartHour, localISO } from './format.js';
+import { pointClock } from './businessDay.js';
 import { salesPeriodError, salesPeriodLabel, salesSeries, shortSalesDate } from './sales.js';
 
 export { salesPeriodError as teamPeriodError, salesPeriodLabel as teamPeriodLabel };
@@ -54,7 +55,7 @@ export function teamPayments(totals) {
   if (Math.abs(other) > .005) rows.push({ key: 'other', label: 'Другие способы', value: other, color: 'var(--text-muted)' });
   return rows;
 }
-export function teamLastSale(value) { const date = new Date(value); return value && Number.isFinite(date.getTime()) ? date.toLocaleString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Не указана'; }
+export function teamLastSale(value) { const date = new Date(value); return value && Number.isFinite(date.getTime()) ? pointClock(date).toLocaleString('ru-RU', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Не указана'; }
 export function teamCsvRows(report, period, workspace) {
   const metadata = [['Точка', workspace], ['Период', salesPeriodLabel(period)], ['Источник', 'Продажи, записанные на профили продавцов. Выручка после скидок, включая продажи в долг. Это не зарплата и не прибыль.']];
   const header = ['Продавец', 'Выручка', 'Чеки', 'Средний чек', 'Наличные', 'Переводы', 'Долг', 'Товаров', 'Скидки', 'Крупнейший чек', 'Доля %', 'Последняя продажа', 'Номер кассы', 'Статус кассы'];

@@ -1,3 +1,4 @@
+import Select from "../components/Select";
 import WorkspaceHeading from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink } from "react-router-dom";
@@ -325,7 +326,7 @@ export default function DebtsPage() {
         <section className="debt-customers" ref={listRef} tabIndex={-1} aria-label="Список клиентов">
           <div className="debt-toolbar">
             <label className="debt-search"><Search size={18} /><input aria-label="Найти клиента" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти клиента" disabled={busy} />{query && <button type="button" onClick={() => setQuery("")} disabled={busy} aria-label="Очистить поиск"><X size={16} /></button>}</label>
-            <select aria-label="Сортировка клиентов" value={sort} onChange={(event) => setSort(event.target.value)} disabled={busy}><option value="remaining">По долгу</option><option value="age">По давности</option><option value="name">По имени</option></select>
+            <Select aria-label="Сортировка клиентов" value={sort} onChange={(event) => setSort(event.target.value)} disabled={busy}><option value="remaining">По долгу</option><option value="age">По давности</option><option value="name">По имени</option></Select>
           </div>
           <div className="debt-list-filters" role="group" aria-label="Фильтр клиентов">
             {[{ key: "all", label: "Все", count: customers.length }, { key: "debtors", label: "С долгом", count: debtors.length }, { key: "paid", label: "Погашены", count: settled.length }].map(({ key, label, count }) => <button type="button" key={key} aria-pressed={!olderOnly && filter === key} disabled={busy} onClick={() => { setFilter(key); setOlderOnly(false); }}>{label}<span>{count}</span></button>)}

@@ -1,5 +1,7 @@
+import Select from "../components/Select";
 import WorkspaceHeading from "../components/WorkspaceHeading";
 import "./WorkPage.css";
+import "../components/RecipeFields.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, ArrowDown, ArrowUp, ChevronRight, LayoutGrid, List, Plus, RotateCcw, Boxes, Check, Copy, EyeOff, FileUp, Lightbulb, MoreHorizontal, Package, PackageX, Pencil, Search, Settings, SlidersHorizontal, Trash2, TrendingDown, TrendingUp, Wallet, X, Zap } from "lucide-react";
@@ -984,7 +986,7 @@ export default function WorkPage() {
     await load().catch(e => setError(e.message || "Обновите каталог."));
   };
 
-  const SORT_LABELS = { profit: "По прибыли", margin: "По марже", qty: "По продажам", revenue: "По выручке", name: "По названию" };
+  const SORT_LABELS = { profit: "Прибыль", margin: "Маржа", qty: "Продажи", revenue: "Выручка", name: "Название" };
   const categoryCounts = new Map();
   const typeCounts = new Map();
   (Array.isArray(products) ? products : []).forEach((product) => {
@@ -1122,22 +1124,22 @@ export default function WorkPage() {
             <div className="catalog-mobile-categories">
               <label>
                 Раздел
-                <select
+                <Select
                   aria-label="Раздел меню"
                   value={selectedTypeId}
                   onChange={(e) => { setSelectedTypeId(e.target.value); setSelectedFolderId(""); }}
                 >
                   <option value="">Все товары</option>
                   {safeTypes.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
-                </select>
+                </Select>
               </label>
               {selectedTypeId && (
                 <label>
                   Категория
-                  <select aria-label="Категория меню" value={selectedFolderId} onChange={(e) => setSelectedFolderId(e.target.value)}>
+                  <Select aria-label="Категория меню" value={selectedFolderId} onChange={(e) => setSelectedFolderId(e.target.value)}>
                     <option value="">Все категории</option>
                     {typeFolders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
-                  </select>
+                  </Select>
                 </label>
               )}
             </div>
@@ -1164,9 +1166,9 @@ export default function WorkPage() {
               </div>
               <div className="catalog-sort">
                 <label className="sr-only" htmlFor="catalog-sort">Сортировка товаров</label>
-                <select id="catalog-sort" value={sortKey} onChange={(e) => setSortKey(e.target.value)}>
+                <Select id="catalog-sort" value={sortKey} onChange={(e) => setSortKey(e.target.value)}>
                   {Object.entries(SORT_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                </select>
+                </Select>
                 <button
                   type="button"
                   aria-label={sortDir === "asc" ? "По возрастанию. Изменить направление" : "По убыванию. Изменить направление"}
@@ -1237,38 +1239,38 @@ export default function WorkPage() {
           <div className="space-y-3">
             <label className="block">
               <span className="mb-2 block text-sm font-semibold text-(color:--text-muted)">
-                Тип
+                Раздел
               </span>
-              <select
+              <Select
                 value={selectedTypeId}
                 onChange={(e) => setSelectedTypeId(e.target.value)}
                 className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) w-full"
               >
-                <option value="">Все типы</option>
+                <option value="">Все разделы</option>
                 {safeTypes.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
 
             <label className="block">
               <span className="mb-2 block text-sm font-semibold text-(color:--text-muted)">
-                Папка / раздел
+                Категория
               </span>
-              <select
+              <Select
                 value={selectedFolderId}
                 onChange={(e) => setSelectedFolderId(e.target.value)}
                 className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) w-full"
               >
-                <option value="">Все папки</option>
+                <option value="">Все категории</option>
                 {typeFolders.map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           </div>
 
@@ -1464,7 +1466,8 @@ export default function WorkPage() {
 
       {folderModal && (
         <Modal title="Новая категория" onClose={() => { setFolderModal(false); setStructureModal(true); }}>
-          <select
+          <Select
+            aria-label="Раздел меню"
             value={selectedTypeId}
             onChange={(e) => setSelectedTypeId(e.target.value)}
             className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) mb-3 w-full"
@@ -1475,7 +1478,7 @@ export default function WorkPage() {
                 {t.name}
               </option>
             ))}
-          </select>
+          </Select>
 
           <input
             value={newFolderName}
@@ -1507,14 +1510,15 @@ export default function WorkPage() {
           <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 [&>*]:min-w-0">
             <div className="sm:col-span-2">
               <div className="flex flex-col gap-2 sm:flex-row">
-                <select
+                <Select
+                  aria-label="Раздел товара"
                   value={selectedTypeId}
                   onChange={(e) => { setSelectedTypeId(e.target.value); setSelectedFolderId(""); setShowNewType(false); }}
                   className="min-w-0 flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none focus:border-(--ui-accent)"
                 >
                   <option value="">Выберите раздел</option>
                   {safeTypes.map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
-                </select>
+                </Select>
                 <button type="button"
                   onClick={() => { setShowNewType((v) => !v); setShowNewFolder(false); setQuickName(""); }}
                   className="shrink-0 whitespace-nowrap rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) px-3.5 py-3 text-sm font-semibold text-(color:--ui-accent) transition hover:bg-(--surface-hover) sm:py-0">
@@ -1535,14 +1539,15 @@ export default function WorkPage() {
 
             <div className="sm:col-span-2">
               <div className="flex flex-col gap-2 sm:flex-row">
-                <select
+                <Select
+                  aria-label="Категория товара"
                   value={selectedFolderId}
                   onChange={(e) => { setSelectedFolderId(e.target.value); setShowNewFolder(false); }}
                   className="min-w-0 flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none focus:border-(--ui-accent)"
                 >
                   <option value="">Выберите категорию</option>
                   {typeFolders.map((f) => (<option key={f.id} value={f.id}>{f.name}</option>))}
-                </select>
+                </Select>
                 <button type="button"
                   onClick={() => { if (!selectedTypeId) { setError("Сначала выберите раздел"); return; } setShowNewFolder((v) => !v); setShowNewType(false); setQuickName(""); }}
                   className="shrink-0 whitespace-nowrap rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) px-3.5 py-3 text-sm font-semibold text-(color:--ui-accent) transition hover:bg-(--surface-hover) sm:py-0">
@@ -1697,7 +1702,7 @@ export default function WorkPage() {
             </button>
           </div>
 
-          <div className="mt-6 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) p-4">
+          <div className="menu-recipe-form mt-6 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) p-4">
             <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
                 <h3 className="text-xl font-semibold">Состав / рецепт</h3>
@@ -1709,7 +1714,7 @@ export default function WorkPage() {
 
               <div className="rounded-[var(--ui-radius-lg)] bg-(--ui-field) px-4 py-3 text-right">
                 <p className="text-xs font-bold text-(color:--text-muted)">
-                  Авто себестоимость
+                  Себестоимость по составу
                 </p>
                 <p className="font-semibold text-(color:--ui-accent)">
                   {formatMoney(recipeCost)}
@@ -1728,24 +1733,23 @@ export default function WorkPage() {
                 return (
                   <div key={index} className="flex flex-col gap-1.5 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) p-3">
                     {/* Переключатель режима */}
-                    <div className="flex flex-wrap items-center gap-2 mb-1">
+                    <div className="menu-recipe-mode">
                       <button type="button"
-                        onClick={() => updateRecipeRow(index, "mode", "warehouse")}
+                        onClick={() => updateRecipeRow(index, "mode", "warehouse")} aria-pressed={!isManual}
                         className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${!isManual ? "bg-(--ui-field) text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))] border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border) hover:bg-(--surface-hover)"}`}>
                         <Package size={14} /> Со склада
                       </button>
                       <button type="button"
-                        onClick={() => { updateRecipeRow(index, "mode", "manual"); updateRecipeRow(index, "warehouseItemId", ""); }}
+                        onClick={() => { updateRecipeRow(index, "mode", "manual"); updateRecipeRow(index, "warehouseItemId", ""); }} aria-pressed={isManual}
                         className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${isManual ? "bg-(--brand-soft) text-(color:--ui-accent) border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border) hover:bg-(--surface-hover)"}`}>
-                        <PackageX size={14} /> Нет на складе
+                        <PackageX size={14} /> Вручную
                       </button>
                       <button type="button" onClick={() => removeRecipeRow(index)}
-                        className="ml-auto inline-flex min-h-[44px] items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-field) px-3 py-2 text-xs font-semibold text-[color-mix(in_oklab,var(--color-rose-400)_70%,var(--text))] hover:bg-(--surface-hover)">
-                        удалить
-                      </button>
+                        aria-label="Удалить ингредиент" title="Удалить ингредиент"
+                        className="ml-auto inline-flex min-h-[44px] items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-field) px-3 py-2 text-xs font-semibold text-[color-mix(in_oklab,var(--color-rose-400)_70%,var(--text))] hover:bg-(--surface-hover)"><Trash2 size={15} aria-hidden="true" /></button>
                     </div>
 
-                    <div className="grid gap-2 sm:grid-cols-[1fr_90px_72px]">
+                    <div className="menu-recipe-fields">
                       {isManual ? (
                         <SmartIngredientInput
                           value={row.ingredientName || ""}
@@ -1760,7 +1764,8 @@ export default function WorkPage() {
                           }}
                         />
                       ) : (
-                        <select
+                        <Select
+                          aria-label="Сырьё со склада"
                           value={row.warehouseItemId || ""}
                           onChange={(e) => {
                             const item = safeWarehouseItems.find(w => String(w.id) === String(e.target.value));
@@ -1769,28 +1774,29 @@ export default function WorkPage() {
                           }}
                           className="w-full rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none focus:border-(--ui-accent)"
                         >
-                          <option value="">Выберите сырьё со склада</option>
+                          <option value="">Выберите сырьё</option>
                           {safeWarehouseItems.map((item) => (
                             <option key={item.id} value={item.id}>
                               {item.name} ({item.unit}) — {item.quantity}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       )}
 
-                      <input type="number" inputMode="decimal" min="0" step="any" value={row.quantity}
+                      <input type="number" aria-label="Количество ингредиента" inputMode="decimal" min="0" step="any" value={row.quantity}
                         onChange={(e) => updateRecipeRow(index, "quantity", e.target.value)}
                         placeholder="Кол-во"
                         className={`rounded-[var(--ui-radius-lg)] border bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) ${num(row.quantity) <= 0 && (row.warehouseItemId || row.ingredientName) ? "border-(--border)" : "border-(--border)"}`}
                       />
 
-                      <select
+                      <Select
+                        aria-label="Единица измерения"
                         value={row.quantityUnit || selected?.unit || "g"}
                         onChange={(e) => updateRecipeRow(index, "quantityUnit", e.target.value)}
                         className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-3 py-3 font-bold text-(color:--text) outline-none focus:border-(--ui-accent)"
                       >
                         {UNIT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                      </select>
+                      </Select>
                     </div>
 
                     {isUnlinked && (
@@ -1828,14 +1834,14 @@ export default function WorkPage() {
               )}
             </div>
 
-            <div className="mt-3 flex gap-2">
+            <div className="menu-recipe-add mt-3 flex gap-2">
               <button type="button" onClick={() => addRecipeRow("warehouse")}
                 className="flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-semibold text-(color:--text) transition hover:bg-(--surface-hover)">
                 + Со склада
               </button>
               <button type="button" onClick={() => addRecipeRow("manual")}
                 className="flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--brand-soft) px-4 py-3 font-semibold text-(color:--ui-accent) transition hover:bg-(--surface-hover)">
-                + Нет на складе
+                + Вручную
               </button>
             </div>
           </div>
@@ -1866,26 +1872,26 @@ export default function WorkPage() {
               onChange={e => setEditProduct(p => ({...p, name: e.target.value}))}
               placeholder="Название" className="w-full rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent) sm:col-span-2"/>
 
-            <select
+            <Select
               value={String(editProduct.typeId || "")}
               onChange={e => setEditProduct(p => ({...p, typeId: Number(e.target.value) || 0, categoryId: 0}))}
-              aria-label="Тип"
+              aria-label="Раздел товара"
               className="w-full min-w-0 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent)"
             >
               <option value="">Выберите раздел</option>
               {safeTypes.map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
-            </select>
+            </Select>
 
             <div className="min-w-0">
-              <select
+              <Select
                 value={String(editProduct.categoryId || "")}
                 onChange={e => setEditProduct(p => ({...p, categoryId: Number(e.target.value) || 0}))}
-                aria-label="Папка"
+                aria-label="Категория товара"
                 className="w-full min-w-0 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none placeholder:text-(color:--text-muted) focus:border-(--ui-accent)"
               >
                 <option value="">Выберите категорию</option>
                 {editTypeFolders.map((f) => (<option key={f.id} value={f.id}>{f.name}</option>))}
-              </select>
+              </Select>
               {editFolderRequired && !Number(editProduct.categoryId) && (
                 <p className="mt-1.5 px-1 text-xs font-bold text-[color-mix(in_oklab,var(--color-amber-400)_70%,var(--text))]">Выберите категорию, иначе товар нельзя сохранить</p>
               )}
@@ -1940,7 +1946,7 @@ export default function WorkPage() {
           </div>
 
           {/* Состав / рецепт */}
-          <div className="mt-4 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) p-4">
+          <div className="menu-recipe-form mt-4 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) p-4">
             <h3 className="mb-3 text-lg font-semibold text-(color:--text)">Состав / рецепт</h3>
             <div className="space-y-3">
               {editRecipe.map((row, index) => {
@@ -1948,19 +1954,20 @@ export default function WorkPage() {
                 const isManual = row.mode === "manual";
                 return (
                   <div key={index} className="flex flex-col gap-2 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--surface) p-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button type="button" onClick={() => updateEditRecipeRow(index, "mode", "warehouse")}
+                    <div className="menu-recipe-mode">
+                      <button type="button" onClick={() => updateEditRecipeRow(index, "mode", "warehouse")} aria-pressed={!isManual}
                         className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${!isManual ? "bg-(--ui-field) text-[color-mix(in_oklab,var(--color-emerald-400)_70%,var(--text))] border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border)"}`}>
                         <Package size={14} /> Со склада
                       </button>
-                      <button type="button" onClick={() => { updateEditRecipeRow(index, "mode", "manual"); updateEditRecipeRow(index, "warehouseItemId", ""); }}
+                      <button type="button" onClick={() => { updateEditRecipeRow(index, "mode", "manual"); updateEditRecipeRow(index, "warehouseItemId", ""); }} aria-pressed={isManual}
                         className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[var(--ui-radius)] px-3 py-2 text-xs font-semibold transition ${isManual ? "bg-(--brand-soft) text-(color:--ui-accent) border border-(--border)" : "bg-(--ui-field) text-(color:--text-muted) border border-(--border)"}`}>
-                        <PackageX size={14} /> Нет на складе
+                        <PackageX size={14} /> Вручную
                       </button>
                       <button type="button" onClick={() => removeEditRecipeRow(index)}
-                        className="ml-auto inline-flex min-h-[44px] items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-field) px-3 py-2 text-xs font-semibold text-[color-mix(in_oklab,var(--color-rose-400)_70%,var(--text))]">удалить</button>
+                        aria-label="Удалить ингредиент" title="Удалить ингредиент"
+                        className="ml-auto inline-flex min-h-[44px] items-center justify-center rounded-[var(--ui-radius)] bg-(--ui-field) px-3 py-2 text-xs font-semibold text-[color-mix(in_oklab,var(--color-rose-400)_70%,var(--text))]"><Trash2 size={15} aria-hidden="true" /></button>
                     </div>
-                    <div className="grid gap-2 sm:grid-cols-[1fr_90px_72px]">
+                    <div className="menu-recipe-fields">
                       {isManual ? (
                         <SmartIngredientInput
                           value={row.ingredientName || ""}
@@ -1975,7 +1982,7 @@ export default function WorkPage() {
                           }}
                         />
                       ) : (
-                        <select value={row.warehouseItemId || ""} onChange={e => {
+                        <Select aria-label="Сырьё со склада" value={row.warehouseItemId || ""} onChange={e => {
                           const item = safeWarehouseItems.find(w => String(w.id) === String(e.target.value));
                           updateEditRecipeRow(index, "warehouseItemId", e.target.value);
                           if (item) updateEditRecipeRow(index, "quantityUnit", item.unit);
@@ -1984,16 +1991,16 @@ export default function WorkPage() {
                           {safeWarehouseItems.map(item => (
                             <option key={item.id} value={item.id}>{item.name} ({item.unit}) — {item.quantity}</option>
                           ))}
-                        </select>
+                        </Select>
                       )}
-                      <input type="number" inputMode="decimal" min="0" step="any" value={row.quantity} onChange={e => updateEditRecipeRow(index, "quantity", e.target.value)}
+                      <input type="number" aria-label="Количество ингредиента" inputMode="decimal" min="0" step="any" value={row.quantity} onChange={e => updateEditRecipeRow(index, "quantity", e.target.value)}
                         placeholder="Кол-во"
                         className={`rounded-[var(--ui-radius-lg)] border bg-(--ui-field) px-4 py-3 font-bold text-(color:--text) outline-none ${num(row.quantity) <= 0 && (row.warehouseItemId || row.ingredientName) ? "border-(--border)" : "border-(--border)"}`}/>
-                      <select value={row.quantityUnit || selected?.unit || "g"}
+                      <Select aria-label="Единица измерения" value={row.quantityUnit || selected?.unit || "g"}
                         onChange={e => updateEditRecipeRow(index, "quantityUnit", e.target.value)}
                         className="rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-3 py-3 font-bold text-(color:--text) outline-none">
                         {UNIT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                      </select>
+                      </Select>
                     </div>
                     {isManual && row.ingredientName && !row.warehouseItemId && (
                       <p className="flex items-center gap-1 text-xs font-bold text-(color:--text-muted)"><AlertTriangle size={12} strokeWidth={2.4} /> Добавьте на склад — привяжется автоматически</p>
@@ -2014,14 +2021,14 @@ export default function WorkPage() {
               })}
             </div>
 
-            <div className="mt-3 flex gap-2">
+            <div className="menu-recipe-add mt-3 flex gap-2">
               <button type="button" onClick={() => addEditRecipeRow("warehouse")}
                 className="flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--ui-field) px-4 py-2.5 text-sm font-semibold text-(color:--text) hover:bg-(--surface-hover)">
                 + Со склада
               </button>
               <button type="button" onClick={() => addEditRecipeRow("manual")}
                 className="flex-1 rounded-[var(--ui-radius-lg)] border border-(--border) bg-(--brand-soft) px-4 py-2.5 text-sm font-semibold text-(color:--ui-accent) hover:bg-(--surface-hover)">
-                + Нет на складе
+                + Вручную
               </button>
             </div>
           </div>

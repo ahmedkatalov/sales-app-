@@ -1,3 +1,4 @@
+import Select from "./Select";
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ArrowLeftRight, Banknote, Clock3, CreditCard, FileText, Package, Trophy } from "lucide-react";
@@ -125,7 +126,7 @@ export function SalesProducts({ products, extras }) {
   return (
     <section className="sls-panel sls-products" aria-label="Популярные товары">
       <div className="sls-section-heading"><div><h2>Популярные товары</h2></div><Trophy size={19} /></div>
-      <div className="sls-products-toolbar"><p>До 10 лидеров по количеству</p><select aria-label="Порядок популярных товаров" value={sort} onChange={(event) => setSort(event.target.value)}><option value="qty">По количеству</option><option value="revenue">По сумме</option></select></div>
+      <div className="sls-products-toolbar"><p>До 10 лидеров по количеству</p><Select aria-label="Порядок популярных товаров" value={sort} onChange={(event) => setSort(event.target.value)}><option value="qty">По количеству</option><option value="revenue">По сумме</option></Select></div>
       {rows.length ? <ol className="sls-product-list">{rows.map((product, index) => <li key={`${product.name}-${index}`}><span>{String(index + 1).padStart(2, "0")}</span><div><div><strong>{product.name}</strong><span>{salesQuantity(product.qty)} шт.<b>{formatMoney(salesNumber(product.revenue))} ₽</b></span></div><div className="sls-product-track"><i style={{ width: `${max ? Math.max(0, salesNumber(product[sort]) / max * 100) : 0}%` }} /></div></div></li>)}</ol> : <p className="sls-inline-empty"><Package size={20} />Нет данных по товарам</p>}
       <p className="sls-note">Выручка по товарам после скидок.</p>
       {extras.length > 0 && <details className="sls-extras"><summary>Дополнительные товары <span>{extras.length}</span></summary><div>{extras.map((item, index) => <p key={`${item.name}-${index}`}><span>{item.name}<small>{salesQuantity(item.qty)} шт.</small></span><strong>{formatMoney(salesNumber(item.revenue))} ₽</strong></p>)}</div></details>}

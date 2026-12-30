@@ -197,7 +197,7 @@
 .receipt-design-sample figcaption { width: 100%; justify-content: space-between; flex-wrap: wrap; }
 .receipt-design-width { gap: .2rem; }
 .receipt-design-width button {
-  min-height: 2.3rem;
+  min-height: max(44px, 2.75rem);
   padding: .2rem .55rem;
   font-size: .73rem;
   border-radius: var(--ui-radius);
@@ -217,4 +217,11 @@
 @container receipt-settings (max-width: 53rem) {
   .receipt-design-fonts label { flex-direction: column; justify-content: center; gap: .15rem; padding-inline: .25rem; }
   .receipt-design-fonts svg { position: absolute; right: .5rem; top: .5rem; }
+}
+@container receipt-settings (max-width: 22rem) {
+  .receipt-design-sample { padding: .7rem .65rem .35rem; }
+  .receipt-design-width { flex: 1 1 100%; }
+  .receipt-design-width button { flex: 1; }
+  .receipt-design-download { width: 100%; justify-content: center; font-size: .85rem; }
+  .pr-receipts-panel .receipt-settings-fields > .pr-actions > button { flex: 1 1 100%; }
 }

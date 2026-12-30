@@ -53,7 +53,11 @@ func getEmployeeAnalytics(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Проверьте даты отчёта"})
 		return
 	}
-	where, args := salesFilter(c)
+	where, args, off, err := salesFilter(c)
+	if err != nil {
+		financeReadFailed(c)
+		return
+	}
 	if raw, ok := c.GetQuery("employeeId"); ok {
 		id, err := strconv.Atoi(raw)
 		if err != nil || id < 0 {
@@ -63,7 +67,6 @@ func getEmployeeAnalytics(c *gin.Context) {
 		employeeSalesHistory(c, id, where, args)
 		return
 	}
-	off := dayOffset(accountID(c))
 	rows, err := db.Query(`
 		SELECT IFNULL(s.employee_id,0), COALESCE(NULLIF(s.employee_name,''),e.name,''), IFNULL(e.created_at,''),
 			IFNULL(s.employee_id,0)>0 AND e.id IS NULL,

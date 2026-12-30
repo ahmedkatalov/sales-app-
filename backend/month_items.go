@@ -45,37 +45,6 @@ func saleFolderName(itemType string) string {
 	return "Еда"
 }
 
-func increaseMonthItem(accountID int, item SaleItem) {
-	folderID := ensureFolder(accountID, saleFolderName(item.Type))
-	month := time.Now().Format("2006-01")
-	monthID := ensureMonth(folderID, month)
-
-	var itemID int
-	var oldQty float64
-
-	err := db.QueryRow(`
-		SELECT id, qty
-		FROM items
-		WHERE folder_id = ? AND month_id = ? AND lower(name) = lower(?)
-	`, folderID, monthID, item.Name).Scan(&itemID, &oldQty)
-
-	if err == sql.ErrNoRows {
-		db.Exec(`
-			INSERT INTO items(folder_id, month_id, name, cost, price, qty)
-			VALUES(?, ?, ?, ?, ?, ?)
-		`, folderID, monthID, item.Name, item.Cost, item.Price, item.Qty)
-		return
-	}
-
-	if err == nil {
-		db.Exec(`
-			UPDATE items
-			SET qty = ?, price = ?, cost = ?
-			WHERE id = ?
-		`, oldQty+item.Qty, item.Price, item.Cost, itemID)
-	}
-}
-
 // Для всех строк одной продажи используем время чека и начало рабочего дня
 // точки. Настройки читаем через ту же транзакцию (у SQLite одно соединение).
 func saleLedgerMonth(tx *sql.Tx, accountID int, now string) (string, error) {
@@ -83,15 +52,11 @@ func saleLedgerMonth(tx *sql.Tx, accountID int, now string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var hour int
-	err = tx.QueryRow("SELECT IFNULL(day_start_hour,0) FROM account_settings WHERE account_id=?", accountID).Scan(&hour)
-	if err != nil && err != sql.ErrNoRows {
+	settings, err := readBusinessDay(tx, accountID)
+	if err != nil {
 		return "", err
 	}
-	if hour < 0 || hour > 23 {
-		hour = 0
-	}
-	return at.Local().Add(-time.Duration(hour) * time.Hour).Format("2006-01"), nil
+	return settings.date(at).Format("2006-01"), nil
 }
 
 func increaseMonthItemTx(tx *sql.Tx, accountID int, item SaleItem, month, now string) error {

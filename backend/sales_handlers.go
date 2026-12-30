@@ -877,9 +877,12 @@ func querySalesWhere(where []string, args []any) ([]Sale, error) {
 	return list, nil
 }
 
-func salesFilter(c *gin.Context) ([]string, []any) {
+func salesFilter(c *gin.Context) ([]string, []any, string, error) {
 	accountID := accountID(c)
-	off := dayOffset(accountID) // рабочий день точки (ночные продажи → верный день)
+	off, err := dayOffset(db, accountID)
+	if err != nil {
+		return nil, nil, "", err
+	}
 	from := c.Query("from")
 	to := c.Query("to")
 
@@ -896,11 +899,15 @@ func salesFilter(c *gin.Context) ([]string, []any) {
 		args = append(args, to)
 	}
 
-	return where, args
+	return where, args, off, nil
 }
 
 func getSales(c *gin.Context) {
-	where, args := salesFilter(c)
+	where, args, _, err := salesFilter(c)
+	if err != nil {
+		financeReadFailed(c)
+		return
+	}
 	list, err := querySalesWhere(where, args)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -945,7 +952,11 @@ func topSales(products map[string]*productSales, limit int, byRevenue bool) []pr
 // Один снимок базы для всей сводки. Читаем по одному чеку, чтобы распределить
 // скидку тем же способом, что в помесячном отчёте и карточках товаров.
 func getSalesStats(c *gin.Context) {
-	where, args := salesFilter(c)
+	where, args, _, err := salesFilter(c)
+	if err != nil {
+		financeReadFailed(c)
+		return
+	}
 	rows, err := db.Query(`
 		SELECT s.id, s.payment_type, s.subtotal, s.discount_amount, s.total,
 		       IFNULL(si.id,0), IFNULL(si.name,''), IFNULL(si.qty,0), IFNULL(si.cost,0),
@@ -1033,7 +1044,11 @@ func getSalesStats(c *gin.Context) {
 // один вызов вместо N. Возвращает только дни, где были продажи; фронт заполняет пропуски.
 func getSalesDaily(c *gin.Context) {
 	accID := accountID(c)
-	off := dayOffset(accID)
+	off, err := dayOffset(db, accID)
+	if err != nil {
+		financeReadFailed(c)
+		return
+	}
 
 	days := 7
 	if q := c.Query("days"); q != "" {

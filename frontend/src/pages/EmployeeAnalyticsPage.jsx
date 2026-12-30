@@ -4,6 +4,7 @@ import WorkspaceHeading from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, BarChart3, Clock3, Download, Loader2, MapPin, ReceiptText, RefreshCw, Search, Trophy, Users, Wallet } from 'lucide-react';
 import { get, getCurrentWorkspace, getSession } from '../api';
+import { useBusinessPeriod } from '../hooks/useBusinessDay';
 import { formatMoney } from '../utils/format';
 import { csvCell, csvNum, downloadCsv } from '../utils/csv';
 import { TeamPayments, TeamRhythmChart, TeamTrend } from '../components/TeamCharts';
@@ -20,8 +21,7 @@ export default function EmployeeAnalyticsPage({ initialWorkspace }) {
   return <TeamWorkspace key={dataAccountId || 'current'} workspace={workspace} dataAccountId={dataAccountId} />;
 }
 function TeamWorkspace({ workspace, dataAccountId }) {
-  const [period, setPeriod] = useState(() => { const p = teamPresets()[3]; return { from: p.from, to: p.to }; });
-  const [preset, setPreset] = useState('month');
+  const { presets, period, preset, select } = useBusinessPeriod(teamPresets, 'month');
   const [view, setView] = useState('overview'), [query, setQuery] = useState(''), [sort, setSort] = useState('revenue'), [expanded, setExpanded] = useState(null);
   const [snapshot, setSnapshot] = useState(null), [failure, setFailure] = useState(null), [loading, setLoading] = useState(true);
   const sequence = useRef(0), inFlight = useRef(false);
@@ -54,7 +54,7 @@ function TeamWorkspace({ workspace, dataAccountId }) {
     document.addEventListener('visibilitychange', refreshVisible);
     return () => { invalidate(); window.clearInterval(timer); document.removeEventListener('visibilitychange', refreshVisible); };
   }, [load, invalidate]);
-  const choosePeriod = next => { setPreset(next.id || 'custom'); setPeriod({ from: next.from, to: next.to }); setExpanded(null); };
+  const choosePeriod = next => { select(next); setExpanded(null); };
   const showPerson = id => { setQuery(''); setSort('revenue'); setExpanded(id); setView('employees'); };
   const exportCsv = () => {
     if (!ready) return;
@@ -67,11 +67,11 @@ function TeamWorkspace({ workspace, dataAccountId }) {
   return <div className="team-page report-ui">
     <WorkspaceHeading icon={Users} title="Сотрудники" context={<><MapPin size={13} />{pointName}</>}
         actions={<>
-            <button type="button" className="tm-button" onClick={load} disabled={loading} aria-label="Обновить отчёт сотрудников"><RefreshCw size={16} className={loading ? 'tm-spin' : ''} />Обновить</button>
+            <button type="button" className="tm-button" onClick={load} disabled={loading} aria-label="Обновить отчёт сотрудников"><RefreshCw size={16} className={loading ? 'tm-spin' : ''} /><span>Обновить</span></button>
             <button type="button" className="tm-primary workspace-primary" onClick={exportCsv} disabled={!ready}><Download size={16} />Экспорт CSV</button>
         </>}
       />
-    <ReportPeriod subject="сотрудников" presets={teamPresets()} selected={preset} period={period}
+    <ReportPeriod subject="сотрудников" presets={presets} selected={preset} period={period}
         label={teamPeriodLabel(period)} validate={teamPeriodError} onChoose={choosePeriod}
         caption={loading ? 'Обновляю данные…' : report ? `Обновлено в ${snapshot.updatedAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} · автообновление 30 с` : 'Отчёт не загружен'} />
     {error && <div className="tm-feedback" role="alert"><AlertTriangle size={18} /><span>{error}{report && <small>Показан последний загруженный отчёт за этот период. Экспорт доступен после успешного обновления.</small>}</span><button type="button" className="tm-button" onClick={load} disabled={loading}>Повторить</button></div>}

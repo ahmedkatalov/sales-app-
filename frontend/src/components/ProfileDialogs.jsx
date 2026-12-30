@@ -1,3 +1,4 @@
+import Select from './Select';
 import { useRef, useState } from 'react';
 import { Check, LockKeyhole, Plus, ShieldCheck, Trash2, UserRound } from 'lucide-react';
 import { del, post, put } from '../api';
@@ -18,21 +19,40 @@ export function ProfileEditDialog({ dialog, onClose, onSubmit, workspaces, users
     {['workspace', 'employee', 'card'].includes(kind) && <label className="pr-label">{kind === 'workspace' ? 'Название точки' : kind === 'employee' ? 'Имя кассира' : 'Название карты или банка'}<input required value={form.name} maxLength={100} onChange={e => set('name', e.target.value)} placeholder={kind === 'workspace' ? 'Например, Noor Coffee · Парк' : kind === 'employee' ? 'Имя сотрудника' : 'Название для учёта переводов'} /></label>}
     {['employee', 'assignment'].includes(kind) && <>
       <label className="pr-label">Кому доступна касса
-        <select value={form.userId || '0'} onChange={event => set('userId', event.target.value)}>
+        <Select value={form.userId || '0'} onChange={event => set('userId', event.target.value)}>
           <option value="0">Всем работникам точки</option>
           {dialog.accounts.map(user => <option key={user.id} value={user.id}>Только логину {user.username}</option>)}
           {!!dialog.target?.userId && !dialog.accounts.some(user => user.id === dialog.target.userId) && (
             <option value={dialog.target.userId} disabled>Логин недоступен</option>
           )}
-        </select>
+        </Select>
       </label>
       {kind === 'assignment' && <p className="pr-inline-note">Изменится список касс при входе. Пробитые чеки останутся за тем же сотрудником.</p>}
     </>}
     {kind === 'card' && <label className="pr-label">Владелец · необязательно<input value={form.owner} maxLength={100} onChange={e => set('owner', e.target.value)} placeholder="Имя владельца карты" /></label>}
-    {kind === 'account' && <>{isOwner && <label className="pr-label">Точка<select required value={form.workspaceId} onChange={e => set('workspaceId', e.target.value)}><option value="">Выберите точку</option>{workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>}<label className="pr-label">Роль<select value={form.role} onChange={e => set('role', e.target.value)}><option value="worker">Кассир</option><option value="branch_admin">Администратор точки</option></select></label><label className="pr-label">Логин<input required value={form.username} onChange={e => set('username', e.target.value)} maxLength={120} autoComplete="off" placeholder="Уникальный логин сотрудника" /></label><p className="pr-inline-note">Один логин кассира подходит для всей смены. После создания логина добавьте кассы с именами сотрудников. Администратор получает полный доступ к точке.</p></>}
+    {kind === 'account' && <>
+      {isOwner && <label className="pr-label">Точка
+        <Select required value={form.workspaceId} onChange={event => set('workspaceId', event.target.value)}>
+          <option value="">Выберите точку</option>
+          {workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+        </Select>
+      </label>}
+      <label className="pr-label">Роль
+        <Select value={form.role} onChange={event => set('role', event.target.value)}>
+          <option value="worker">Кассир</option>
+          <option value="branch_admin">Администратор точки</option>
+        </Select>
+      </label>
+      <p className="pr-inline-note">{form.role === 'branch_admin'
+        ? 'Администратор получит полный доступ к выбранной точке.'
+        : 'Один логин для всей смены. Имена сотрудников добавьте в разделе «Кассы».'}</p>
+      <label className="pr-label">Логин
+        <input required value={form.username} onChange={event => set('username', event.target.value)} maxLength={120} autoComplete="off" placeholder="Уникальный логин" />
+      </label>
+    </>}
     {['account', 'employee', 'verify'].includes(kind) && <label className="pr-label">{kind === 'employee' ? 'Пароль кассира · необязательно' : kind === 'verify' ? 'Пароль кассира' : 'Пароль для входа'}<input type="password" value={form.password} required={kind !== 'employee'} onChange={e => set('password', e.target.value)} autoComplete={kind === 'verify' ? 'current-password' : 'new-password'} placeholder={kind === 'employee' ? 'Без пароля' : 'Введите пароль'} /></label>}
     {kind === 'employee' && <p className="pr-inline-note">Имя появится в чеках и отчётах. Если задать пароль, он потребуется при выборе кассира.</p>}
-    {kind === 'access' && <><label className="pr-label">Пользователь<select required value={form.userId} onChange={e => set('userId', e.target.value)}><option value="">Выберите логин</option>{users.map(u => <option key={u.id} value={u.id}>{u.username} · {u.workspaceName}</option>)}</select></label><label className="pr-label">Точка доступа<select required value={form.workspaceId} onChange={e => set('workspaceId', e.target.value)}><option value="">Выберите точку</option>{workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label><label className="pr-label">Роль в этой точке<select value={form.role} onChange={e => set('role', e.target.value)}><option value="branch_admin">Администратор точки</option><option value="worker">Кассир</option></select></label><p className="pr-inline-note">Если доступ уже существует, его роль будет обновлена.</p></>}
+    {kind === 'access' && <><label className="pr-label">Пользователь<Select required value={form.userId} onChange={e => set('userId', e.target.value)}><option value="">Выберите логин</option>{users.map(u => <option key={u.id} value={u.id}>{u.username} · {u.workspaceName}</option>)}</Select></label><label className="pr-label">Точка доступа<Select required value={form.workspaceId} onChange={e => set('workspaceId', e.target.value)}><option value="">Выберите точку</option>{workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</Select></label><label className="pr-label">Роль в этой точке<Select value={form.role} onChange={e => set('role', e.target.value)}><option value="branch_admin">Администратор точки</option><option value="worker">Кассир</option></Select></label><p className="pr-inline-note">Если доступ уже существует, его роль будет обновлена.</p></>}
     {kind === 'permissions' && <><p className="pr-inline-note">Права для логина «{dialog.target.username}» в его основной точке. Администраторы видят все страницы своей точки.</p><label className="pr-permission-all"><input type="checkbox" checked={form.pages.includes('*')} onChange={e => set('pages', e.target.checked ? ['*'] : pages.map(p => p.path))} /><ShieldCheck size={18} />Полный доступ к страницам</label><div className="pr-permission-grid">{pages.map(p => <label key={p.path} className="pr-permission-option"><input type="checkbox" checked={form.pages.includes('*') || form.pages.includes(p.path)} onChange={e => { const current = form.pages.includes('*') ? pages.map(x => x.path) : form.pages; set('pages', e.target.checked ? [...new Set([...current, p.path])] : current.filter(x => x !== p.path)); }} /><p.icon size={17} /><span>{p.label}</span></label>)}</div><div className="pr-actions"><button type="button" className="pr-button" onClick={() => set('pages', pages.map(p => p.path))}>Выбрать все</button><button type="button" className="pr-button" onClick={() => set('pages', [...DEFAULT_WORKER_PAGES])}>По умолчанию</button></div></>}
     {kind === 'delete' && <p className="pr-dialog-copy">{dialog.description}</p>}
     {kind === 'rotate' && <p className="pr-dialog-copy">Старый ключ перестанет принимать заказы. После перевыпуска укажите новый ключ в настройках сайта меню этой точки.</p>}
@@ -133,10 +153,10 @@ export function ProfileManagedProfiles({ account, onClose, onChanged }) {
         {!!shared.length && <form className="pr-cashier-shared" onSubmit={assign}>
           <fieldset disabled={busy || !resource.ready || !!deleting}>
             <label className="pr-label">Общие кассы точки
-              <select value={sharedId} onChange={event => setSharedId(event.target.value)} required>
+              <Select value={sharedId} onChange={event => setSharedId(event.target.value)} required>
                 <option value="">Выберите существующую кассу</option>
                 {shared.map(employee => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
-              </select>
+              </Select>
             </label>
             <p className="pr-inline-note">Сейчас эти кассы видны всем работникам точки. После привязки выбранная касса будет доступна только работникам с логином «{account.username}».</p>
             <button type="submit" className="pr-button" disabled={!sharedId}>Закрепить за логином</button>

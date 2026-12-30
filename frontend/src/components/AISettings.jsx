@@ -1,3 +1,4 @@
+import Select from './Select';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Bot, Check, ExternalLink, Eye, EyeOff, Image, List, RefreshCw, Search } from 'lucide-react';
 import { post, put } from '../api';
@@ -44,18 +45,18 @@ function ModelCatalog({ provider, modelId, catalog, error, busy, query, setQuery
           <div className="pr-ai-catalog-tools">
             <label className="pr-search">
               <Search size={16} aria-hidden="true" />
-              <input type="search" aria-label="Поиск модели в каталоге" value={query} onChange={event => setQuery(event.target.value)} placeholder="Название или ID модели" />
+              <input type="search" aria-label="Поиск модели в каталоге" value={query} onChange={event => setQuery(event.target.value)} placeholder="Название или ID" />
             </label>
             <button type="button" className="pr-icon-button" aria-label="Обновить каталог" onClick={loadModels} disabled={busy}>
               <RefreshCw size={15} className={busy ? 'pr-spin' : ''} aria-hidden="true" />
             </button>
           </div>
           <div className="pr-ai-catalog-info">
-            <select aria-label="Сортировка моделей" value={sort} onChange={event => setSort(event.target.value)}>
+            <Select aria-label="Сортировка моделей" value={sort} onChange={event => setSort(event.target.value)}>
               <option value="name">По названию</option>
               {catalog?.models.some(model => Number.isFinite(model.inputRub)) && <option value="price">По цене входных токенов</option>}
               <option value="context">Больше контекста</option>
-            </select>
+            </Select>
             <label className="pr-ai-photo-filter">
               <input type="checkbox" checked={photosOnly} onChange={event => setPhotosOnly(event.target.checked)} />
               Только с поддержкой фото
@@ -255,12 +256,13 @@ export default function AISettings({ dataAccountId }) {
                     {preset.keysUrl && <a className="pr-ai-link" href={preset.keysUrl} target="_blank" rel="noopener noreferrer">Получить ключ<ExternalLink size={13} aria-hidden="true" /></a>}
                   </div>
                   <div className="pr-secret">
-                    <input id={apiKeyId} type={showAPIKey ? 'text' : 'password'} value={fields.apiKey} onChange={event => updateConnection({ apiKey: event.target.value })} placeholder={canReuseAPIKey ? (saved?.keyMasked || 'Ключ сервера') + ' · Вставьте для замены' : preset.placeholder || 'Вставьте ключ провайдера'} autoComplete="new-password" spellCheck={false} />
+                    <input id={apiKeyId} type={showAPIKey ? 'text' : 'password'} value={fields.apiKey} onChange={event => updateConnection({ apiKey: event.target.value })} placeholder={canReuseAPIKey ? saved?.keyMasked || 'Ключ сервера' : preset.placeholder || 'Вставьте ключ'} autoComplete="new-password" spellCheck={false} />
                     <button type="button" className="pr-icon-button" aria-label={showAPIKey ? 'Скрыть API-ключ' : 'Показать API-ключ'} onClick={() => setShowAPIKey(value => !value)}>
                       {showAPIKey ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
                     </button>
                   </div>
                 </div>
+                {canReuseAPIKey && !needsOwnAPIKey && <p className="pr-inline-note">Чтобы заменить ключ, вставьте новый.</p>}
                 {needsOwnAPIKey && <p className="pr-inline-note">Для VPN введите свой API-ключ провайдера. Сейчас используется ключ сервера.</p>}
 
                 <div className="pr-ai-model-control">

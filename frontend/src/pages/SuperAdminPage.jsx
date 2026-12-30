@@ -130,7 +130,7 @@ export default function SuperAdminPage() {
     return (
       <div className="sa-page sa-access">
         <section className="sa-panel">
-          <WorkspaceHeading icon={KeyRound} title="Управление компаниями" actions={<ThemeToggle compact />} />
+          <WorkspaceHeading icon={KeyRound} title="Управление компаниями" actions={<ThemeToggle />} />
           {error && <p className="sa-feedback is-error" role="alert"><AlertCircle size={18} aria-hidden="true" />{error}</p>}
           <form className="sa-form" onSubmit={handleAuth}>
             <label htmlFor="super-admin-key">Ключ доступа</label>
@@ -150,9 +150,9 @@ export default function SuperAdminPage() {
             <button type="button" className="workspace-primary" onClick={() => { setShowForm(true); setError(""); setSuccess(""); }} disabled={showForm}>
               <Plus size={17} aria-hidden="true" />Создать компанию
             </button>
-            <ThemeToggle compact />
-            <button type="button" className="sa-button" onClick={() => { sessionStorage.removeItem("super_token"); setAuthed(false); setToken(""); }}>
-              <LogOut size={17} aria-hidden="true" />Выйти
+            <ThemeToggle />
+            <button type="button" className="sa-button sa-logout" aria-label="Выйти" title="Выйти" onClick={() => { sessionStorage.removeItem("super_token"); setAuthed(false); setToken(""); }}>
+              <LogOut size={17} aria-hidden="true" /><span>Выйти</span>
             </button>
           </>}
         />

@@ -73,7 +73,7 @@
 .sls-secondary-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: var(--sls-gap); align-items: start; }
 .sls-products-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .6rem; margin-top: .8rem; }
 .sls-products-toolbar > p { color: var(--text-muted); font-size: .73rem; }
-.sls-products-toolbar > select, .sls-history-toolbar > select { color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: .6rem .7rem; font-size: .73rem !important; min-height: 2.4rem; min-width: 0; }
+.sls-products-toolbar > .ui-select, .sls-history-toolbar > .ui-select { color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-lg); padding-block: .6rem; font-size: .85rem; min-height: 44px; min-width: 0; }
 .sls-product-list { display: flex; flex-direction: column; gap: .95rem; margin-top: 1.2rem; list-style: none; padding: 0; }
 .sls-product-list > li { display: flex; gap: .8rem; align-items: center; min-width: 0; }
 .sls-product-list > li > span { color: var(--text-muted); font-size: .73rem; font-variant-numeric: tabular-nums; }
@@ -110,7 +110,6 @@
 .sls-search > input { padding-block: .65rem; background: transparent; outline: none; font-size: .79rem; color: var(--text); width: 100%; min-width: 0; }
 .sls-search:focus-within { border-color: var(--ui-accent); }
 .sls-search > button { color: var(--text-muted); padding: .3rem; }
-.sls-history-toolbar > select { font-size: .79rem !important; min-height: 2.6rem; }
 .sls-history-result { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; padding: 0 var(--sls-pad) 1rem; color: var(--text-muted); font-size: .73rem; }
 .sls-history-result > button { display: inline-flex; align-items: center; gap: .35rem; color: var(--sls-accent); min-height: 1.6rem; }
 .sls-receipt-columns { display: grid; grid-template-columns: 12rem minmax(0, 1fr) 12rem 8rem 1rem; gap: 1rem; padding: .8rem var(--sls-pad); border-block: 1px solid var(--border); color: var(--text-muted); font-size: .73rem; }
@@ -209,7 +208,7 @@
   .sls-history-toolbar { flex-wrap: wrap; padding-top: 1rem; }
   .sls-search { flex-basis: 100%; }
   .sls-search input { font-size: .79rem; }
-  .sls-history-toolbar > select { flex: 1; font-size: .73rem !important; }
+  .sls-history-toolbar > .ui-select { flex: 1; }
   .sls-history-result { font-size: .73rem; }
   .sls-receipt-row { gap: .55rem .5rem; }
   .sls-receipt-number > small { font-size: .73rem; }

@@ -24,12 +24,18 @@ export const expenseDay = (expense) => {
   return Number.isFinite(date.getTime()) ? businessISO(date) : "";
 };
 export function expensePeriod(preset, now = new Date()) {
-  const today = businessISO(now);
+  return expenseDates(preset, businessISO(now));
+}
+function expenseDates(preset, today) {
   const year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7)) - 1;
   if (preset === "today") return { from: today, to: today };
   if (preset === "month") return { from: localISO(new Date(year, month, 1)), to: localISO(new Date(year, month + 1, 0)) };
   if (preset === "previous") return { from: localISO(new Date(year, month - 1, 1)), to: localISO(new Date(year, month, 0)) };
   return { from: "", to: "" };
+}
+export function expensePresets(today) {
+  return [["month", "Этот месяц"], ["today", "Сегодня"], ["previous", "Прошлый месяц"], ["all", "Всё время"]]
+    .map(([id, label]) => ({ id, label, ...expenseDates(id, today) }));
 }
 export function filterExpenses(expenses, { from = "", to = "", query = "", category = "all", type = "all", source = "all", withPhoto = false } = {}) {
   if (from && to && from > to) return [];

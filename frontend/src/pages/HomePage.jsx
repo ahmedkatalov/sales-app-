@@ -8,7 +8,8 @@ import {
 } from "lucide-react";
 import { Money, PaymentSplit, RevenueHistory, TodayMetrics } from "../components/HomeCharts";
 import { get } from "../api";
-import { formatMoney, businessISO, localISO } from "../utils/format";
+import { formatMoney, localISO } from "../utils/format";
+import useBusinessDay from "../hooks/useBusinessDay";
 import { salesMetrics, salesQuantity } from "../utils/sales";
 import { enrichWarehouseItem, summarizeWarehouse } from "../utils/warehouse";
 
@@ -25,12 +26,13 @@ export default function HomePage() {
   const [showOnboarding, setShowOnboarding] = useState(false);
 
   const seqRef = useRef(0);
+  const day = useBusinessDay();
 
   const load = useCallback(async () => {
     const seq = ++seqRef.current;
     setLoading(true);
     setError("");
-    const today = businessISO();
+    const today = day.today;
     const mStart = `${today.slice(0, 7)}-01`;
     const [yy, mm, dd] = today.split("-").map(Number);
     const daysInMonth = new Date(yy, mm, 0).getDate();
@@ -95,7 +97,7 @@ export default function HomePage() {
       negStock: { count: stock.counts.neg },
     });
     setLoading(false);
-  }, []);
+  }, [day]);
 
   useEffect(() => {
     load();
@@ -109,7 +111,7 @@ export default function HomePage() {
     };
   }, [load]);
 
-  const todayLabel = new Date(`${data?.date || businessISO()}T12:00:00`).toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" });
+  const todayLabel = new Date(`${data?.date || day.today}T12:00:00`).toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" });
   const t = data?.today || {};
   const m = data?.month || {};
   const topProducts = Array.isArray(m.topRevenueProducts) ? m.topRevenueProducts : [...(m.topProducts || [])].sort((a, b) => b.revenue - a.revenue).slice(0, 5);

@@ -318,16 +318,18 @@ public final class MainActivity extends Activity {
             finish();
             return;
         }
-        if (showingDemo) {
-            openSite(false);
-            return;
-        }
         webView.evaluateJavascript("(() => {"
-                + "if(document.querySelector('.app-modal-overlay,.pos-receipt[aria-modal=true]')){"
+                + "const picker=document.querySelector('dialog.ui-picker[open] .ui-picker-close');"
+                + "if(picker){picker.click();return true;}"
+                + "if(document.querySelector('.app-modal-overlay,.pos-receipt[aria-modal=true],.shop-cart[aria-modal=true]')){"
                 + "window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));return true;}"
                 + "const back=document.querySelector('.pos-search button,.pos-back-categories');"
                 + "if(back){back.click();return true;}return false;})()", handled -> {
             if ("true".equals(handled) || webView == null || isFinishing()) return;
+            if (showingDemo) {
+                openSite(false);
+                return;
+            }
             if (webView.canGoBack()) webView.goBack();
             else moveTaskToBack(true);
         });

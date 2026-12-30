@@ -1,4 +1,6 @@
+import Select from "../components/Select";
 import ReportPeriod from "../components/ReportPeriod";
+import { useBusinessPeriod } from "../hooks/useBusinessDay";
 import "../components/ReportUI.css";
 import WorkspaceHeading from "../components/WorkspaceHeading";
 import DeleteSaleDialog, { DeleteSaleButton } from "../components/DeleteSaleDialog";
@@ -50,7 +52,7 @@ function SalesHistory({ sales, onDelete }) {
   return (
     <section className="sls-panel sls-history" aria-label="История чеков">
       <div className="sls-section-heading"><div><h2>История чеков <span>{sales.length}</span></h2></div><ReceiptText size={22} /></div>
-      <div className="sls-history-toolbar"><label className="sls-search"><Search size={17} /><input aria-label="Поиск чеков" placeholder="Номер чека, товар, продавец или карта…" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(20); }} />{query && <button type="button" aria-label="Очистить поиск чеков" onClick={() => { setQuery(""); setLimit(20); }}><X size={15} /></button>}</label><select aria-label="Способ оплаты чека" value={payment} onChange={(event) => { setPayment(event.target.value); setLimit(20); }}><option value="all">Любая оплата</option><option value="cash">Наличные</option><option value="transfer">Перевод</option>{sales.some((sale) => sale.paymentType === "debt") && <option value="debt">В долг</option>}{sales.some((sale) => !["cash", "transfer", "debt"].includes(sale.paymentType)) && <option value="other">Другой способ</option>}</select></div>
+      <div className="sls-history-toolbar"><label className="sls-search"><Search size={17} /><input aria-label="Поиск чеков" placeholder="Поиск по чекам" title="Номер чека, товар, продавец или карта" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(20); }} />{query && <button type="button" aria-label="Очистить поиск чеков" onClick={() => { setQuery(""); setLimit(20); }}><X size={15} /></button>}</label><Select aria-label="Способ оплаты чека" value={payment} onChange={(event) => { setPayment(event.target.value); setLimit(20); }}><option value="all">Любая оплата</option><option value="cash">Наличные</option><option value="transfer">Перевод</option>{sales.some((sale) => sale.paymentType === "debt") && <option value="debt">В долг</option>}{sales.some((sale) => !["cash", "transfer", "debt"].includes(sale.paymentType)) && <option value="other">Другой способ</option>}</Select></div>
       <div className="sls-history-result"><span>{query || payment !== "all" ? "Найдено" : "За период"}: {filtered.length} чеков · {money(total)} ₽</span>{(query || payment !== "all") && <button type="button" onClick={reset}>Сбросить фильтры<X size={12} /></button>}</div>
       {filtered.length ? <><div className="sls-receipt-columns" aria-hidden="true"><span>Чек / дата</span><span>Товары</span><span>Оплата</span><span>Сумма</span></div><div className="sls-receipts">{filtered.slice(0, limit).map((sale) => {
         const expanded = openId === sale.id;
@@ -64,8 +66,7 @@ function SalesHistory({ sales, onDelete }) {
 export default function SalesAnalyticsPage({ workspaceName }) {
   const [saleToDelete, setSaleToDelete] = useState(null);
   const canDelete = getSession()?.role === "owner";
-  const [presets] = useState(() => salesPresets());
-  const [period, setPeriod] = useState(() => ({ from: presets[3].from, to: presets[3].to }));
+  const { presets, period, preset, select: choosePeriod } = useBusinessPeriod(salesPresets, "month");
   const [snapshot, setSnapshot] = useState(null);
   const [loading, setLoading] = useState(true);
   const [failure, setFailure] = useState(null);
@@ -108,7 +109,6 @@ export default function SalesAnalyticsPage({ workspaceName }) {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [load]);
-  const choosePeriod = (next) => { setPeriod({ from: next.from, to: next.to }); };
   const products = Array.isArray(stats?.topProducts) ? stats.topProducts : EMPTY;
   const extras = Array.isArray(stats?.extraItems) ? stats.extraItems : EMPTY;
 
@@ -119,7 +119,7 @@ export default function SalesAnalyticsPage({ workspaceName }) {
             <button type="button" className="sls-button" disabled={loading} onClick={load} aria-label="Обновить продажи"><RefreshCw size={16} className={loading ? "animate-spin" : ""} /><span>{loading ? "Обновляем…" : "Обновить"}</span></button>
         </>}
       />
-      <ReportPeriod subject="продаж" presets={presets} period={period}
+      <ReportPeriod subject="продаж" presets={presets} period={period} selected={preset}
         label={salesPeriodLabel(period)} validate={salesPeriodError} onChoose={choosePeriod}
         caption={loading ? "Загружаем отчёт…" : available ? "По рабочей дате точки" : "Данные не загружены"} />
       {error && <div className="sls-error" role="alert"><AlertTriangle size={18} /><span>{error}{available ? " Показан последний загруженный отчёт за этот период." : ""}</span><button type="button" disabled={loading} onClick={load}>Повторить<RefreshCw size={14} /></button></div>}
