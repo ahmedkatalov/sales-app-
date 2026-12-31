@@ -9,20 +9,26 @@ import (
 	"time"
 )
 
+const reportMetric = `(?:выручк[ау]|продажи|оборот|(?:валовая |чистая )?прибыль|расходы|траты|средний чек|количество чеков|чеки)`
+
 // A local answer is only appropriate for a complete, unambiguous read request.
 // More specific questions (e.g. a seller, a product, or an explanation) get
 // dated facts for the assistant, never a generic total presented as the answer.
 var (
-	reportTopic    = regexp.MustCompile(`(^| )(выручк|выручил|наторговал|продаж|продал|продан|оборот|чек(?:и|а|ов)?(?: |$)|расход|потрат|затрат|прибыл|заработал|финансов|финотчет|отчет|сводк|итог|топ(?: |-|$)|самые популярные|что (?:продается|лучше всего прода))`)
+	reportTopic    = regexp.MustCompile(`(^| )(выручк|выручил|наторговал|продаж|продал|продан|пробил|оборот|чек(?:и|а|ов)?(?: |$)|расход|потрат|затрат|трат(?:а|ы| |$)|прибыл|заработал|финансов|финотчет|отчет|сводк|итог|топ(?: |-|$)|самые популярные|что (?:продается|лучше всего прода))`)
 	reportAction   = regexp.MustCompile(`(^| )(запиш|запис|созда|добав|оформ|удал|исправь|измени(?: |ть|$)|поменяй|внеси|спиш|оплати(?: |л|ть|$)|проведи|пополни|скрой|обнови|купил|отмени|пробей|напечат|распечат|выдай|отправ)`)
+	reportDraft    = regexp.MustCompile(`^(?:потратил[а]? |(?:расход|трата) \d)`)
 	reportIntro    = regexp.MustCompile(`^(?:а )?(?:пожалуйста )?(?:(?:покажи|скажи|расскажи|дай|выведи|посчитай|подскажи)(?:те)? (?:мне )?)?(?:какая |какой |какие |каковы |какова |как идут |как шли )?(?:у нас |наша |наши )?`)
-	reportSales    = regexp.MustCompile(`^(?:продажи|выручка|выручку|оборот|средний чек|чеки|количество чеков|сколько (?:было |мы |у нас )?(?:продаж|чеков|продали|выручки|выручили|наторговали)(?: было)?|статистику продаж|отчет по продажам)$`)
-	reportProfit   = regexp.MustCompile(`^(?:прибыль|валовая прибыль|чистая прибыль|чистую прибыль|валовую прибыль|сколько (?:заработали|прибыли)|сводка|сводку|итоги|итоги дня|итог дня|отчет|финансовый отчет|финотчет|выручка и прибыль|продажи и расходы)$`)
-	reportExpenses = regexp.MustCompile(`^(?:расходы|затраты|сумма расходов|сколько (?:было )?(?:расходов|потратили)|на что потратили|отчет по расходам)$`)
+	reportSales    = regexp.MustCompile(`^(?:продажи|выручка|выручку|оборот|средний чек|чеки|количество (?:чеков|продаж)|сумма продаж|сколько (?:было |мы |у нас |пробили )?(?:продаж|чеков|продали|выручки|выручили|наторговали)(?: было| пробили)?|статистика продаж|статистику продаж|отчет по продажам)$`)
+	reportProfit   = regexp.MustCompile(`^(?:прибыль|валовая прибыль|чистая прибыль|чистую прибыль|валовую прибыль|сколько (?:заработали|прибыли)|сводка|сводку|итоги|итоги дня|итог дня|отчет|финансовый отчет|финотчет)$`)
+	reportExpenses = regexp.MustCompile(`^(?:расходы|затраты|траты|сумма расходов|сколько (?:было |мы )?(?:расходов|потратили)|на что потратили|отчет по расходам)$`)
+	reportPayments = regexp.MustCompile(`^(?:выручка|выручку|оборот|продажи|сумма продаж|сколько (?:мы )?(?:продали|выручили|наторговали)) (?:наличными|наличкой|за наличные|переводом|переводами|по переводам|в долг|по (?:видам|способам|типам) оплаты|по оплатам|наличными и переводом)$`)
+	reportCashiers = regexp.MustCompile(`^(?:(?:продажи|выручка|выручку|чеки|количество чеков|отчет|отчет по продажам) по (?:кассирам|продавцам|сотрудникам|работникам)|кто сколько (?:продал|пробил|выручил)|сколько (?:чеков )?(?:продал|пробил|выручил) каждый (?:кассир|продавец|сотрудник))$`)
+	reportSummary  = regexp.MustCompile(`^` + reportMetric + `(?: (?:и )?` + reportMetric + `){1,4}$`)
 	reportRanking  = regexp.MustCompile(`^(?:топ(?:[ -]([1-9]|10))?(?: продаж| товаров| позиций| продуктов)?(?: по (?:выручке|количеству|продажам))?|самые популярные (?:товары|позиции)|что (?:продается лучше всего|лучше всего продается|продали больше всего))$`)
 	reportProduct  = regexp.MustCompile(`^сколько (?:порций |штук )?(?:(?:мы )?продали (.+)|(.+) (?:мы )?продали)$`)
 	reportDate     = regexp.MustCompile(`(?:^| )(?:(?:за|с) )?(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4})(?: (?:по|до|-) (\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}))?(?: |$)`)
-	reportRelative = regexp.MustCompile(`(?:^| )(?:(?:за|на|в) )?(сегодня|день|вчера|позавчера|(?:последние |последних |последний )?\d{1,3} (?:день|дня|дней)|(?:эту |этой |текущую |текущей |прошлую |прошлой |предыдущую |предыдущей |последнюю )?недел(?:ю|ей|е|и)|(?:этот |текущий |прошлый |предыдущий |этом |прошлом |прошлым |предыдущим )?(?:месяц(?:е|ем)?|год(?:у|ом)?)|с начала (?:месяца|недели|года)|все время)(?: |$)`)
+	reportRelative = regexp.MustCompile(`(?:^| )(?:(?:за|на|в) )?(сегодня|(?:сегодняшний |текущий )?день|вчерашний день|вчера|позавчера|(?:последние |последних |последний )?\d{1,3} (?:день|дня|дней)|(?:эту |этой |текущую |текущей |прошлую |прошлой |предыдущую |предыдущей |последнюю )?недел(?:ю|ей|е|и)|(?:этот |текущий |прошлый |предыдущий |этом |прошлом |прошлым |предыдущим )?(?:месяц(?:е|ем)?|год(?:у|ом)?)|с начала (?:месяца|недели|года)|все время)(?: |$)`)
 	// Expand an omitted period noun, e.g. «эту и прошлую неделю».
 	reportCompare = strings.NewReplacer(
 		"эту и прошлую неделю", "эту неделю и прошлую неделю",
@@ -78,9 +84,9 @@ func reportPeriod(q string, today time.Time) (aiReportPeriod, string, bool) {
 		switch {
 		case period == "все время":
 			return aiReportPeriod{}, strings.TrimSpace(q), true
-		case period == "сегодня" || period == "день":
+		case period == "сегодня" || period == "день" || period == "сегодняшний день" || period == "текущий день":
 			// Both dates already refer to the current business day.
-		case period == "вчера":
+		case period == "вчера" || period == "вчерашний день":
 			from = today.AddDate(0, 0, -1)
 			to = from
 		case period == "позавчера":
@@ -182,10 +188,54 @@ func aiReportRub(n float64) string {
 	return strings.Replace(s, ".", ",", 1) + " ₽"
 }
 
+// «А прибыль?» после «Выручка за неделю» наследует только период.
+// Не подставляем сегодняшний итог за выбранного продавца или товар.
+func reportWithHistory(q string, h []aiWarehouseAskMessage) (string, bool) {
+	if !strings.HasPrefix(q, "а ") || reportRelative.MatchString(q) || reportDate.MatchString(q) {
+		return q, true
+	}
+	general := func(s string) bool {
+		return reportSales.MatchString(s) || reportProfit.MatchString(s) || reportExpenses.MatchString(s) || reportSummary.MatchString(s)
+	}
+	next := reportIntro.ReplaceAllString(q, "")
+	shortSale := reportPayments.MatchString("выручка "+next) || reportCashiers.MatchString("выручка "+next)
+	if !shortSale && !general(next) && !reportCashiers.MatchString(next) && !reportPayments.MatchString(next) {
+		return q, true
+	}
+	for i := len(h) - 2; i >= 0 && h[i].Role == "user" && h[i+1].Role == "assistant"; i -= 2 {
+		prev := assistantTopic(assistantText(h[i].Text), h[:i])
+		if !reportTopic.MatchString(prev) || reportAction.MatchString(prev) || reportDraft.MatchString(prev) {
+			break
+		}
+		period := reportDate.FindString(prev)
+		if period == "" {
+			period = reportRelative.FindString(prev)
+		}
+		old := prev
+		if period != "" {
+			old = strings.Replace(prev, period, " ", 1)
+		}
+		old = reportIntro.ReplaceAllString(strings.Join(strings.Fields(old), " "), "")
+		if !general(old) || shortSale && !reportSales.MatchString(old) {
+			return prev, false
+		}
+		if shortSale {
+			q = "выручка " + next
+		}
+		if period != "" {
+			return q + " " + strings.TrimSpace(period), true
+		}
+		if !strings.HasPrefix(prev, "а ") {
+			break
+		}
+	}
+	return q, true
+}
+
 func aiReport(accID int, question string, now time.Time) (facts map[string]any, directAnswer string, err error) {
 	q := strings.ToLower(strings.Trim(question, " \n\t.,!?"))
 	q = strings.Join(strings.Fields(strings.NewReplacer("ё", "е", ",", " ", "?", " ").Replace(q)), " ")
-	if accID <= 0 || q == "топ" || !reportTopic.MatchString(q) || reportAction.MatchString(q) {
+	if accID <= 0 || q == "топ" || !reportTopic.MatchString(q) || reportAction.MatchString(q) || reportDraft.MatchString(q) {
 		return nil, "", nil
 	}
 
@@ -237,7 +287,8 @@ func aiReport(accID int, question string, now time.Time) (facts map[string]any, 
 		return nil, "", err
 	}
 	first["comparison"] = second
-	if firstAnswer != "" && secondAnswer != "" {
+	// «Выручка вчера и расходы сегодня» — разные метрики для разных дат.
+	if firstAnswer != "" && secondAnswer != "" && !reportSummary.MatchString(subject) {
 		directAnswer = firstAnswer + "\n\n" + secondAnswer
 		// For a single metric, show the signed difference with explicit
 		// dates. In particular, a zero base needs no percentage estimate.
@@ -262,6 +313,9 @@ func aiReport(accID int, question string, now time.Time) (facts map[string]any, 
 }
 
 func aiReadReport(tx *sql.Tx, accID int, off string, p aiReportPeriod, subject string) (facts map[string]any, directAnswer string, err error) {
+	if reportCashiers.MatchString(subject) {
+		return aiCashierReport(tx, accID, off, p)
+	}
 	top := reportRanking.FindStringSubmatch(subject)
 	term := ""
 	if m := reportProduct.FindStringSubmatch(subject); m != nil {
@@ -300,6 +354,12 @@ func aiReadReport(tx *sql.Tx, accID int, off string, p aiReportPeriod, subject s
 	title := "**" + p.label() + "**\n"
 	rub := aiReportRub
 	switch {
+	case reportPayments.MatchString(subject):
+		directAnswer = fmt.Sprintf("%sНаличные **%s** · Переводы **%s** · В долг **%s**.\nОбщая выручка %s.",
+			title, rub(flow.salesCash), rub(flow.salesCard), rub(flow.salesDebt), rub(revenue))
+	case reportSummary.MatchString(subject):
+		directAnswer = fmt.Sprintf("%sВыручка **%s**. Чеков %d, средний чек %s.\nСебестоимость %s · Валовая прибыль %s.\nРасходы %s · Закупки на склад %s.\nЧистая прибыль **%s**.",
+			title, rub(revenue), count, rub(avg), rub(cost), rub(gross), rub(expenses), rub(purchases), rub(net))
 	case reportSales.MatchString(subject):
 		directAnswer = fmt.Sprintf("%sВыручка **%s**. Чеков %d, средний чек %s. Продано единиц · %s.\nНаличные %s · Переводы %s · В долг %s.",
 			title, rub(revenue), count, rub(avg), numberToString(qty), rub(flow.salesCash), rub(flow.salesCard), rub(flow.salesDebt))
@@ -367,4 +427,61 @@ func aiReadReport(tx *sql.Tx, accID int, off string, p aiReportPeriod, subject s
 		}
 	}
 	return facts, directAnswer, nil
+}
+
+// Как в /analytics/employees, объединяем чеки по ID и берём имя на момент
+// последней продажи в периоде. Удаление или переименование кассы не теряет чеки.
+func aiCashierReport(tx *sql.Tx, account int, off string, period aiReportPeriod) (map[string]any, string, error) {
+	rows, err := tx.Query(`WITH checks AS (
+		SELECT IFNULL(s.employee_id,0) id, COALESCE(NULLIF(s.employee_name,''),e.name,'') name,
+			ROUND(s.total*100) cents, ROW_NUMBER() OVER (
+				PARTITION BY IFNULL(s.employee_id,0) ORDER BY datetime(s.created_at) DESC, s.id DESC
+			) position
+		FROM active_sales s LEFT JOIN employees e ON e.id=s.employee_id AND e.account_id=s.account_id
+		WHERE s.account_id=? AND (?='' OR date(s.created_at,'localtime'`+off+`) BETWEEN ? AND ?)
+	)
+	SELECT id, MAX(name) FILTER (WHERE position=1), COUNT(*), SUM(cents)
+	FROM checks GROUP BY id ORDER BY SUM(cents) DESC, id`, account, period.from, period.from, period.to)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	var total int64
+	var count, groups int
+	var lines []string
+	for rows.Next() {
+		var id, n int
+		var name string
+		var cents int64
+		if err := rows.Scan(&id, &name, &n, &cents); err != nil {
+			return nil, "", err
+		}
+		count += n
+		groups++
+		total += cents
+		if groups > 10 {
+			continue
+		}
+		if id == 0 {
+			name = "Без продавца"
+		} else if strings.TrimSpace(name) == "" {
+			name = fmt.Sprintf("Касса №%d", id)
+		} else {
+			name = fmt.Sprintf("%s · №%d", assistantClip(name, 60), id)
+		}
+		lines = append(lines, fmt.Sprintf("• %s · %s · чеков %d", name, aiReportRub(float64(cents)/100), n))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	revenue := float64(total) / 100
+	facts := map[string]any{"from": period.from, "to": period.to, "salesCount": count, "revenue": revenue}
+	title := "**" + period.label() + "**\n"
+	if count == 0 {
+		return facts, title + "За этот период нет продаж.", nil
+	}
+	if groups > len(lines) {
+		lines = append(lines, fmt.Sprintf("Показаны первые %d из %d по выручке.", len(lines), groups))
+	}
+	return facts, fmt.Sprintf("%sВыручка %s · чеков %d\n%s", title, aiReportRub(revenue), count, strings.Join(lines, "\n")), nil
 }

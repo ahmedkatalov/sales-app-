@@ -13,6 +13,7 @@ import (
 	_ "image/png"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ type menuPhotoRequest struct {
 	Image           string `json:"image"`
 	DefaultType     string `json:"defaultType"`
 	DefaultCategory string `json:"defaultCategory"`
+	Reuse           bool   `json:"reuse"`
 }
 
 type menuPhotoDraft struct {
@@ -117,6 +119,11 @@ func validMenuPhotoName(s string) bool {
 	return s != "" && utf8.RuneCountInString(s) <= 200 && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
+func safePhotoName(name string, cfg aiConfig) bool {
+	return validMenuPhotoName(name) && (cfg.APIKey == "" || !strings.Contains(name, cfg.APIKey)) &&
+		(cfg.VPNKey == "" || !strings.Contains(name, cfg.VPNKey))
+}
+
 // A finish_reason of "length" can leave a syntactically complete but partial
 // list. Never return such a list for confirmation.
 func photoJSON(data []byte, cfg aiConfig, dest any) bool {
@@ -170,7 +177,7 @@ func photoJSON(data []byte, cfg aiConfig, dest any) bool {
 
 // Construct the draft from a strict subset of the answer. Prices and names
 // are the only product data that the model can contribute.
-func decodeMenuPhoto(data []byte, input menuPhotoRequest, cfg aiConfig) (menuPhotoDraft, error) {
+func decodeMenuPhoto(data []byte, cfg aiConfig) (menuPhotoDraft, error) {
 	var out menuPhotoDraft
 	bad := errors.New("Не удалось получить полное меню. Снимите его по частям и проверьте, что модель поддерживает фото.")
 	var raw struct {
@@ -186,22 +193,15 @@ func decodeMenuPhoto(data []byte, input menuPhotoRequest, cfg aiConfig) (menuPho
 		return out, bad
 	}
 	count := 0
-	validName := func(name string) bool {
-		return validMenuPhotoName(name) && (cfg.APIKey == "" || !strings.Contains(name, cfg.APIKey)) &&
-			(cfg.VPNKey == "" || !strings.Contains(name, cfg.VPNKey))
-	}
 	for _, category := range raw.Categories {
-		group := menuPhotoCategory{Name: importName(category.Name), Type: input.DefaultType}
-		if group.Name == "" {
-			group.Name = input.DefaultCategory
-		}
+		group := menuPhotoCategory{Name: importName(category.Name)}
 		count += len(category.Dishes)
-		if !validName(group.Name) || len(category.Dishes) == 0 || count > 500 {
+		if (group.Name != "" && !safePhotoName(group.Name, cfg)) || len(category.Dishes) == 0 || count > 500 {
 			return menuPhotoDraft{}, bad
 		}
 		for _, row := range category.Dishes {
 			d := menuPhotoDish{Name: importName(row.Name), Price: row.Price, Recipe: []importIngredient{}}
-			if !validName(d.Name) || (d.Price != nil && !validCashAmount(*d.Price)) {
+			if !safePhotoName(d.Name, cfg) || (d.Price != nil && !validCashAmount(*d.Price)) {
 				return menuPhotoDraft{}, bad
 			}
 			if d.Price == nil || *d.Price == 0 {
@@ -214,6 +214,19 @@ func decodeMenuPhoto(data []byte, input menuPhotoRequest, cfg aiConfig) (menuPho
 	}
 	out.Warnings = []string{"Сверьте названия, объёмы и цены с фото перед импортом. Состав по фото не заполняется."}
 	return out, nil
+}
+
+// Section and fallback folder are local import choices, never part of the
+// vision prompt. Keep the shared OCR draft immutable across concurrent imports.
+func (d menuPhotoDraft) withDefaults(input menuPhotoRequest) menuPhotoDraft {
+	d.Categories = slices.Clone(d.Categories)
+	for i := range d.Categories {
+		d.Categories[i].Type = input.DefaultType
+		if d.Categories[i].Name == "" {
+			d.Categories[i].Name = input.DefaultCategory
+		}
+	}
+	return d
 }
 
 // POST /ai/menu/parse-photo returns a preview only. The user must confirm a
@@ -237,10 +250,6 @@ func parseMenuPhotoAI(c *gin.Context) {
 	if input.DefaultCategory == "" {
 		input.DefaultCategory = "Меню"
 	}
-	if !validMenuPhotoName(input.DefaultType) || !validMenuPhotoName(input.DefaultCategory) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Проверьте название раздела и папки."})
-		return
-	}
 	cfg, ok := loadAIConfig(c, false)
 	if !ok {
 		return
@@ -249,23 +258,25 @@ func parseMenuPhotoAI(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Откройте настройки ИИ и укажите ключ и модель с поддержкой фото."})
 		return
 	}
+	if !safePhotoName(input.DefaultType, cfg) || !safePhotoName(input.DefaultCategory, cfg) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Проверьте название раздела и папки."})
+		return
+	}
 	scope, ok := currentPhotoScope(c)
 	if !ok {
 		return
 	}
-	key := scope.key(cfg, input.Image, input.DefaultType, input.DefaultCategory)
-	call, start := beginMenuRecognition(key)
+	key := scope.key(cfg, input.Image)
+	call, start := beginMenuRecognition(key, input.Reuse)
 	if call == nil {
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "Сейчас распознаётся много фотографий. Повторите через минуту."})
 		return
 	}
 	if start {
-		// Keep only concurrent callers together. A deliberate new scan after
-		// reviewing the menu must be able to get a new draft.
 		defer finishMenuRecognition(key, call)
-		data, err := requestPhotoAI(c.Request.Context(), cfg, input.Image, menuPhotoPrompt, "Извлеки позиции меню из фото и верни JSON.", 75*time.Second)
+		data, err := requestPhotoAI(c.Request.Context(), cfg, input.Image, menuPhotoPrompt, "Меню", 75*time.Second)
 		if err == nil {
-			call.draft, err = decodeMenuPhoto(data, input, cfg)
+			call.draft, err = decodeMenuPhoto(data, cfg)
 		}
 		call.err = err
 	} else {
@@ -279,29 +290,52 @@ func parseMenuPhotoAI(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, gin.H{"error": call.err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, call.draft)
+	draft := call.draft.withDefaults(input)
+	if !start {
+		draft.Warnings = append([]string{"Использован результат распознавания этого фото без повторного запроса к ИИ."}, draft.Warnings...)
+	}
+	c.JSON(http.StatusOK, draft)
 }
+
+const (
+	menuPhotoTTL  = 10 * time.Minute
+	maxMenuDrafts = 32
+)
 
 type menuRecognition struct {
 	done  chan struct{}
 	draft menuPhotoDraft
 	err   error
+	at    time.Time
 }
 
 var menuPhotos = struct {
 	sync.Mutex
 	active map[photoKey]*menuRecognition
-}{active: make(map[photoKey]*menuRecognition)}
+	recent map[photoKey]*menuRecognition
+}{active: make(map[photoKey]*menuRecognition), recent: make(map[photoKey]*menuRecognition)}
 
-func beginMenuRecognition(key photoKey) (*menuRecognition, bool) {
+func beginMenuRecognition(key photoKey, reuse bool) (*menuRecognition, bool) {
 	menuPhotos.Lock()
 	defer menuPhotos.Unlock()
 	if pending := menuPhotos.active[key]; pending != nil {
 		return pending, false
 	}
+	for k, draft := range menuPhotos.recent {
+		if time.Since(draft.at) >= menuPhotoTTL {
+			delete(menuPhotos.recent, k)
+		}
+	}
+	// Legacy clients and explicit new scans bypass the completed drafts.
+	if draft := menuPhotos.recent[key]; reuse && draft != nil {
+		return draft, false
+	}
 	if len(menuPhotos.active) >= 12 {
 		return nil, false
 	}
+	// A user who rejected an earlier scan must not get it back after a
+	// failed manual refresh followed by an ordinary retry.
+	delete(menuPhotos.recent, key)
 	call := &menuRecognition{done: make(chan struct{})}
 	menuPhotos.active[key] = call
 	return call, true
@@ -311,6 +345,19 @@ func finishMenuRecognition(key photoKey, call *menuRecognition) {
 	menuPhotos.Lock()
 	defer menuPhotos.Unlock()
 	delete(menuPhotos.active, key)
+	if call.err == nil && len(call.draft.Categories) != 0 {
+		call.at = time.Now()
+		menuPhotos.recent[key] = call
+		if len(menuPhotos.recent) > maxMenuDrafts {
+			oldest := key
+			for k, draft := range menuPhotos.recent {
+				if draft.at.Before(menuPhotos.recent[oldest].at) {
+					oldest = k
+				}
+			}
+			delete(menuPhotos.recent, oldest)
+		}
+	}
 	close(call.done)
 }
 

@@ -39,12 +39,15 @@ func menuPhotoAnswer(text, reason string) string {
 }
 
 func TestMenuPhotoImportIsPreviewOnly(t *testing.T) {
+	oldDrafts := menuPhotos.recent
+	menuPhotos.recent = make(map[photoKey]*menuRecognition)
+	t.Cleanup(func() { menuPhotos.recent = oldDrafts })
 	r := stockRouter(t)
 	r.POST("/ai/menu/parse-photo", parseMenuPhotoAI)
 	wsExec(t, db, `INSERT INTO ai_account_settings(owner_account_id,api_key,model,base_url,vpn_mode,vpn_key,updated_at)
 		VALUES (1,'test-secret','test-vision','https://api.aitunnel.ru/v1','default','','')`)
 	imageData := menuPhotoFixture(t, "png")
-	calls, status := 0, 200
+	calls, status, model := 0, 200, "test-vision"
 	const answer = `{"categories":[{"name":"Кофе","type":"Посторонний","dishes":[
 		{"name":"Латте  250 мл","price":250.50,"cost":2,"recipe":[{"name":"invented"}]},
 		{"name":"Латте 350 мл","price":300}]},{"name":"","dishes":[{"name":"Чай","price":null}]}]}`
@@ -58,7 +61,7 @@ func TestMenuPhotoImportIsPreviewOnly(t *testing.T) {
 			Messages []struct{ Content json.RawMessage }
 		}
 		if req.URL.String() != "https://api.aitunnel.ru/v1/chat/completions" || req.Header.Get("Authorization") != "Bearer test-secret" ||
-			json.NewDecoder(req.Body).Decode(&data) != nil || data.Model != "test-vision" || len(data.Messages) != 2 ||
+			json.NewDecoder(req.Body).Decode(&data) != nil || data.Model != model || len(data.Messages) != 2 ||
 			!strings.Contains(string(data.Messages[1].Content), imageData) {
 			t.Fatal("wrong vision provider, image or credentials")
 		}
@@ -98,6 +101,18 @@ func TestMenuPhotoImportIsPreviewOnly(t *testing.T) {
 		strings.Count(body, `"recipe":[]`) != 3 || strings.Contains(body, "invented") || strings.Contains(body, "cost") {
 		t.Fatal(body)
 	}
+	retry := `{"image":"` + imageData + `","reuse":true,"defaultType":"Кухня","defaultCategory":"Сезон"}`
+	wsExec(t, db, `UPDATE users SET role='worker' WHERE id=11`)
+	request(retry, 403)
+	wsExec(t, db, `UPDATE users SET role='branch_admin' WHERE id=11`)
+	for _, folder := range []string{"Сезон", "Вечер"} {
+		var draft menuPhotoDraft
+		body := request(strings.Replace(retry, "Сезон", folder, 1), 200)
+		if calls != 1 || json.Unmarshal([]byte(body), &draft) != nil || len(draft.Categories) != 2 ||
+			draft.Categories[0].Name != "Кофе" || draft.Categories[1].Name != folder || draft.Categories[1].Type != "Кухня" {
+			t.Fatal("duplicate billing or stale folder on retry", body)
+		}
+	}
 	status = 402
 	if errBody := request(payload, 502); !strings.Contains(errBody, "баланс") {
 		t.Fatal(errBody)
@@ -106,6 +121,21 @@ func TestMenuPhotoImportIsPreviewOnly(t *testing.T) {
 		wsCount(t, db, "SELECT count(*) FROM warehouse_items") != 1 ||
 		wsCount(t, db, "SELECT count(*) FROM ai_usage_daily WHERE owner_account_id=1 AND calls=1 AND rub_nano=1500000000") != 1 {
 		t.Fatal("catalog write or incorrect billing")
+	}
+	status = 200
+	request(retry, 200)
+	if calls != 3 {
+		t.Fatal("manual refresh restored the discarded draft")
+	}
+	status = 402
+	wsExec(t, db, `UPDATE ai_account_settings SET model='different' WHERE owner_account_id=1`)
+	model = "different"
+	request(retry, 502)
+	status = 200
+	request(retry, 200)
+	request(retry, 200)
+	if calls != 5 {
+		t.Fatal("changed model used stale draft, or provider error was cached")
 	}
 }
 
@@ -122,7 +152,7 @@ func TestMenuPhotoRejectsIncompleteResponses(t *testing.T) {
 		menuPhotoAnswer(strings.Replace(body, "250", "-50", 1), "stop"),
 		menuPhotoAnswer(strings.Replace(body, "250", "1.111", 1), "stop"),
 	} {
-		if _, err := decodeMenuPhoto([]byte(answer), menuPhotoRequest{}, aiConfig{APIKey: "key-secret"}); err == nil {
+		if _, err := decodeMenuPhoto([]byte(answer), aiConfig{APIKey: "key-secret"}); err == nil {
 			t.Fatal("accepted unusable output", answer)
 		}
 	}

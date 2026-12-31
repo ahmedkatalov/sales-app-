@@ -139,21 +139,80 @@ func assistantClarifyItem[T any](items []T, name string, get func(T) string) int
 	return needDetail("Уточните позицию и размер порции или упаковки.\n• " + strings.Join(names, "\n• "))
 }
 
-const assistantAmount = `(\d+(?: \d{3})*(?:[.,]\d{1,2})?)\s*(к|тыс)?\s*(?:₽|р|руб|рублей|рубля|рубль)?$`
+const assistantAmountValue = `(\d+(?: \d{3})*(?:[.,]\d{1,2})?)\s*(к|тыс)?\s*(?:₽|р|руб|рублей|рубля|рубль)?`
+const assistantAmount = assistantAmountValue + `$`
 const assistantMeasure = `(\d+(?:[.,]\d+)?)\s*(кг|г|гр|л|мл|шт|штук|штуки|литр|литров|литра|грамм|граммов)`
+const expenseStart = `(?:(?:запиши |добавь |внеси |занеси )?(?:расход|в расходы)[ :]+)`
+const purchaseStart = `^(?:купил[аи]?|взял[аи]?|закупил[аи]?) `
 
-var (
-	priceCommand    = regexp.MustCompile(`^(?:измени|поменяй|обнови|поставь|установи) цену (?:на |у )?(.+?) (?:на |до |в )?` + assistantAmount)
-	writeCommand    = regexp.MustCompile(`^спиши (?:со склада )?` + assistantMeasure + ` (.+)$`)
-	writeAfter      = regexp.MustCompile(`^спиши (?:со склада )?(.+?) ` + assistantMeasure + `$`)
-	purchaseCommand = regexp.MustCompile(`^(?:купил[аи]?|взял[аи]?|закупил[аи]?) ` + assistantMeasure + ` ([\p{L} -]+?) за ` + assistantAmount)
-	depositCommand  = regexp.MustCompile(`^(?:пополни кассу|внеси (?:наличные )?в кассу) (?:на )?` + assistantAmount)
-	expenseCommand  = regexp.MustCompile(`^(?:запиши |добавь |внеси )?расход[ :]+([\p{L} -]+?) (?:на |за )?` + assistantAmount)
-	paymentMethod   = regexp.MustCompile(`(?:^| )(с личной карты|из своих|из личных|личными|за свой счет|с карты|по карте|картой|безналом|из кассы|наличными|наличкой)(?: |$)`)
+const (
+	expenseAskName   = "На что потратили деньги? Укажите название расхода."
+	expenseAskAmount = "Сколько потратили? Укажите сумму в рублях."
 )
 
+var (
+	priceCommand       = regexp.MustCompile(`^(?:измени|поменяй|обнови|поставь|установи) цену (?:на |у )?(.+?) (?:на |до |в )?` + assistantAmount)
+	writeCommand       = regexp.MustCompile(`^спиши (?:со склада )?` + assistantMeasure + ` (.+)$`)
+	writeAfter         = regexp.MustCompile(`^спиши (?:со склада )?(.+?) ` + assistantMeasure + `$`)
+	purchaseCommand    = regexp.MustCompile(purchaseStart + assistantMeasure + ` ([\p{L} -]+?) за ` + assistantAmount)
+	purchaseNameFirst  = regexp.MustCompile(purchaseStart + `([\p{L} -]+?) ` + assistantMeasure + ` за ` + assistantAmount)
+	depositCommand     = regexp.MustCompile(`^(?:пополни кассу|внеси (?:наличные )?в кассу) (?:на )?` + assistantAmount)
+	expenseCommand     = regexp.MustCompile(`^` + expenseStart + `(?:на |за )?([\p{L} -]+?) (?:на |за )?` + assistantAmount)
+	expenseAmountFirst = regexp.MustCompile(`^(?:` + expenseStart + `|потратил[аи]? )` + assistantAmountValue + ` (?:на|за) ([\p{L} -]+)$`)
+	expenseOnlyAmount  = regexp.MustCompile(`^` + expenseStart + assistantAmount)
+	expenseOnlyName    = regexp.MustCompile(`^(?:запиши|добавь|занеси|внеси) (?:расход|в расходы) (?:на |за )?` + expensePurpose + `$`)
+	expenseNameReply   = regexp.MustCompile(`^(?:на |за )?` + expensePurpose + `$`)
+	expenseAmountReply = regexp.MustCompile(`^` + assistantAmount)
+	ambiguousExpense   = regexp.MustCompile(`(?:^| )(?:не|или|но|еще|потом|также|отмени|вчера|завтра|позавчера|вместо|кроме|минус|плюс|проверь|сколько|если)(?: |$)`)
+	paymentMethod      = regexp.MustCompile(`(?:^| )(с личной карты|из своих|из личных|личными|за свой счет|с карты|по карте|картой|безналом|из кассы|наличными|наличкой)(?: |$)`)
+)
+
+const expensePurpose = `(?:такси|доставк[ау]|аренд[ау]|интернет|связь|бензин|уборк[ау]|реклам[ау]|зарплат[ау]|ремонт|коммуналк[ау])`
+
+func splitPayment(q string) (string, string) {
+	if m := paymentMethod.FindStringSubmatch(q); m != nil {
+		return strings.TrimSpace(strings.Replace(q, m[0], " ", 1)), m[1]
+	}
+	return q, ""
+}
+
+// Only continue a paired question we can reproduce from the previous
+// command. Parse the combined message again, including its payment method.
+func (d *assistantData) expenseTurn(q string, history []aiWarehouseAskMessage) (intentResponse, bool) {
+	if d.access.can("/expenses") {
+		plain, method := splitPayment(q)
+		switch {
+		case expenseOnlyAmount.MatchString(plain):
+			return needDetail(expenseAskName), true
+		case expenseOnlyName.MatchString(plain):
+			return needDetail(expenseAskAmount), true
+		}
+		n := len(history)
+		if n >= 2 && history[n-2].Role == "user" && history[n-1].Role == "assistant" {
+			prev, ask := assistantText(history[n-2].Text), history[n-1].Text
+			previous, _ := splitPayment(prev)
+			switch {
+			case ask == expenseAskName && expenseOnlyAmount.MatchString(previous) && expenseNameReply.MatchString(plain):
+				name := strings.TrimPrefix(strings.TrimPrefix(plain, "на "), "за ")
+				q = strings.TrimSpace(prev + " на " + name + " " + method)
+			case ask == expenseAskAmount && expenseOnlyName.MatchString(previous) && expenseAmountReply.MatchString(plain):
+				q = prev + " " + q
+			}
+		}
+	}
+	if assistantExpenseStart.MatchString(q) || depositCommand.MatchString(q) {
+		if draft, ok := d.shortcut(q); ok && (draft.Intent == "expense" || draft.Intent == "cash_deposit") {
+			return d.review(draft, q), true
+		}
+	}
+	return intentResponse{}, false
+}
+
 func assistantNumber(s, scale string) float64 {
-	v, _ := strconv.ParseFloat(strings.NewReplacer(",", ".", " ", "").Replace(s), 64)
+	v, err := strconv.ParseFloat(strings.NewReplacer(",", ".", " ", "").Replace(s), 64)
+	if err != nil {
+		return 0
+	}
 	if scale != "" {
 		v = roundMoney(v * 1000)
 	}
@@ -168,8 +227,9 @@ func (d *assistantData) shortcut(q string) (intentResponse, bool) {
 		return r, false
 	}
 	source := ""
-	if m := paymentMethod.FindStringSubmatch(q); m != nil {
-		switch m[1] {
+	q, method := splitPayment(q)
+	if method != "" {
+		switch method {
 		case "с карты", "картой", "по карте", "безналом":
 			source = "card"
 		case "из кассы", "наличными", "наличкой":
@@ -177,10 +237,24 @@ func (d *assistantData) shortcut(q string) (intentResponse, bool) {
 		default:
 			source = "owner"
 		}
-		q = strings.TrimSpace(strings.Replace(q, m[0], " ", 1))
-		if paymentMethod.MatchString(q) || !strings.Contains(q, "расход") && !purchaseCommand.MatchString(q) {
+		if paymentMethod.MatchString(q) {
 			return r, false
 		}
+	}
+	expense := expenseCommand.FindStringSubmatch(q)
+	if expense == nil {
+		if m := expenseAmountFirst.FindStringSubmatch(q); m != nil {
+			expense = []string{q, m[3], m[1], m[2]}
+		}
+	}
+	purchase := purchaseCommand.FindStringSubmatch(q)
+	if purchase == nil {
+		if m := purchaseNameFirst.FindStringSubmatch(q); m != nil {
+			purchase = []string{q, m[2], m[3], m[1], m[4], m[5]}
+		}
+	}
+	if source != "" && expense == nil && purchase == nil {
+		return r, false
 	}
 	if m := priceCommand.FindStringSubmatch(q); m != nil {
 		r.Intent = "menu_price"
@@ -188,13 +262,18 @@ func (d *assistantData) shortcut(q string) (intentResponse, bool) {
 	} else if m := depositCommand.FindStringSubmatch(q); m != nil {
 		r.Intent = "cash_deposit"
 		r.Cash = &aiCashDeposit{Amount: assistantNumber(m[1], m[2])}
-	} else if m := expenseCommand.FindStringSubmatch(q); m != nil {
+	} else if m := expense; m != nil {
 		r.Intent = "expense"
-		if containsAnyKw(m[1], "карт", "налич", "своих", "перевод", "личны", "счет", "владел", "безнал") {
+		if ambiguousExpense.MatchString(m[1]) || assistantChange.MatchString(m[1]) || containsAnyKw(m[1], "карт", "налич", "своих", "перевод", "личны", "счет", "владел", "безнал") {
 			return r, false
 		}
-		r.Expense = &aiExpenseParseResult{Name: capitalizeFirst(m[1]), Amount: assistantNumber(m[2], m[3]), PaymentSource: source}
-	} else if m := purchaseCommand.FindStringSubmatch(q); m != nil {
+		name := m[1]
+		switch name {
+		case "доставку", "аренду", "уборку", "рекламу", "зарплату", "коммуналку":
+			name = strings.TrimSuffix(name, "у") + "а"
+		}
+		r.Expense = &aiExpenseParseResult{Name: capitalizeFirst(name), Amount: assistantNumber(m[2], m[3]), PaymentSource: source}
+	} else if m := purchase; m != nil {
 		x, ok := assistantFind(d.stock, m[3], stockName)
 		if !ok || assistantWords(x.Name) != assistantWords(m[3]) {
 			return r, false

@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
-import { getCurrentWorkspace, getSession, post } from "../api";
+import { useMemo, useRef, useState } from "react";
+import { getSession, post, workspaceAccountId } from "../api.js";
 
-const TTL = 5 * 60 * 1000;
-const cache = new Map();
-let inventory = "";
-const norm = (value) => String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
-const active = (w) => w?.id && !w.deleted && !w.hidden;
+const clean = value => String(value ?? "").trim().replace(/\s+/g, " ");
+const norm = value => clean(value).toLowerCase();
+const EMPTY = [];
+const active = w => w?.id && !w.deleted && !w.hidden;
 
 // Старый сервер мог прислать только имя. Связываем однозначные совпадения,
 // чтобы, например, «молоко» не стало «молоком кокосовым».
@@ -18,93 +17,76 @@ export function matchSuggestedIngredient(ingredient, items) {
   return matches.length === 1 ? matches[0] : null;
 }
 
-export function useIngredientSuggest(text, warehouseItems, { minLen = 2, debounce = 750 } = {}) {
+// Набор текста, вставка, изменение состава и повторный фокус бесплатны.
+// Запрос запускается только кнопкой. Кэш и проверка прав находятся на сервере.
+function useSuggestion(path, field, query, enabled) {
   const [result, setResult] = useState(null);
-  const query = norm(text);
-  const local = useMemo(() => {
-    if (query.length < minLen || query.length > 100) return [];
-    return (Array.isArray(warehouseItems) ? warehouseItems : [])
-      .filter(w => active(w) && norm(w.name).includes(query)).slice(0, 4)
-      .map(w => ({ name: w.name, warehouseId: w.id, hint: "есть на складе" }));
-  }, [warehouseItems, minLen, query]);
-  const remote = !local.length && query.length >= Math.max(4, minLen) && query.length <= 100 && /\p{L}/u.test(query);
-  const session = remote ? getSession() : null;
-  const point = remote ? getCurrentWorkspace()?.dataAccountId || session?.dataAccountId || session?.accountId : null;
+  const pending = useRef(null);
+  const point = enabled ? workspaceAccountId() : null;
+  const session = enabled ? getSession() : null;
   const user = session?.userId || session?.id;
-  // Один снимок на весь кэш. Переименование в середине списка также сбрасывает подсказки.
-  const signature = useMemo(() => remote ? JSON.stringify([user, point,
-    (Array.isArray(warehouseItems) ? warehouseItems : []).filter(active).map(w => [w.id, w.name, w.unit]),
-  ]) : "", [warehouseItems, user, point, remote]);
-
-  useEffect(() => {
-    if (!remote) return;
-    if (inventory !== signature) {
-      cache.clear();
-      inventory = signature;
+  const key = enabled ? JSON.stringify([point, user, norm(query)]) : null;
+  const current = result?.key === key ? result : null;
+  const dismiss = () => {
+    pending.current = null;
+    setResult(null);
+  };
+  const ask = async () => {
+    if (!enabled || pending.current?.key === key || point !== workspaceAccountId()) return;
+    const request = { key, loading: true };
+    pending.current = request;
+    setResult(request);
+    try {
+      const data = await post(path, { [field]: query }, { dataAccountId: point });
+      if (pending.current === request) setResult({ key, data });
+    } catch (error) {
+      if (pending.current === request) setResult({ key, error: error.message || "Не удалось получить подсказку." });
+    } finally {
+      if (pending.current === request) pending.current = null;
     }
-    const hit = cache.get(query);
-    if (hit && Date.now() < hit.expires) {
-      const id = setTimeout(() => setResult({ signature, query, loading: false, suggestions: hit.suggestions }), 0);
-      return () => clearTimeout(id);
-    }
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      const current = cache.get(query);
-      if (current && inventory === signature && Date.now() < current.expires) {
-        setResult({ signature, query, loading: false, suggestions: current.suggestions });
-        return;
-      }
-      setResult({ signature, query, loading: true, suggestions: [] });
-      let list = [];
-      try {
-        const response = await post("/ai/ingredient/suggest", { text: query }, { dataAccountId: point });
-        if (cancelled) return;
-        const stock = JSON.parse(signature)[2];
-        list = (Array.isArray(response?.suggestions) ? response.suggestions : []).filter(s =>
-          typeof s?.name === "string" && norm(s.name) &&
-          (s.warehouseId == null || stock.some(([id, name]) =>
-            String(id) === String(s.warehouseId) && norm(name) === norm(s.name)))
-        ).slice(0, 4);
-        if (inventory === signature) {
-          cache.set(query, { suggestions: list, expires: Date.now() + TTL });
-          if (cache.size > 200) cache.delete(cache.keys().next().value);
-        }
-      } catch {
-        // Локальные совпадения доступны и при недоступном провайдере.
-      }
-      if (!cancelled) setResult({ signature, query, loading: false, suggestions: list });
-    }, debounce);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [query, signature, remote, point, debounce]);
-
-  if (!remote) return { suggestions: local, loading: false };
-  if (result?.signature === signature && result.query === query) return result;
-  return { suggestions: [], loading: false };
+  };
+  return { ...current, ask: enabled ? ask : null, dismiss };
 }
 
-// Запускаем подбор только после редактирования названия. Подстановка готового
-// рецепта, копирование и закрытие формы не должны создавать новые запросы.
-export function useMenuSuggestion(open) {
-  const [name, setSuggestionName] = useState("");
-  const [result, setResult] = useState(null);
-  const point = getCurrentWorkspace()?.dataAccountId || getSession()?.dataAccountId;
-  const query = open ? name.trim() : "";
+export function localIngredientSuggestions(query, stock, minLen) {
+  if (query.length < minLen || query.length > 100) return [];
+  const key = query.replaceAll("ё", "е");
+  const direct = [], partial = [];
+  for (const w of stock) {
+    if (!active(w)) continue;
+    const name = norm(w.name).replaceAll("ё", "е");
+    if (name === key) direct.push(w);
+    else if (partial.length < 4 && name.includes(key)) partial.push(w);
+    if (direct.length >= 4) break;
+  }
+  return direct.concat(partial).slice(0, 4)
+    .map(w => ({ name: w.name, warehouseId: w.id, hint: "есть на складе" }));
+}
 
-  useEffect(() => {
-    if (query.length < 3 || query.length > 200) return;
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      setResult({ query, point, loading: true });
-      try {
-        const data = await post("/ai/menu/suggest", { name: query }, { dataAccountId: point });
-        if (!cancelled) setResult({ query, point, data: data?.displayName ? data : null });
-      } catch {
-        if (!cancelled) setResult(null);
-      }
-    }, 1000);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [query, point]);
+export function useIngredientSuggest(text, warehouseItems, { minLen = 2 } = {}) {
+  const query = norm(text);
+  const stock = Array.isArray(warehouseItems) ? warehouseItems : EMPTY;
+  const local = useMemo(() => localIngredientSuggestions(query, stock, minLen), [stock, minLen, query]);
+  const remote = !local.length && query.length >= Math.max(4, minLen) && query.length <= 100 && /\p{L}/u.test(query);
+  const { ask, loading, data, error } = useSuggestion("/ai/ingredient/suggest", "text", query, remote);
+  if (!remote) return { suggestions: local };
+  const suggestions = (Array.isArray(data?.suggestions) ? data.suggestions : []).filter(s =>
+    typeof s?.name === "string" && norm(s.name) &&
+    (s.warehouseId == null ? norm(s.name) !== query : stock.some(w =>
+      active(w) && String(w.id) === String(s.warehouseId) && norm(w.name) === norm(s.name)))
+  ).slice(0, 4);
+  return {
+    suggestions, loading, ask: data && !data.retry ? null : ask,
+    message: error || data?.message || (data && !suggestions.length ? "Других вариантов нет." : ""),
+  };
+}
 
-  const current = result?.query === query && result.point === point ? result : null;
-  return { aiSuggestion: current?.data, aiSuggestionLoading: !!current?.loading, setSuggestionName };
+export function useMenuSuggestion(name) {
+  const query = clean(name);
+  const enabled = query.length >= 3 && query.length <= 200 && /\p{L}/u.test(query);
+  const { ask, loading, data, error, dismiss } = useSuggestion("/ai/menu/suggest", "name", query, enabled);
+  return {
+    ask, loading, dismiss, data: data?.displayName ? data : null,
+    error: error || (data && !data.displayName ? "Не удалось подобрать состав." : ""),
+  };
 }

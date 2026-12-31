@@ -35,7 +35,7 @@ function SaleOptions({ id, form, update }) {
 function Suggestion({ data, onApply, onClose, replace }) {
   return <div className="product-suggestion">
     <button type="button" aria-label="Скрыть подсказку" onClick={onClose}><X size={16}/></button>
-    <details>
+    <details open>
       <summary>Подсказка · {data.displayName}</summary>
       {data.description && <p>{data.description}</p>}
       <p>Цена {formatMoney(data.typicalPrice)} ₽ · Себестоимость ≈ {formatMoney(data.estimatedCost)} ₽</p>
@@ -55,13 +55,13 @@ export default function ProductEditor({
   const [form, setForm] = useState(() => productDraft(product, mode, initialCategoryId));
   const [group, setGroup] = useState(false);
   const [expanded, setExpanded] = useState(!!form.recipe.length);
-  const [advisor, setAdvisor] = useState(true);
   const [issue, setIssue] = useState(null);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const rowKey = useRef(form.recipe.length);
   const nextKey = () => rowKey.current++;
-  const { aiSuggestion, aiSuggestionLoading, setSuggestionName } = useMenuSuggestion(advisor && !editing);
+  const suggestion = useMenuSuggestion(editing ? "" : form.name);
+  const aiSuggestion = suggestion.data;
   const stock = useMemo(() => new Map(asArray(warehouseItems).map(item => [String(item.id), item])), [warehouseItems]);
   const estimate = recipeEstimate(form.recipe, stock);
   const auto = form.costMode === "auto" && estimate.count > 0;
@@ -89,7 +89,7 @@ export default function ProductEditor({
       ...(recipe.length && { recipe }),
     });
     if (recipe.length) setExpanded(true);
-    setSuggestionName("");
+    suggestion.dismiss();
   };
 
   const submit = async event => {
@@ -136,17 +136,19 @@ export default function ProductEditor({
           <div>
             <div className="product-caption">
               <label htmlFor={id + "name"}>Название товара</label>
-              {!editing && <button type="button" className="product-advisor" aria-pressed={advisor} onClick={() => {
-                setAdvisor(!advisor);
-                setSuggestionName(advisor ? "" : form.name);
-              }}><Lightbulb size={15}/>{aiSuggestionLoading ? "Подбираю…" : advisor ? "Подсказки" : "Подсказки выкл."}</button>}
+              {!editing && !aiSuggestion && <button type="button" className="product-advisor"
+                disabled={!suggestion.ask || suggestion.loading} onClick={suggestion.ask}
+                title="Введите название от трёх символов, чтобы подобрать состав и цены">
+                <Lightbulb size={15}/>{suggestion.loading ? "Подбираю…" : "Состав с ИИ"}
+              </button>}
             </div>
             <input id={id + "name"} className="product-input" value={form.name} data-initial-focus autoComplete="off"
               aria-invalid={issue?.field === "name"} placeholder="Например, капучино" onChange={e => {
+                suggestion.dismiss();
                 update({ name: e.target.value });
-                if (advisor && !editing) setSuggestionName(e.target.value);
               }}/>
-            {aiSuggestion && <Suggestion data={aiSuggestion} replace={!!form.recipe.length} onApply={applySuggestion} onClose={() => setSuggestionName("")}/>}
+            {suggestion.error && <p className="recipe-cost" role="status">{suggestion.error}</p>}
+            {aiSuggestion && <Suggestion data={aiSuggestion} replace={!!form.recipe.length} onApply={applySuggestion} onClose={suggestion.dismiss}/>}
           </div>
           <div>
             <div className="product-caption">
@@ -180,7 +182,7 @@ export default function ProductEditor({
           {editing && !auto && estimate.count > 0 && <p className="recipe-cost">В каталоге себестоимость товара с рецептом пересчитывается по составу.</p>}
           <div>
             <ProductRecipe id={id} rows={form.recipe} stock={stock} available={asArray(warehouseItems)}
-              estimate={estimate} advisor={advisor} field={issue?.field} expanded={expanded}
+              estimate={estimate} field={issue?.field} expanded={expanded}
               setExpanded={setExpanded} nextKey={nextKey} onChange={recipe => update({ recipe })}/>
             {context !== "pos" && <SaleOptions id={id} form={form} update={update}/>}
           </div>

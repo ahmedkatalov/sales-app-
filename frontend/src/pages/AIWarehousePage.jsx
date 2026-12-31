@@ -10,7 +10,7 @@ import { compressImageToDataURL, shrinkDataURL } from "../utils/image";
 import { AssistantContext, AssistantWelcome } from "../components/AssistantPanels";
 import { parseCash, newClientRef } from "../utils/checkout";
 import { expenseSource, SOURCE_LABELS } from "../utils/expenses";
-import { assistantAccess, assistantStorageKey, assistantDraft, executeAssistantDraft, askAssistant, isAssistantConfirmation, localPurchaseReply, matchPurchaseItem, purchasePackaging, purchaseTotal, saveAssistantPurchase } from "../utils/assistantCommands";
+import { assistantAccess, assistantStorageKey, assistantDraft, executeAssistantDraft, askAssistant, isAssistantConfirmation, paymentCorrection, localPurchaseReply, matchPurchaseItem, purchasePackaging, purchaseTotal, saveAssistantPurchase } from "../utils/assistantCommands";
 import MenuImportModal from "../components/MenuImportModal";
 import "./AIWarehousePage.css";
 import useDialogFocus from "../utils/useDialogFocus";
@@ -358,7 +358,7 @@ const Message = memo(function Message({ msg, idx, onCancelCard, onAttachPhoto, o
     <article className={`assistant-message ${isUser ? "is-user" : "is-bot"} ${msg.error ? "is-error" : ""}`} aria-label={isUser ? "Ваше сообщение" : "Ответ помощника"}>
       {!isUser && <span className="assistant-message-avatar" aria-hidden="true">{msg.error ? <AlertTriangle size={17} /> : <MessageSquare size={18} />}</span>}
       <div className="assistant-message-body">
-        {!isUser && <p className="assistant-message-author">{msg.error ? "Не удалось получить ответ" : "Помощник"}{msg.source === "local" && <small className="assistant-local">Без расхода ИИ</small>}</p>}
+        {!isUser && <p className="assistant-message-author">{msg.error ? "Не удалось получить ответ" : "Помощник"}{msg.source === "local" && <small className="assistant-local">Без расхода ИИ</small>}{msg.source === "model" && <small className="assistant-local">Ответ модели</small>}</p>}
         {msg.image && <button type="button" className="assistant-message-image" onClick={() => onOpenImage?.(msg.image)} aria-label="Открыть отправленное фото"><img src={msg.image} alt="Отправленное фото" /></button>}
         {isUser ? <p className="assistant-user-text">{isPhotoMsg && <Camera size={14} />}{userText}</p> : <div role={msg.error ? "alert" : undefined}><RichText text={msg.text} /></div>}
         {msg.cards?.length > 0 && (
@@ -421,6 +421,28 @@ export default function AIWarehousePage({ initialWorkspace, initialChat, persist
   />;
 }
 
+const receiptPhotoPath = "/ai/warehouse/parse-photo";
+
+async function pollReceiptPhoto(jobId, resume, targetOpts, pageRef) {
+  const deadline = Date.now() + 80_000;
+  let failures = 0;
+  while (pageRef.current) {
+    if (!resume) await new Promise(resolve => setTimeout(resolve, 2000));
+    resume = false;
+    if (!pageRef.current) return;
+    if (Date.now() >= deadline) throw new Error("Распознавание заняло слишком долго.");
+    const opts = { ...targetOpts(), timeoutMs: 8000 };
+    try {
+      const job = await get(`${receiptPhotoPath}/${encodeURIComponent(jobId)}`, opts);
+      if (job?.status === "done" || job?.status === "error") return job;
+      if (job?.status !== "pending") throw new Error("Сервер не подтвердил результат.");
+      failures = 0;
+    } catch (e) {
+      if ((e?.status && e.status < 500) || ++failures >= 3) throw e;
+    }
+  }
+}
+
 function AssistantSession({ point, targetName, storageKey, initialChat, points, switchTargetPoint, access, employeeId, canImport, userPages }) {
   const [items, setItems] = useState([]);
   const [movements, setMovements] = useState([]);
@@ -451,7 +473,7 @@ function AssistantSession({ point, targetName, storageKey, initialChat, points, 
   const [messages, setMessages] = useState(restoredChat.messages);
   const bottomRef = useRef(null);
   const messagesRef = useRef(null);
-  // Фото накладной: прикреплённое в поле ввода фото (data URL) + флаг распознавания.
+  // Keep the job ID with the attachment in memory only, scoped to this session.
   // purchasePhotoRef несёт фото сквозь поток закупки, чтобы прицепить его к расходу.
   const [attachedPhoto, setAttachedPhoto] = useState(null);
   const [photoParsing, setPhotoParsing] = useState(false);
@@ -821,44 +843,37 @@ function AssistantSession({ point, targetName, storageKey, initialChat, points, 
     setPhotoMenuOpen(false);
     if (!file) return;
     setPhotoParsing(true);
-    try { setAttachedPhoto(await compressImageToDataURL(file)); }
+    try { setAttachedPhoto({ image: await compressImageToDataURL(file) }); }
     catch (err) { window.notify?.(err?.message || "Не удалось обработать фото", "error"); }
     finally { setPhotoParsing(false); }
   };
 
   // Фото накладной → распознавание → тот же поток закупки. Фото цепляем к расходу.
   const sendPhotoPurchase = async (hint) => {
-    const photo = attachedPhoto;
-    if (!photo) return;
+    if (!attachedPhoto || !access.purchase) return;
+    const { image: photo } = attachedPhoto;
+    let jobId = attachedPhoto.hint === hint ? attachedPhoto.jobId : null;
     setAttachedPhoto(null);
     setInput("");
     // Показываем отправленное фото прямо в чате. В сообщение (и localStorage)
     // кладём лёгкое превью, а не тяжёлый оригинал — иначе забьётся квота.
-    let preview = photo;
-    try { preview = await shrinkDataURL(photo, { maxEdge: 480, quality: 0.6 }); } catch { preview = photo; }
-    setMessages((p) => [...p, { role: "user", text: hint ? `Накладная — ${hint}` : "Накладная (фото)", image: preview }]);
+    if (!jobId) {
+      const preview = await shrinkDataURL(photo).catch(() => undefined);
+      setMessages((p) => [...p, { role: "user", text: hint ? `Накладная — ${hint}` : "Накладная (фото)", image: preview }]);
+    }
     try {
-      // Запуск в фоне: POST мгновенно возвращает jobId, результат забираем опросом,
-      // чтобы долгий vision-запрос не рвался на прокси (это давало 503).
-      const start = await gPost("/ai/warehouse/parse-photo", { image: photo, hint: hint || "" });
-      if (!start) throw new Error("Сервер не подтвердил распознавание накладной.");
-      let res = start;
-      if (start.jobId) {
-        res = null;
-        const opts = targetOpts();
-        for (let i = 0; i < 40; i++) { // ~80 секунд ожидания
-          await new Promise((r) => setTimeout(r, 2000));
-          let job;
-          try { job = await get(`/ai/warehouse/parse-photo/${start.jobId}`, opts); }
-          catch { continue; }
-          if (job && job.status && job.status !== "pending") { res = job; break; }
-        }
-        if (!res) {
-          setMessages((p) => [...p, { role: "bot", text: "Распознавание заняло слишком долго. Попробуйте ещё раз или впишите вручную." }]);
-          return;
-        }
-      }
-      const parsedItems = res.items || [];
+      if (!pageRef.current) return;
+      // Recheck the existing job after a network interruption. Never restart
+      // recognition automatically, even if the server has expired the job.
+      const start = jobId ? null : await gPost(receiptPhotoPath, { image: photo, hint });
+      jobId ||= start?.jobId;
+      const res = jobId && (!start || start.status === "pending")
+        ? await pollReceiptPhoto(jobId, !start, targetOpts, pageRef) : start;
+      if (!pageRef.current) return;
+      targetOpts();
+      if (!res || !Array.isArray(res.items)) throw new Error("Сервер не подтвердил распознавание накладной.");
+      jobId = null;
+      const parsedItems = res.items;
       if (!parsedItems.length) {
         setMessages((p) => [...p, { role: "bot", text: res.note || "Не смогла разобрать накладную. Сфотографируйте чётче или впишите вручную." }]);
         return;
@@ -868,7 +883,13 @@ function AssistantSession({ point, targetName, storageKey, initialChat, points, 
       reply(`Накладная распознана${res.total ? ` на ${formatMoney(res.total)} ₽` : ""}.${res.note ? " " + res.note : ""}`);
       runPurchaseItems(parsedItems, res);
     } catch (e) {
-      setMessages((p) => [...p, { role: "bot", text: e?.message || "Не получилось распознать фото. Попробуйте ещё раз." }]);
+      const retry = !e?.status || e.status >= 500;
+      if (retry) {
+        setAttachedPhoto({ image: photo, hint, jobId });
+        setInput(hint);
+      }
+      const note = retry && jobId ? " Нажмите «Отправить», чтобы проверить результат без повторного распознавания." : "";
+      reply((e?.message || "Не получилось распознать фото.") + note, { error: true });
     }
   };
 
@@ -894,6 +915,12 @@ function AssistantSession({ point, targetName, storageKey, initialChat, points, 
       if (pendingItems.length) setClarifyModalOpen(true);
       else if (Object.values(weightOpen).some(Boolean)) reply("Сначала сохраните или закройте уточнение веса.");
       else await confirmDraft();
+      return;
+    }
+    const purchaseSource = pendingPurchaseConfirmation && paymentCorrection(text);
+    if (purchaseSource) {
+      setPaymentSource(purchaseSource);
+      reply("Источник оплаты закупки · " + SOURCE_LABELS[purchaseSource] + ". Проверьте черновик.", { source: "local", draftHint: true });
       return;
     }
     if (pendingItems.length) {
@@ -936,7 +963,7 @@ function AssistantSession({ point, targetName, storageKey, initialChat, points, 
         try {
           const draft = assistantDraft(result, items, access);
           setPendingAction(draft);
-          reply("Проверьте черновик и подтвердите действие или напишите, что изменить.", { source });
+          reply(result.revision || "Проверьте черновик и подтвердите действие или напишите, что изменить.", { source, draftHint: true });
         } catch (e) {
           reply(e.message, { source });
         }
@@ -1133,9 +1160,15 @@ function AssistantSession({ point, targetName, storageKey, initialChat, points, 
                   ))}
                 </div>
               )}
-              {attachedPhoto && <div className="assistant-attachment"><button type="button" onClick={() => setZoomImage(attachedPhoto)} aria-label="Посмотреть прикреплённую накладную"><img src={attachedPhoto} alt="Прикреплённая накладная" /></button><span><strong>Накладная прикреплена</strong><small>Добавьте комментарий или отправьте фото для распознавания</small></span><button type="button" className="assistant-icon-button" disabled={loading || photoParsing} onClick={() => setAttachedPhoto(null)} aria-label="Убрать фото"><X size={16} /></button></div>}
+              {attachedPhoto && <div className="assistant-attachment">
+                <button type="button" onClick={() => setZoomImage(attachedPhoto.image)} aria-label="Посмотреть прикреплённую накладную"><img src={attachedPhoto.image} alt="Прикреплённая накладная" /></button>
+                <span><strong>Накладная прикреплена</strong><small>{attachedPhoto.jobId
+                  ? input.trim() === attachedPhoto.hint ? "Проверим готовность без нового запроса к ИИ" : "Изменение комментария запустит новое распознавание"
+                  : "Распознавание фото у провайдера может быть платным"}</small></span>
+                <button type="button" className="assistant-icon-button" disabled={loading || photoParsing} onClick={() => setAttachedPhoto(null)} aria-label="Убрать фото"><X size={16} /></button>
+              </div>}
               <div className="assistant-composer">
-                <textarea ref={inputRef} aria-label="Сообщение помощнику" value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} placeholder={attachedPhoto ? "Комментарий к накладной…" : pendingAction ? "Что изменить в черновике?" : pendingItems.length ? "Уточните данные закупки…" : "Задайте вопрос или опишите задачу…"} rows={1} disabled={loading || photoParsing} />
+                <textarea ref={inputRef} aria-label="Сообщение помощнику" value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} placeholder={attachedPhoto ? "Комментарий к накладной…" : pendingAction?.intent === "expense" ? "Например, «сумма 500» или «с карты»" : pendingAction ? "Что изменить в черновике?" : pendingItems.length ? "Уточните данные закупки…" : "Задайте вопрос или опишите задачу…"} rows={1} disabled={loading || photoParsing} />
                 <div className="assistant-composer-toolbar">
                   {access.purchase && !hasDraft && <div className="assistant-photo-control">
                     <button type="button" className="assistant-attach-button" aria-label="Прикрепить фото" aria-expanded={photoMenuOpen} aria-controls="assistant-photo-menu" disabled={interactionBlocked} onClick={() => setPhotoMenuOpen((previous) => !previous)}>{photoParsing ? <Loader2 size={18} className="animate-spin" /> : <ImagePlus size={18} />}<span>Фото накладной</span></button>

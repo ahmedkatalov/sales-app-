@@ -139,21 +139,25 @@ func parseReceiptPhotoAI(c *gin.Context) {
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "Дождитесь завершения распознавания предыдущих фотографий."})
 		return
 	}
-	if start {
-		go func() {
-			res, err := callReceiptVisionParser(cfg, req)
-			receiptJobsMu.Lock()
-			defer receiptJobsMu.Unlock()
-			if j := receiptJobs[id]; j != nil {
-				j.at = time.Now()
-				if err != nil {
-					j.status, j.errMsg = "error", err.Error()
-				} else {
-					j.status, j.result = "done", res
-				}
-			}
-		}()
+	if !start {
+		// A completed upload can be served right away, but still match the
+		// current inventory exactly as the regular polling endpoint does.
+		writeReceiptPhotoJob(c, scope, id)
+		return
 	}
+	go func() {
+		res, err := callReceiptVisionParser(cfg, req)
+		receiptJobsMu.Lock()
+		defer receiptJobsMu.Unlock()
+		if j := receiptJobs[id]; j != nil {
+			j.at = time.Now()
+			if err != nil {
+				j.status, j.errMsg = "error", err.Error()
+			} else {
+				j.status, j.result = "done", res
+			}
+		}
+	}()
 	c.JSON(http.StatusOK, gin.H{"jobId": id, "status": "pending"})
 }
 
@@ -164,7 +168,10 @@ func getReceiptPhotoJob(c *gin.Context) {
 	if !ok {
 		return
 	}
-	id := c.Param("jobId")
+	writeReceiptPhotoJob(c, scope, c.Param("jobId"))
+}
+
+func writeReceiptPhotoJob(c *gin.Context, scope photoScope, id string) {
 	receiptJobsMu.Lock()
 	var job receiptJob
 	if j := receiptJobs[id]; j != nil && j.key.scope == scope {
@@ -177,7 +184,7 @@ func getReceiptPhotoJob(c *gin.Context) {
 	receiptJobsMu.Unlock()
 	switch job.status {
 	case "pending":
-		c.JSON(http.StatusOK, gin.H{"status": "pending"})
+		c.JSON(http.StatusOK, gin.H{"jobId": id, "status": "pending"})
 	case "error":
 		c.JSON(http.StatusOK, gin.H{"status": "error", "items": []any{}, "note": job.errMsg})
 	case "done":
@@ -190,7 +197,7 @@ func getReceiptPhotoJob(c *gin.Context) {
 			}
 			res.Items = items
 		}
-		c.JSON(http.StatusOK, gin.H{"status": "done", "items": res.Items, "total": res.Total, "note": res.Note})
+		c.JSON(http.StatusOK, gin.H{"jobId": id, "status": "done", "items": res.Items, "total": res.Total, "note": res.Note})
 	default:
 		c.JSON(http.StatusOK, gin.H{"status": "error", "items": []any{}, "note": "Задача не найдена. Попробуйте ещё раз."})
 	}
@@ -205,7 +212,11 @@ func callReceiptVisionParser(cfg aiConfig, req receiptParseRequest) (receiptResu
 	if cfg.APIKey == "" {
 		return receiptResult{}, errors.New("Подключение ИИ не настроено. Укажите ключ провайдера в настройках.")
 	}
-	data, err := requestPhotoAI(context.Background(), cfg, req.Image, receiptPhotoPrompt, "Подсказка к накладной: "+req.Hint, 60*time.Second)
+	prompt := "Накладная"
+	if req.Hint != "" {
+		prompt = "Подсказка: " + req.Hint
+	}
+	data, err := requestPhotoAI(context.Background(), cfg, req.Image, receiptPhotoPrompt, prompt, 60*time.Second)
 	if err != nil {
 		return receiptResult{}, err
 	}

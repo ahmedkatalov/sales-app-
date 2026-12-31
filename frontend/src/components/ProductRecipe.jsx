@@ -6,22 +6,21 @@ import { formatMoney, prettyName } from "../utils/format";
 import { unitLabel } from "../utils/menu";
 import { ingredientRow, recipeUnits } from "../utils/productDraft";
 
-function ManualIngredient({ row, id, stock, advisor, onChange, onPick, invalid }) {
+function ManualIngredient({ row, id, stock, onChange, onPick, invalid }) {
   const [active, setActive] = useState(false);
   const query = active ? row.ingredientName.trim() : "";
-  const { suggestions, loading } = useIngredientSuggest(advisor ? query : "", stock);
-  const local = query && (!advisor || query.length < 2)
-    ? stock.filter(item => !item.hidden && item.name.toLowerCase().includes(query.toLowerCase()))
-      .slice(0, 4).map(item => ({ name: item.name, warehouseId: item.id }))
-    : suggestions;
+  const { suggestions, loading, ask, message } = useIngredientSuggest(query, stock, { minLen: 1 });
 
   return <div onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setActive(false); }}>
     <input id={id} className="product-input" value={row.ingredientName} placeholder="Название ингредиента"
       autoComplete="off" aria-invalid={invalid} onFocus={() => setActive(true)}
       onChange={e => { setActive(true); onChange({ ingredientName: e.target.value }); }}/>
-    {active && (loading || !!local.length) && <div className="recipe-suggestions">
-      {loading && <span>Ищу ингредиенты…</span>}
-      {local.map(option => <button key={option.warehouseId || option.name} type="button"
+    {active && (ask || message || !!suggestions.length) && <div className="recipe-suggestions">
+      {ask && <button type="button" onMouseDown={e => e.preventDefault()} onClick={ask} aria-disabled={!!loading}>
+        {loading ? "Ищу варианты…" : "Уточнить с ИИ"}
+      </button>}
+      {message && <span role="status">{message}</span>}
+      {suggestions.map(option => <button key={option.warehouseId || option.name} type="button"
         onMouseDown={e => e.preventDefault()}
         onClick={() => {
           setActive(false);
@@ -35,7 +34,7 @@ function ManualIngredient({ row, id, stock, advisor, onChange, onPick, invalid }
   </div>;
 }
 
-function Ingredient({ id, row, stock, available, advisor, cost, showCost, field, onChange, onRemove }) {
+function Ingredient({ id, row, stock, available, cost, showCost, field, onChange, onRemove }) {
   const manual = row.mode === "manual";
   const item = stock.get(row.warehouseItemId);
   const ingredient = "ingredient-" + row.key;
@@ -56,7 +55,7 @@ function Ingredient({ id, row, stock, available, advisor, cost, showCost, field,
         {manual && <button type="button" onClick={() => pick("")}>Со склада</button>}
       </div>
       {manual
-        ? <ManualIngredient id={id + ingredient} row={row} stock={available} advisor={advisor}
+        ? <ManualIngredient id={id + ingredient} row={row} stock={available}
             onChange={onChange} onPick={pick} invalid={field === ingredient} />
         : <Select id={id + ingredient} value={row.warehouseItemId} onChange={e => pick(e.target.value)}
             aria-invalid={field === ingredient} className="product-input">
@@ -87,7 +86,7 @@ function Ingredient({ id, row, stock, available, advisor, cost, showCost, field,
   </div>;
 }
 
-export default function ProductRecipe({ id, rows, stock, available, estimate, advisor, field, expanded, setExpanded, onChange, nextKey }) {
+export default function ProductRecipe({ id, rows, stock, available, estimate, field, expanded, setExpanded, onChange, nextKey }) {
   const add = mode => {
     const key = nextKey();
     onChange([...rows, { ...ingredientRow({}, key), mode }]);
@@ -113,7 +112,7 @@ export default function ProductRecipe({ id, rows, stock, available, estimate, ad
     </button>
     <div id={id + "recipe"} hidden={!expanded}>
       {expanded && rows.map((row, i) => <Ingredient key={row.key} id={id} row={row} stock={stock} available={available}
-        field={field} advisor={advisor} cost={estimate.costs[i]} showCost={estimate.count > 1}
+        field={field} cost={estimate.costs[i]} showCost={estimate.count > 1}
         onChange={patch => onChange(rows.map(r => r === row ? { ...row, ...patch } : r))}
         onRemove={() => onChange(rows.filter(r => r !== row))}/>)}
       <div className="recipe-add">

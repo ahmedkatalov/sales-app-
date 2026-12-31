@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -100,10 +101,21 @@ func assistantRank[T any](list []T, q string, name func(T) string, limit int) []
 		if strings.Contains(words, " "+key+" ") {
 			n = 100 + len(key)
 		} else {
+			// Число уточняет размер, но «Расход 350 ₽» само по себе
+			// не повод добавлять «Латте 350 мл» в запрос к модели.
+			numbers := 0
 			for _, w := range strings.Fields(key) {
-				if len(w) >= 3 && strings.Contains(words, " "+w+" ") {
+				if len(w) < 3 || !strings.Contains(words, " "+w+" ") {
+					continue
+				}
+				if strings.IndexFunc(w, unicode.IsLetter) < 0 {
+					numbers += len(w)
+				} else {
 					n += len(w)
 				}
+			}
+			if n > 0 {
+				n += numbers
 			}
 		}
 		if n > 0 {
@@ -139,6 +151,8 @@ var menuLookup = regexp.MustCompile(`^(?:покажи |скажи |какая |�
 var portionCount = regexp.MustCompile(`^(?:на )?сколько (?:порций )?(.+?) (?:можно (?:приготовить|сделать)|сможем (?:приготовить|сделать)|получится|хватит|хватит сырья|хватит продуктов)$`)
 var portionFollowup = regexp.MustCompile(`^на [1-9]\d{0,4}(?: порций| порции| порцию)?$`)
 var portionTarget = regexp.MustCompile(`^(?:хватит ли(?: сырья| продуктов)? на|что (?:нужно )?докупить (?:на|для)) ([1-9]\d{0,4}) (?:порций |порции |порцию )?(.+)$`)
+var businessIntro = regexp.MustCompile(`^(?:(?:подскажи(?:те)?|покажи(?:те)?|скажи(?:те)?|пожалуйста),? (?:мне )?){1,3}`)
+var cashTopic = regexp.MustCompile(`(?:^| )(?:касс(?:а|е|у|ой|ы|ах)?(?: |$)|налич|смен|недостач|размен|излишек|ящик)`)
 var productName = func(p assistantProduct) string { return p.Name }
 var stockName = func(p aiWarehouseItemRef) string { return p.Name }
 
@@ -153,20 +167,31 @@ func (d *assistantData) warehouse(q, search string) (string, error) {
 			return fmt.Sprintf("На складе **%s** · %s.", x.Name, aiQuantity(x.Quantity, x.Unit)), nil
 		}
 	}
-	matches := assistantRank(d.stock, search, stockName, 12)
 	var low []aiWarehouseItemRef
 	for _, x := range d.stock {
 		if x.Quantity <= 0 || x.Minimum > 0 && x.Quantity <= x.Minimum {
 			low = append(low, x)
 		}
 	}
-	sort.SliceStable(low, func(i, j int) bool { return low[i].Quantity < low[j].Quantity })
+	label := ""
 	switch q {
-	case "что заканчивается", "что заканчивается на складе", "что нужно докупить", "что нужно закупить", "что докупить", "что закупить", "низкий остаток", "что пополнить", "покажи низкие остатки", "что на исходе":
+	case "сколько позиций на складе", "сколько товаров на складе", "сколько наименований на складе":
+		return fmt.Sprintf("Активных позиций на складе **%d**. Требуют пополнения **%d**.", len(d.stock), len(low)), nil
+	case "что заканчивается", "что заканчивается на складе", "что нужно докупить", "что нужно закупить", "что докупить", "что закупить", "низкий остаток", "что пополнить", "низкие остатки", "что на исходе":
+		label = "Требуют пополнения"
 		if len(low) == 0 {
 			return "Нет активных позиций с нулевым остатком или остатком на уровне минимума и ниже.", nil
 		}
-		lines := []string{fmt.Sprintf("**Требуют пополнения · %d**", len(low))}
+	case "что на складе в минусе", "что в минусе на складе", "отрицательные остатки", "минусы на складе":
+		label = "Отрицательные остатки"
+		low = slices.DeleteFunc(low, func(x aiWarehouseItemRef) bool { return x.Quantity >= 0 })
+	case "что закончилось на складе", "что закончилось", "чего нет на складе":
+		label = "Нулевые и отрицательные остатки"
+		low = slices.DeleteFunc(low, func(x aiWarehouseItemRef) bool { return x.Quantity > 0 })
+	}
+	sort.SliceStable(low, func(i, j int) bool { return low[i].Quantity < low[j].Quantity })
+	if label != "" {
+		lines := []string{fmt.Sprintf("**%s · %d**", label, len(low))}
 		for _, x := range low[:min(15, len(low))] {
 			line := "• " + x.Name + " · " + aiQuantity(x.Quantity, x.Unit)
 			if x.Minimum > 0 {
@@ -179,6 +204,7 @@ func (d *assistantData) warehouse(q, search string) (string, error) {
 		}
 		return strings.Join(lines, "\n"), nil
 	}
+	matches := assistantRank(d.stock, search, stockName, 12)
 	if len(matches) == 0 && containsAnyKw(search, "остат", "докуп", "закуп", "склад", "запас", "пополн", "заканчива", "дефицит", "сырь") {
 		matches = low[:min(10, len(low))]
 	}
@@ -193,7 +219,14 @@ func (d *assistantData) warehouse(q, search string) (string, error) {
 			Quantity float64 `json:"quantity"`
 		}
 		sample := make([]stockFact, len(matches))
+		cost := containsAnyKw(search, "цен", "стои", "дорог", "дешев", "руб", "сумм", "обойдет", "затрат", "марж", "прибыл", "бюджет", "выгод")
 		for i, x := range matches {
+			if !cost {
+				x.UnitCost = 0
+			}
+			if x.PackagingQuantity <= 1 {
+				x.PackagingQuantity = 0
+			}
 			sample[i] = stockFact{x, x.Quantity}
 		}
 		d.facts["stock"] = map[string]any{"active": len(d.stock), "lowCount": len(low), "sample": sample}
@@ -210,6 +243,10 @@ func (d *assistantData) products(q, search string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	switch q {
+	case "сколько товаров в меню", "сколько позиций в меню", "сколько всего товаров в меню", "сколько всего позиций в меню":
+		return fmt.Sprintf("Активных позиций в меню **%d**.", len(d.menu)), nil
+	}
 	if d.access.can("/warehouse") {
 		if m := portionCount.FindStringSubmatch(q); m != nil {
 			return d.portions(m[1], 0), nil
@@ -220,7 +257,7 @@ func (d *assistantData) products(q, search string) (string, error) {
 		}
 	}
 	matches := assistantRank(d.menu, search, productName, 10)
-	if len(matches) == 0 && containsAnyKw(search, "меню", "товар", "блюд", "марж", "напитк") {
+	if len(matches) == 0 && d.facts["report"] == nil && containsAnyKw(search, "меню", "товар", "блюд", "марж", "напитк") {
 		matches = append(matches, d.menu[:min(8, len(d.menu))]...)
 	}
 	if m := menuLookup.FindStringSubmatch(q); m != nil {
@@ -353,7 +390,7 @@ func (d *assistantData) portions(name string, target int) string {
 	return s
 }
 
-func (d *assistantData) balances(q string) (string, error) {
+func (d *assistantData) balances(q, search string) (string, error) {
 	rows, err := db.Query(`WITH balances AS (SELECT dc.name,`+debtBalanceSQL+` AS due FROM debt_customers dc WHERE dc.account_id=?)
  SELECT name,due FROM balances WHERE due>0 ORDER BY due DESC,name`, d.access.account)
 	if err != nil {
@@ -362,7 +399,7 @@ func (d *assistantData) balances(q string) (string, error) {
 	defer rows.Close()
 	var total int64
 	var count int
-	var names []string
+	var names, mentioned []string
 	for rows.Next() {
 		var name string
 		var amount float64
@@ -371,8 +408,11 @@ func (d *assistantData) balances(q string) (string, error) {
 		}
 		total += moneyCents(amount)
 		count++
-		if count <= 10 || len(names) < 15 && strings.Contains(q, assistantText(name)) {
+		if count <= 10 {
 			names = append(names, assistantClip(name, 64)+" · "+aiReportRub(amount))
+		}
+		if len(mentioned) < 10 && name != "" && strings.Contains(" "+search+" ", " "+assistantText(name)+" ") {
+			mentioned = append(mentioned, assistantClip(name, 64)+" · "+aiReportRub(amount))
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -380,7 +420,7 @@ func (d *assistantData) balances(q string) (string, error) {
 	}
 	sum := float64(total) / 100
 	switch q {
-	case "долги", "должники", "кто должен", "кто нам должен", "кто должен деньги", "сколько нам должны", "сколько долгов", "покажи долги", "покажи должников", "общий долг":
+	case "долги", "должники", "должников", "кто должен", "кто нам должен", "кто должен деньги", "кто и сколько нам должен", "кто нам должен и сколько", "сколько нам должны", "сколько долгов", "сколько должников", "общий долг":
 		if count == 0 {
 			return "Открытых долгов нет.", nil
 		}
@@ -391,45 +431,100 @@ func (d *assistantData) balances(q string) (string, error) {
 		}
 		return answer, nil
 	}
-	d.facts["debts"] = map[string]any{"customers": count, "dueAfterPayments": sum, "sample": names}
+	// Для анализа общих сумм не нужны имена должников.
+	debts := map[string]any{"customers": count, "dueAfterPayments": sum}
+	if len(mentioned) > 0 {
+		debts["sample"] = mentioned
+	} else if containsAnyKw(search, "кто", "кому", "клиент", "список", "должник", "топ", "крупн") {
+		debts["sample"] = names
+	}
+	d.facts["debts"] = debts
 	return "", nil
 }
 
 func (d *assistantData) shift(q string) (string, error) {
-	s, _, err := currentCashShift(d.access.account)
+	// Вопрос помощнику не должен закрывать просроченную смену или запускать
+	// другие изменения в кассе. Читаем обе смены на один момент времени.
+	tx, err := db.Begin()
 	if err != nil {
 		return "", err
 	}
+	defer tx.Rollback()
+	day, err := readCashDay(tx, d.access.account, time.Now())
+	if err != nil {
+		return "", err
+	}
+	var s *cashShiftView
+	if day.shiftID != 0 {
+		s, err = readOpenShift(tx, d.access.account, day.now.Format(time.RFC3339))
+		if err != nil {
+			return "", err
+		}
+	}
 	switch q {
-	case "сколько наличных", "сколько наличных в кассе", "сколько в кассе", "сколько сейчас в кассе", "сколько денег в кассе", "остаток в кассе", "открыта ли смена", "сколько должно быть в кассе", "текущая смена", "состояние кассы":
+	case "сколько наличных", "сколько наличных в кассе", "сколько в кассе наличных", "сколько в кассе", "сколько сейчас в кассе", "сколько денег в кассе", "сколько сейчас денег в кассе", "остаток в кассе", "остаток наличных в кассе", "открыта ли смена", "смена открыта", "сколько должно быть в кассе", "текущая смена", "состояние кассы", "итоги текущей смены по кассе":
 		if s == nil {
 			return "Сейчас нет открытой смены.", nil
 		}
 		return fmt.Sprintf("В кассе по учёту **%s**.\nРазмен %s · Наличные продажи %s · Погашения долгов %s\nВнесено %s · Изъято %s · Расходы %s · Расчёты с владельцем %s", aiReportRub(s.Expected), aiReportRub(s.OpeningCash), aiReportRub(s.CashSales), aiReportRub(s.DebtCash), aiReportRub(s.CashIn), aiReportRub(s.CashOut), aiReportRub(s.CashExpenses), aiReportRub(s.OwnerCash)), nil
 	}
+	d.facts["openShift"] = nil
 	if s != nil {
-		s.Note = ""
-		s.OpenedBy = ""
-	}
-	d.facts["openShift"] = s
-	if containsAnyKw(q, "последн", "закрыт", "сверк", "расхожд", "недостач", "излишек") {
-		var last cashShiftView
-		var actual, difference *float64
-		err = db.QueryRow(`SELECT IFNULL(closed_at,''),expected_cash,counted_cash,difference FROM cash_shifts WHERE account_id=? AND status='closed' ORDER BY id DESC LIMIT 1`, d.access.account).Scan(&last.ClosedAt, &last.Expected, &actual, &difference)
-		if err == nil {
-			d.facts["lastClosedShift"] = map[string]any{"closed": last.ClosedAt, "expected": last.Expected, "actual": actual, "difference": difference, "autoClosed": actual == nil}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return "", err
+		d.facts["openShift"] = map[string]any{
+			"openedAt": s.OpenedAt, "expectedCash": s.Expected, "openingCash": s.OpeningCash,
+			"cashSales": s.CashSales, "cashIn": s.CashIn, "cashOut": s.CashOut,
+			"cashExpenses": s.CashExpenses, "ownerCash": s.OwnerCash, "debtCash": s.DebtCash,
 		}
 	}
+	if !containsAnyKw(q, "последн", "закрыт", "сверк", "расхожд", "недостач", "излишек") {
+		return "", nil
+	}
+	var direct bool
+	switch q {
+	case "последняя закрытая смена", "последнюю закрытую смену", "сверка последней закрытой смены", "расхождение последней закрытой смены", "как закрыли последнюю смену":
+		direct = true
+	}
+	var closed string
+	var expected float64
+	var actual, difference *float64
+	err = tx.QueryRow(`SELECT IFNULL(strftime('%d.%m.%Y %H:%M',closed_at,'localtime'),''),expected_cash,counted_cash,difference
+		FROM cash_shifts WHERE account_id=? AND status='closed' ORDER BY id DESC LIMIT 1`, d.access.account).Scan(&closed, &expected, &actual, &difference)
+	if errors.Is(err, sql.ErrNoRows) {
+		if direct {
+			return "В журнале ещё нет закрытых смен.", nil
+		}
+		d.facts["lastClosedShift"] = nil
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if direct {
+		answer := "Последняя закрытая смена · " + closed + "\nПо учёту **" + aiReportRub(expected) + "**."
+		if actual == nil || difference == nil {
+			return answer + " Фактический остаток не указан, расхождение неизвестно.", nil
+		}
+		answer += " По пересчёту **" + aiReportRub(*actual) + "**."
+		switch {
+		case *difference < 0:
+			return answer + " Недостача " + aiReportRub(-*difference) + ".", nil
+		case *difference > 0:
+			return answer + " Излишек " + aiReportRub(*difference) + ".", nil
+		default:
+			return answer + " Расхождений нет.", nil
+		}
+	}
+	d.facts["lastClosedShift"] = map[string]any{"closed": closed, "expected": expected, "actual": actual, "difference": difference, "autoClosed": actual == nil}
 	return "", nil
 }
 
 func (d *assistantData) prepare(q string, h []aiWarehouseAskMessage) (string, error) {
 	a := d.access
+	q = businessIntro.ReplaceAllString(q, "")
 	if a.manager {
-		facts, direct, err := aiReport(a.account, q, time.Now())
-		if err != nil || direct != "" {
+		report, unambiguous := reportWithHistory(q, h)
+		facts, direct, err := aiReport(a.account, report, time.Now())
+		if err != nil || unambiguous && direct != "" {
 			return direct, err
 		}
 		if facts != nil {
@@ -446,13 +541,13 @@ func (d *assistantData) prepare(q string, h []aiWarehouseAskMessage) (string, er
 			}
 		}
 	}
-	if a.can("/pos") && containsAnyKw(search, "касс", "налич", "смен", "недостач", "размен", "излишек", "ящик") {
+	if a.can("/pos") && cashTopic.MatchString(search) {
 		if answer, err := d.shift(q); err != nil || answer != "" {
 			return answer, err
 		}
 	}
 	if a.can("/debts") && containsAnyKw(search, "долг", "долж", "задолж", "погаш", "кредит") {
-		if answer, err := d.balances(q); err != nil || answer != "" {
+		if answer, err := d.balances(q, search); err != nil || answer != "" {
 			return answer, err
 		}
 	}
@@ -463,7 +558,7 @@ func (d *assistantData) prepare(q string, h []aiWarehouseAskMessage) (string, er
 			return "", err
 		}
 		switch q {
-		case "сколько отложенных заказов", "сколько заказов в ожидании", "сколько к оплате", "отложенные заказы", "что к оплате", "заказы в ожидании":
+		case "сколько отложенных заказов", "сколько заказов в ожидании", "сколько к оплате", "отложенные заказы", "что к оплате", "заказы в ожидании", "сколько заказов к оплате", "сколько неоплаченных заказов", "сколько отложенных чеков":
 			return fmt.Sprintf("Отложенных заказов · **%d**. К оплате **%s**.", n, aiReportRub(sum)), nil
 		}
 		d.facts["pending"] = map[string]any{"count": n, "total": sum}
@@ -491,7 +586,7 @@ func (d *assistantData) prepare(q string, h []aiWarehouseAskMessage) (string, er
 		d.facts["workspaces"] = queryWorkspaces(a.owner)
 	}
 	portionQuery := portionCount.MatchString(q) || portionTarget.MatchString(q)
-	if a.can("/warehouse") && (portionQuery || stockLookup.MatchString(q) || containsAnyKw(search, "склад", "закуп", "заканчива", "докуп", "запас", "остат", "остал", "сырь", "грамм", "спиш", "списа", "приход", "движен", "пополн", "состав", "купил", "взял", "расходу", "порци", "на исходе", "хватит") || !assistantQuestion.MatchString(q)) {
+	if a.can("/warehouse") && (portionQuery || stockLookup.MatchString(q) || containsAnyKw(search, "склад", "закуп", "заканчива", "закончилось", "докуп", "запас", "остат", "остал", "сырь", "грамм", "спиш", "списа", "приход", "движен", "пополн", "состав", "купил", "взял", "расходу", "порци", "на исходе", "хватит") || !assistantQuestion.MatchString(q)) {
 		if answer, err := d.warehouse(q, search); err != nil || answer != "" {
 			return answer, err
 		}

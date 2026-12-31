@@ -52,7 +52,7 @@ export function WarehousePurchaseDialog({ item, items, workspaceName, busy, erro
   const [duplicates, setDuplicates] = useState(null);
   const [localError, setLocalError] = useState("");
   const computed = computeWarehousePurchase(form);
-  const { suggestions, loading: suggesting } = useIngredientSuggest(!item && !duplicates ? form.name : "", items, { minLen: 3, debounce: 600 });
+  const { suggestions, ask, loading: suggesting, message } = useIngredientSuggest(!item && !duplicates ? form.name : "", items, { minLen: 3 });
   const availableUnits = item ? units.filter(([unit]) => CONTAINER_UNITS.includes(unit) || unit === item.unit || item.unit === "g" && unit === "kg" || item.unit === "ml" && unit === "l") : units;
   const change = (key, value) => { setLocalError(""); setForm((old) => ({ ...old, [key]: value })); };
   const payload = (target = item || items.find((entry) => entry.unit === computed.unit && entry.name.trim().toLowerCase() === form.name.trim().toLowerCase())) => ({
@@ -120,8 +120,11 @@ export function WarehousePurchaseDialog({ item, items, workspaceName, busy, erro
               <span className="wh-required">Сырьё</span>
               <input value={form.name} onChange={event => change("name", event.target.value)} placeholder="Например, молоко 3,2%" data-initial-focus required />
             </label>
-            {(suggesting || matches.length > 0) && <div className="wh-name-suggestions">
-              {suggesting && <span role="status">Ищем совпадения…</span>}
+            {(ask || message || matches.length > 0) && <div className="wh-name-suggestions">
+              {ask && <button type="button" onClick={ask} disabled={suggesting}>
+                {suggesting ? "Ищем варианты…" : "Уточнить с ИИ"}
+              </button>}
+              {message && <span role="status">{message}</span>}
               {matches.map(entry => <button key={entry.warehouseId || entry.name} type="button" onClick={() => change("name", entry.name)}>
                 {entry.name}{entry.warehouseId ? " · на складе" : ""}
               </button>)}

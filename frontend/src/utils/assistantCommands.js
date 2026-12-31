@@ -31,17 +31,52 @@ export function assistantStorageKey(session, profile, point, pages) {
 
 export function makeAIHistory(messages) {
   return messages
-    .filter(msg => typeof msg?.text === "string" && msg.text.trim() && !msg.error && !msg.image && !msg.welcome)
+    .filter(msg => typeof msg?.text === "string" && msg.text.trim() && !msg.error && !msg.image && !msg.welcome && !msg.draftHint)
     .slice(-6)
     .map(msg => ({ role: msg.role === "user" ? "user" : "assistant", text: Array.from(msg.text).slice(0, 480).join("") }));
+}
+
+// Only an exact correction to an existing draft can skip the provider.
+// The result still goes through assistantDraft and explicit confirmation.
+export function paymentCorrection(text) {
+  const phrase = key(text).replace(/ё/g, "е").replace(/^(?:нет,? |лучше |оплата |оплатил[аи]? )/u, "").replace(/[.!]$/u, "");
+  if (/^(с карты|по карте|картой|безналом)$/u.test(phrase)) return "card";
+  if (/^(из кассы|наличными|наличкой)$/u.test(phrase)) return "cash";
+  if (/^(с личной карты|из своих|из личных|личными|за свой счет)$/u.test(phrase)) return "owner";
+  return null;
+}
+
+function reviseDraft(draft, text) {
+  if (!draft || !["expense", "cash_deposit"].includes(draft.intent)) return null;
+  const source = draft.intent === "expense" && paymentCorrection(text);
+  let amount = draft.body.amount;
+  if (!source) {
+    const phrase = key(text).replace(/[.!]$/u, "")
+      .replace(/^(?:нет|да,? но),? /u, "")
+      .replace(/^(?:(?:измени |поменяй |исправь )?сумм[ау](?: на |: ?| )|(?:лучше |исправь )?на )/u, "");
+    const edit = phrase.match(/^(?:не (\d+(?: \d{3})*(?:[.,]\d{1,2})?),? а )?(\d+(?: \d{3})*(?:[.,]\d{1,2})?)\s*(?:₽|р|руб|рублей|рубля|рубль)?$/u);
+    if (!edit || (edit[1] && parseCash(edit[1]) !== amount)) return null;
+    amount = parseCash(edit[2]);
+    if (!(amount > 0)) throw new Error("Укажите положительную сумму в рублях. Ничего не записано.");
+  }
+  const revision = source ? "Источник оплаты · " + SOURCE_LABELS[source] : "Сумма в черновике · " + money(amount);
+  const result = { source: "local", intent: draft.intent, revision };
+  if (draft.intent === "expense") {
+    result.expense = { ...draft.body, amount, paymentSource: source || draft.paymentSource };
+  } else {
+    result.cash = { amount, note: draft.body.note };
+  }
+  return result;
 }
 
 // Current servers return the full answer in a single trip. Only an old
 // question classifier lacking both source and answer needs a second request.
 export async function askAssistant(post, text, messages, draft) {
+  const revision = reviseDraft(draft, text);
+  if (revision) return revision;
   const history = makeAIHistory(messages);
   if (draft) {
-    const info = [draft.title, draft.summary, ...draft.details, SOURCE_LABELS[draft.paymentSource]];
+    const info = [draft.title, draft.summary, SOURCE_LABELS[draft.paymentSource], ...draft.details];
     history.push({ role: "assistant", text: ("Черновик, не записан. " + info.filter(Boolean).join(" · ")).slice(0, 480) });
     if (history.length > 6) history.shift();
   }

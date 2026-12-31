@@ -107,7 +107,14 @@ func TestReceiptPhotoRetryIsolationAndServerStock(t *testing.T) {
 	get("error")
 	wsExec(t, db, "UPDATE users SET data_account_id=101 WHERE id=11")
 	wsExec(t, db, "UPDATE warehouse_items SET packaging_quantity=925 WHERE id=32")
-	if post() != id || get("done").Items[0].BasePerUnit != 925 || calls.Load() != 1 || wsCount(t, db, "SELECT SUM(calls) FROM ai_usage_daily") != 1 {
+	var retry struct {
+		receiptResult
+		JobID  string `json:"jobId"`
+		Status string `json:"status"`
+	}
+	stockRequest(t, r, "POST", path, payload, 200, &retry)
+	if retry.JobID != id || retry.Status != "done" || len(retry.Items) != 1 || retry.Items[0].BasePerUnit != 925 ||
+		get("done").Items[0].BasePerUnit != 925 || calls.Load() != 1 || wsCount(t, db, "SELECT SUM(calls) FROM ai_usage_daily") != 1 {
 		t.Fatal("charged twice, changed active point, or stale package size")
 	}
 	receiptJobsMu.Lock()
@@ -151,11 +158,11 @@ func TestPhotoDeduplicationScopeAndCapacity(t *testing.T) {
 			t.Fatal("unrelated photos share an entry")
 		}
 	}
-	call, start := beginMenuRecognition(key)
+	call, start := beginMenuRecognition(key, true)
 	if !start {
 		t.Fatal("menu not started")
 	}
-	joined, start := beginMenuRecognition(key)
+	joined, start := beginMenuRecognition(key, true)
 	if start || joined != call {
 		t.Fatal("concurrent recognition not shared")
 	}
@@ -168,6 +175,29 @@ func TestPhotoDeduplicationScopeAndCapacity(t *testing.T) {
 	if len(menuPhotos.active) != 0 {
 		t.Fatal("menu response retained after completion")
 	}
+	oldDrafts := menuPhotos.recent
+	menuPhotos.recent = make(map[photoKey]*menuRecognition)
+	t.Cleanup(func() { menuPhotos.recent = oldDrafts })
+	for i := 0; i <= maxMenuDrafts; i++ {
+		k := key
+		k.scope.user = i + 1
+		call, start := beginMenuRecognition(k, true)
+		if !start {
+			t.Fatal("another user saw a previous draft")
+		}
+		call.draft.Categories = []menuPhotoCategory{{Name: "Кофе"}}
+		finishMenuRecognition(k, call)
+	}
+	if len(menuPhotos.recent) != maxMenuDrafts || menuPhotos.recent[key] != nil {
+		t.Fatal("menu cache did not evict oldest draft")
+	}
+	key.scope.user = maxMenuDrafts + 1
+	menuPhotos.recent[key].at = time.Now().Add(-menuPhotoTTL)
+	expired, start := beginMenuRecognition(key, true)
+	if !start {
+		t.Fatal("expired menu reused")
+	}
+	finishMenuRecognition(key, expired)
 
 	receiptJobsMu.Lock()
 	old := receiptJobs

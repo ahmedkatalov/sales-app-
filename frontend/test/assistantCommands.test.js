@@ -264,3 +264,40 @@ test("Демо помощника проверяет атомарную заку
   assert.equal(await milk(), 6000);
   assert.equal((await post("/ai/intent", { text: "Измени цену латте 350 мл на 330 ₽" })).menuPrice.oldPrice, 300);
 });
+
+test("Сумма и источник исправляются без запроса и только в новом черновике", async () => {
+  const post = () => assert.fail("Для однозначного исправления модель не нужна");
+  const original = draft({ intent: "expense", expense: { name: "Такси", amount: 350, category: "household", type: "Доставка", comment: "Ночная смена", paymentSource: "card" } });
+  for (const [text, amount, paymentSource] of [
+    ["Сумма 500", 500, "card"], ["нет, на 600", 600, "card"], ["да, но на 600", 600, "card"],
+    ["не 350, а 1 200,50 ₽", 1200.50, "card"], ["лучше наличными", 350, "cash"], ["С личной карты", 350, "owner"],
+  ]) {
+    const data = await askAssistant(post, text, [], original);
+    assert.equal(data.source, "local");
+    const result = draft(data);
+    assert.deepEqual(result.body, { ...original.body, amount });
+    assert.equal(result.paymentSource, paymentSource);
+    assert.equal(original.body.amount, 350);
+    assert.equal(original.paymentSource, "card");
+    assert.throws(() => assistantDraft(data, stock, assistantAccess("worker", [])), /правами/);
+  }
+  const deposit = draft({intent: "cash_deposit", cash: { amount: 250, note: "Размен" }});
+  const revised = draft(await askAssistant(post, "исправь сумму на 350 рублей", [], deposit));
+  assert.deepEqual(revised.body, { ...deposit.body, amount: 350 });
+  await assert.rejects(askAssistant(post, "0 ₽", [], deposit), /положительную/);
+});
+
+test("Неоднозначная поправка сохраняет контекст и не подтверждает старую сумму", async () => {
+  const original = draft({ intent: "expense", expense: { name: "Такси", amount: 350, paymentSource: "cash" } });
+  original.paymentSource = "card";
+  for (const text of ["не 450, а 550", "с карты?", "500 и доставка 300", "да, но на 600 с карты", "с карты или наличными"]) {
+    const result = await askAssistant(async (url, body) => {
+      assert.equal(url, "/ai/intent");
+      assert.equal(body.hasPending, true);
+      assert.equal(body.history.length, 2);
+      assert.match(body.history.at(-1).text, /Такси.*350.*С карты/);
+      return { intent: "clarify", source: "model", answer: "Уточните" };
+    }, text, [{role: "user", text: "Такси 350"}, {role: "bot", text: "Проверьте черновик", draftHint: true}], original);
+    assert.equal(result.intent, "clarify");
+  }
+});

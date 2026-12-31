@@ -75,6 +75,7 @@ export default function MenuImportModal({ onClose, onImported, selectedType, sel
   const [warnings, setWarnings] = useState([]);
   const [fileName, setFileName] = useState('');
   const [photo, setPhoto] = useState(null);
+  const [freshScan, setFreshScan] = useState(false);
   const [busy, setBusy] = useState('');
   const lock = useRef(false);
   const [result, setResult] = useState(null);
@@ -104,7 +105,7 @@ export default function MenuImportModal({ onClose, onImported, selectedType, sel
     setRows(prev => prev.map(row => ids.has(row.id) ? { ...row, selected } : row));
   };
   const reset = () => {
-    setRows([]); setPhoto(null); setFileName(''); setWarnings([]); setOptions(defaults);
+    setRows([]); setPhoto(null); setFreshScan(false); setFileName(''); setWarnings([]); setOptions(defaults);
     setFilter('all'); setQuery(''); setLimit(pageSize); setError('');
   };
   const run = async (label, task) => {
@@ -125,6 +126,7 @@ export default function MenuImportModal({ onClose, onImported, selectedType, sel
   const present = async parsed => {
     const draft = menuDraft(parsed, settings.defaultType);
     const fresh = await get('/menu-products', { dataAccountId });
+    if (pointId() !== dataAccountId) throw new Error('Рабочая точка изменилась. Откройте импорт заново.');
     if (!Array.isArray(fresh)) throw new Error('Не удалось сверить файл с каталогом. Повторите загрузку.');
     setProducts(fresh); setRows(draft); setWarnings(parsed.warnings || []);
   };
@@ -133,7 +135,7 @@ export default function MenuImportModal({ onClose, onImported, selectedType, sel
     if (!settings.defaultType) throw new Error('Укажите раздел для товаров без типа.');
     setFileName(file.name);
     if (/\.(jpe?g|png|webp)$/i.test(file.name)) {
-      setPhoto(await compressImageToDataURL(file, { maxEdge: 2000, quality: 0.88 }));
+      setPhoto(await compressImageToDataURL(file, { maxEdge: 2000, quality: 0.84 }));
       return;
     }
     const parse = /\.docx$/i.test(file.name)
@@ -142,7 +144,10 @@ export default function MenuImportModal({ onClose, onImported, selectedType, sel
     await present(await parse(file, settings));
   });
   const recognize = () => run('Распознаю меню…', async () => {
-    const parsed = await post('/ai/menu/parse-photo', { image: photo, ...settings }, { dataAccountId });
+    // A forced scan applies once. If catalog verification or delivery fails,
+    // the next attempt may reuse the completed scan after the server checks access.
+    setFreshScan(false);
+    const parsed = await post('/ai/menu/parse-photo', { image: photo, ...settings, reuse: !freshScan }, { dataAccountId });
     await present(parsed);
     setPhoto(null);
   });
@@ -194,7 +199,8 @@ export default function MenuImportModal({ onClose, onImported, selectedType, sel
       </> : photo ? <>
         <img className="mi-photo" src={photo} alt="Фото меню для распознавания" />
         <strong>{fileName}</strong>
-        <p>По кнопке «Распознать с ИИ» фото будет отправлено выбранному провайдеру. Запрос может быть платным. Сверьте цены, размеры порций и названия до импорта.</p>
+        <p>До 10 минут используем готовый результат для этого фото. Если его нет, отправим снимок выбранному провайдеру ИИ. Запрос может быть платным. Перед импортом сверьте названия и цены.</p>
+        <div className="mi-options"><label><input type="checkbox" checked={freshScan} disabled={!!busy} onChange={e => setFreshScan(e.target.checked)} />Распознать заново, даже если результат уже есть</label></div>
       </> : <>
         <div className="mi-summary"><strong><FileText size={17} />{fileName}</strong><span>Папок {preview.categories.length} · С составом {stats.recipes}</span></div>
         <dl>{[['Новые',stats.added],['Изменения',stats.updated],['Пропуск',stats.skipped],['Проверить',stats.review]].map(([label,count]) =>
